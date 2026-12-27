@@ -1,0 +1,431 @@
+package com.keybindoverview;
+
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.class_304;
+import net.minecraft.class_310;
+import net.minecraft.class_3675;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/**
+ * Snapshot export / import and named profiles.
+ *
+ * <p>One JSON schema is used for both exported snapshots and saved profiles, so "load a
+ * profile" and "import a snapshot" are the same code path. Every binding carries a stable
+ * {@code id} (translation key for vanilla bindings, mod+name for malilib hotkeys) plus, for
+ * malilib, the raw storage string so an import restores the exact combo format that mod uses.
+ */
+public final class KeybindSnapshots {
+
+    public static final int SCHEMA_VERSION = 1;
+
+    /**
+     * Callback used to record undo entries. {@link #begin()} / {@link #end()} bracket a whole
+     * import so hundreds of changes can be rolled back with a single Undo.
+     */
+    public interface UndoSink {
+        default void begin() {}
+
+        void record(KeybindGroups.BindEntry entry);
+
+        default void end() {}
+    }
+
+    /**
+     * @param errorCode null when the file was usable, otherwise a stable code for the UI
+     * @param source    file the changes came from (name only)
+     * @param backup    snapshot written before applying, or null
+     */
+    public record ApplyResult(int applied, int skipped, int missing, int failed,
+                              String errorCode, String source, String backup) {
+        public boolean ok() {
+            return errorCode == null;
+        }
+    }
+
+    private KeybindSnapshots() {}
+
+    private static Path baseDir() {
+        return FabricLoader.getInstance().getConfigDir().resolve("keybindoverview");
+    }
+
+    public static Path exportDir() {
+        return baseDir().resolve("exports");
+    }
+
+    public static Path profileDir() {
+        return baseDir().resolve("profiles");
+    }
+
+    public static Path backupDir() {
+        return baseDir().resolve("backups");
+    }
+
+    // ------------------------------------------------------------------ writing
+
+    public static JsonObject toJson(class_310 mc, List<KeybindGroups.Group> groups) {
+        ZonedDateTime now = ZonedDateTime.now(ZoneId.systemDefault());
+        JsonObject root = new JsonObject();
+        root.addProperty("schemaVersion", SCHEMA_VERSION);
+        root.addProperty("generator", "Keybind Overview");
+        root.addProperty("exportedAt", now.toOffsetDateTime().toString());
+        root.addProperty("minecraft", mc.method_1515());
+
+        JsonArray arr = new JsonArray();
+        for (KeybindGroups.Group g : groups) {
+            JsonObject go = new JsonObject();
+            go.addProperty("mod", g.displayName());
+            go.addProperty("modId", g.groupKey());
+            JsonArray binds = new JsonArray();
+            for (KeybindGroups.BindEntry e : g.entries()) {
+                JsonObject bo = new JsonObject();
+                bo.addProperty("id", e.id());
+                bo.addProperty("name", e.display());
+                bo.addProperty("rawName", e.rawName());
+                bo.addProperty("keys", e.unbound() ? "" : e.keyText());
+                bo.addProperty("primary", e.unbound() ? "" : e.saveKey());
+                bo.addProperty("unbound", e.unbound());
+                if (!e.extraKeys().isEmpty()) {
+                    JsonArray ex = new JsonArray();
+                    e.extraKeys().forEach(ex::add);
+                    bo.add("combo", ex);
+                }
+                if (e.isDefault() != null) bo.addProperty("default", e.isDefault());
+                bo.addProperty("conflict", e.conflict().name());
+                if (e.liveHotkey() != null) {
+                    bo.addProperty("raw", MalilibCompat.getHotkeyStringValue(e.liveHotkey()));
+                }
+                binds.add(bo);
+            }
+            if (binds.isEmpty()) continue;
+            go.add("binds", binds);
+            arr.add(go);
+        }
+        root.add("groups", arr);
+        return root;
+    }
+
+    private static void write(Path file, JsonObject root) throws IOException {
+        Files.createDirectories(file.getParent());
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(tmp, new GsonBuilder().setPrettyPrinting().create().toJson(root));
+        try {
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException atomicUnsupported) {
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** Writes a timestamped snapshot into {@code config/keybindoverview/exports}. */
+    public static Path exportSnapshot(class_310 mc, List<KeybindGroups.Group> groups) throws IOException {
+        ZonedDateTime now = ZonedDateTime.now(ZoneId.systemDefault());
+        String ts = now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+        Path f = exportDir().resolve("keybinds-" + ts + ".json");
+        write(f, toJson(mc, groups));
+        return f;
+    }
+
+    /** @return the sanitized file name actually used. */
+    public static String saveProfile(class_310 mc, List<KeybindGroups.Group> groups, String name)
+            throws IOException {
+        String safe = sanitize(name);
+        if (safe == null) throw new IOException("invalid profile name");
+        write(profileDir().resolve(safe + ".json"), toJson(mc, groups));
+        return safe;
+    }
+
+    /** @return true when the file is really gone afterwards. */
+    public static boolean deleteProfile(String name) {
+        String safe = sanitize(name);
+        if (safe == null) return false;
+        Path f = profileDir().resolve(safe + ".json");
+        try {
+            Files.deleteIfExists(f);
+        } catch (IOException ignored) {
+            // fall through to the verification below
+        }
+        return !Files.exists(f);
+    }
+
+    public static List<String> listProfiles() {
+        return listNames(profileDir());
+    }
+
+
+    /**
+     * Import candidates, best first: a hand-placed {@code config/keybindoverview/import.json},
+     * then exported snapshots newest-first (by modification time, not by file name).
+     */
+    public static List<Path> importCandidates() {
+        List<Path> out = new ArrayList<>();
+        Path manual = baseDir().resolve("import.json");
+        if (Files.isRegularFile(manual)) out.add(manual);
+        try (Stream<Path> s = Files.list(exportDir())) {
+            List<Path> snaps = s.filter(p -> p.getFileName().toString().endsWith(".json"))
+                    .filter(p -> !p.getFileName().toString().endsWith(".tmp"))
+                    .toList();
+            snaps = new ArrayList<>(snaps);
+            snaps.sort(Comparator.comparingLong(KeybindSnapshots::mtime).reversed());
+            out.addAll(snaps);
+        } catch (IOException ignored) {
+            // no exports yet
+        }
+        return out;
+    }
+
+    private static long mtime(Path p) {
+        try {
+            return Files.getLastModifiedTime(p).toMillis();
+        } catch (IOException e) {
+            return 0L;
+        }
+    }
+
+    private static List<String> listNames(Path dir) {
+        try (Stream<Path> s = Files.list(dir)) {
+            List<String> out = new ArrayList<>();
+            s.filter(p -> p.getFileName().toString().endsWith(".json"))
+                    .forEach(p -> out.add(p.getFileName().toString().replaceFirst("\\.json$", "")));
+            out.sort(String::compareToIgnoreCase);
+            return out;
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    private static final Set<String> RESERVED_NAMES = Set.of(
+            "con", "prn", "aux", "nul",
+            "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+            "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9");
+
+    /**
+     * Turns a user-typed profile name into a safe file name.
+     *
+     * @return null when the name cannot be used (empty, or a Windows reserved device name)
+     */
+    public static String sanitize(String name) {
+        if (name == null) return null;
+        String out = name.trim();
+        if (out.isEmpty()) return null;
+        // Reject instead of silently rewriting: "a/b" must not quietly become "a_b".
+        for (char c : out.toCharArray()) {
+            if (!(Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == ' ' || c == '.')) return null;
+        }
+        while (out.endsWith(".")) out = out.substring(0, out.length() - 1);
+        if (out.isEmpty()) return null;
+        String base = out;
+        int dot = base.indexOf('.');
+        if (dot > 0) base = base.substring(0, dot);
+        if (RESERVED_NAMES.contains(base.toLowerCase(Locale.ROOT))) return null;
+        return out;
+    }
+
+    public static boolean profileExists(String name) {
+        String safe = sanitize(name);
+        return safe != null && Files.isRegularFile(profileDir().resolve(safe + ".json"));
+    }
+
+    // ------------------------------------------------------------------ applying
+
+    private record Op(String id, boolean unbound, String primary, String raw) {}
+
+    private static JsonObject parse(Path file) throws IOException {
+        JsonElement el = JsonParser.parseString(Files.readString(file));
+        if (!el.isJsonObject()) throw new IOException("root is not an object");
+        return el.getAsJsonObject();
+    }
+
+    /**
+     * Validates the whole document and turns it into operations.
+     *
+     * @throws IOException with a short reason when the file cannot be trusted
+     */
+    private static List<Op> readOps(JsonObject root) throws IOException {
+        JsonElement verEl = root.get("schemaVersion");
+        if (verEl == null || !verEl.isJsonPrimitive()) throw new IOException("no schemaVersion");
+        int ver;
+        try {
+            ver = verEl.getAsInt();
+        } catch (Throwable t) {
+            throw new IOException("schemaVersion is not a number");
+        }
+        if (ver < 1 || ver > SCHEMA_VERSION) throw new IOException("unsupported schemaVersion " + ver);
+
+        JsonElement groupsEl = root.get("groups");
+        if (groupsEl == null || !groupsEl.isJsonArray()) throw new IOException("groups is not an array");
+
+        List<Op> ops = new ArrayList<>();
+        for (JsonElement g : groupsEl.getAsJsonArray()) {
+            if (!g.isJsonObject()) continue;
+            JsonElement bindsEl = g.getAsJsonObject().get("binds");
+            if (bindsEl == null || !bindsEl.isJsonArray()) continue;
+            for (JsonElement b : bindsEl.getAsJsonArray()) {
+                if (!b.isJsonObject()) continue;
+                JsonObject bo = b.getAsJsonObject();
+                String id = optString(bo, "id", null);
+                if (id == null || id.isBlank()) continue;
+                boolean unbound = bo.has("unbound") && bo.get("unbound").isJsonPrimitive()
+                        && bo.get("unbound").getAsBoolean();
+                ops.add(new Op(id, unbound, optString(bo, "primary", ""), optString(bo, "raw", null)));
+            }
+        }
+        return ops;
+    }
+
+    /** @return null when the file is a usable snapshot, otherwise a stable error code. */
+    public static String validate(Path file) {
+        if (file == null || !Files.isRegularFile(file)) return "missing";
+        try {
+            readOps(parse(file));
+            return null;
+        } catch (Throwable t) {
+            return "unreadable";
+        }
+    }
+
+    private static String writeBackup(class_310 mc, List<KeybindGroups.Group> groups) {
+        try {
+            ZonedDateTime now = ZonedDateTime.now(ZoneId.systemDefault());
+            String ts = now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+            Path f = backupDir().resolve("backup-" + ts + ".json");
+            write(f, toJson(mc, groups));
+            return displayName(f);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Applies a snapshot. The document is fully validated before anything is written, a backup
+     * of the current state is taken first, and a single bad binding can no longer abort the
+     * whole import or leave earlier changes unsaved.
+     */
+    public static ApplyResult apply(class_310 mc, List<KeybindGroups.Group> groups, Path file, UndoSink undo) {
+        if (file == null || !Files.isRegularFile(file)) {
+            return new ApplyResult(0, 0, 0, 0, "missing", displayName(file), null);
+        }
+        List<Op> ops;
+        try {
+            ops = readOps(parse(file));
+        } catch (Throwable t) {
+            return new ApplyResult(0, 0, 0, 0, "unreadable", displayName(file), null);
+        }
+
+        Map<String, KeybindGroups.BindEntry> live = new HashMap<>();
+        for (KeybindGroups.Group g : groups) {
+            for (KeybindGroups.BindEntry e : g.entries()) {
+                live.put(e.id(), e);
+            }
+        }
+
+        String backup = writeBackup(mc, groups);
+
+        int applied = 0;
+        int skipped = 0;
+        int missing = 0;
+        int failed = 0;
+        boolean vanillaTouched = false;
+
+        if (undo != null) undo.begin();
+        try {
+            for (Op op : ops) {
+                KeybindGroups.BindEntry entry = live.get(op.id());
+                if (entry == null) {
+                    missing++;
+                    continue;
+                }
+                try {
+                    if (entry.source() != null) {
+                        class_3675.class_306 key = op.unbound() || op.primary().isBlank()
+                                ? class_3675.field_16237
+                                : class_3675.method_15981(op.primary());
+                        if (!op.unbound() && key.equals(class_3675.field_16237)) {
+                            skipped++; // unknown key name in the snapshot
+                            continue;
+                        }
+                        if (undo != null) undo.record(entry);
+                        entry.source().method_1422(key);
+                        vanillaTouched = true;
+                        applied++;
+                    } else if (entry.liveHotkey() != null) {
+                        // A blank raw value means "could not read it" - never unbind on that.
+                        if (op.raw() == null || op.raw().isBlank()) {
+                            skipped++;
+                            continue;
+                        }
+                        if (undo != null) undo.record(entry);
+                        if (MalilibCompat.setHotkeyStringValue(entry.liveHotkey(), op.raw())) applied++;
+                        else failed++;
+                    } else {
+                        skipped++; // read-only entry (Command Keys adapter)
+                    }
+                } catch (Throwable t) {
+                    failed++; // one bad binding must not abort the import
+                }
+            }
+        } finally {
+            if (vanillaTouched) {
+                try {
+                    class_304.method_1426();
+                    mc.field_1690.method_1640();
+                } catch (Throwable ignored) {
+                    // best effort - memory state still matches what the UI shows
+                }
+            }
+            if (undo != null) undo.end();
+        }
+        return new ApplyResult(applied, skipped, missing, failed, null, displayName(file), backup);
+    }
+
+    /** Applies the first candidate that validates; reports "none" when every one is unusable. */
+    public static ApplyResult applyBest(class_310 mc, List<KeybindGroups.Group> groups,
+                                        List<Path> candidates, UndoSink undo) {
+        if (candidates == null || candidates.isEmpty()) {
+            return new ApplyResult(0, 0, 0, 0, "none", null, null);
+        }
+        // A hand-placed import.json is an explicit choice: if it is broken, say so instead of
+        // silently importing some other snapshot.
+        Path manual = baseDir().resolve("import.json");
+        if (Files.isRegularFile(manual)) {
+            return apply(mc, groups, manual, undo);
+        }
+        for (Path p : candidates) {
+            if (validate(p) == null) {
+                return apply(mc, groups, p, undo);
+            }
+        }
+        return new ApplyResult(0, 0, 0, 0, "unreadable", displayName(candidates.get(0)), null);
+    }
+
+    private static String optString(JsonObject obj, String member, String def) {
+        try {
+            JsonElement el = obj.get(member);
+            if (el != null && el.isJsonPrimitive()) return el.getAsString();
+        } catch (Throwable ignored) {
+        }
+        return def;
+    }
+
+    /** File name only - never the full path, which leaks the OS user name. */
+    public static String displayName(Path file) {
+        return file == null ? null : file.getFileName().toString();
+    }
+}

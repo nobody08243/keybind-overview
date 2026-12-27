@@ -1,0 +1,34 @@
+{
+	"schemaVersion": 1,
+	"id": "keybindoverview",
+	"version": "${version}",
+	"name": "Keybind Overview",
+	"description": "Lists every registered keybinding in the game - vanilla, mods, optional malilib hotkeys (MiniHUD, Tweakeroo, Litematica, ...) and Command Keys - grouped by owning mod. Search with multi-word AND, key aliases and pinyin; press-to-find understands combos; conflicts are graded (hard / potential / soft) instead of all being red; keyboard view with free-key finder and a colour-blind palette; snapshot export, import and named presets with a single-step undo.",
+	"authors": [
+		"nobody08243 & AI"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.keybindoverview.KeybindOverviewClient"
+		],
+		"modmenu": [
+			"com.keybindoverview.compat.ModMenuEntry"
+		]
+	},
+	"mixins": [
+		"keybindoverview.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.18.0",
+		"minecraft": "1.21.11",
+		"java": ">=21",
+		"modmenu": "*"
+	},
+	"icon": "assets/keybindoverview/icon.png",
+	"suggests": {
+		"malilib": "*",
+		"commandkeys": "*"
+	}
+}
