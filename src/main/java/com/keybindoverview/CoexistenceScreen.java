@@ -11,6 +11,7 @@ import net.minecraft.util.Util;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ public class CoexistenceScreen extends Screen {
     private final String focusRuleId;
     private final Anim.Transition transition = new Anim.Transition(220, 110);
     private final List<RowModel> rows = new ArrayList<>();
+    private final Map<String, IndexMarquee.Clock> modMarqueeClocks = new HashMap<>();
     private int scroll;
     private int visibleRows;
     private int listTop;
@@ -327,7 +329,11 @@ public class CoexistenceScreen extends Screen {
         String name = first ? row.firstName() : row.secondName();
         String keys = first ? row.firstKeys() : row.secondKeys();
         String id = first ? row.pair().firstId() : row.pair().secondId();
-        g.drawString(this.font, KeybindOverviewScreen.clip(this.font, mod, width), x, y, Ui.TEXT_DIM, false);
+        boolean hovered = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 36;
+        IndexMarquee.Clock modClock = modMarqueeClocks.computeIfAbsent(
+                row.pair().key() + (first ? ":first-mod" : ":second-mod"), k -> new IndexMarquee.Clock());
+        IndexMarquee.draw(g, this.font, mod, x, y, width, Ui.TEXT_DIM, false,
+                Util.getMillis(), hovered, modClock);
         String action = name + (keys.isEmpty() ? "" : " · " + keys);
         g.drawString(this.font, KeybindOverviewScreen.clip(this.font, action, width),
                 x, y + 13, Ui.TEXT, false);

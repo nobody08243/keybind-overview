@@ -157,7 +157,7 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
         final Anim.Channel focus = new Anim.Channel(0f);
         final Anim.Channel press = new Anim.Channel(0f);
         long pressUntil;
-        long marqueeStartMs;
+        final IndexMarquee.Clock marquee = new IndexMarquee.Clock();
     }
 
     public abstract static class Row extends AbstractSelectionList.Entry<Row> {
@@ -204,10 +204,14 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             motion.pressUntil = net.minecraft.util.Util.getMillis() + 130L;
         }
 
-        protected int marqueeOffset(int textWidth, int viewportWidth, long now) {
-            if (textWidth <= viewportWidth) return 0;
-            if (motion.marqueeStartMs == 0L) motion.marqueeStartMs = now;
-            return IndexMarquee.offset(textWidth, viewportWidth, now - motion.marqueeStartMs);
+        protected int marqueeOffset(int textWidth, int viewportWidth, long now, boolean hovered) {
+            return motion.marquee.offset(textWidth, viewportWidth, now, hovered);
+        }
+
+        protected void drawMarquee(GuiGraphics g, Font font, String text, int left, int top,
+                                   int width, int color, long now, boolean hovered) {
+            IndexMarquee.draw(g, font, text, left, top, width, color, true, now, hovered,
+                    motion.marquee);
         }
 
         public String rowId() {
@@ -279,9 +283,8 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             cx += 8 + Ui.S8;
 
             int countW = font.width(count);
-            String label = KeybindOverviewScreen.clip(font, name,
-                    Math.max(20, rowWidth - (cx - x) - countW - Ui.S16));
-            g.drawString(font, label, cx, textY, Anim.alpha(Ui.TEXT, a), true);
+            int nameWidth = Math.max(1, rowWidth - (cx - x) - countW - Ui.S16);
+            drawMarquee(g, font, name, cx, textY, nameWidth, Anim.alpha(Ui.TEXT, a), now, hovered);
             if (countW > 0) {
                 g.drawString(font, count, x + rowWidth - Ui.S8 - countW, textY,
                         Anim.alpha(Ui.TEXT_DIM, a), true);
@@ -404,11 +407,11 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             int chipH = Math.min(h - 2, font.lineHeight + 3);
             int chipW = font.width(keyText) + Ui.S8;
             int badgeW = badge == null ? 0 : font.width(badge) + Ui.S4;
-            int nameMax = Math.max(20, rowWidth - chipW - badgeW - Ui.S16 - Ui.S12);
+            int nameMax = Math.max(1, rowWidth - chipW - badgeW - Ui.S16 - Ui.S12);
             String label = nameText;
             int fullNameW = font.width(label);
             int nameW = Math.min(fullNameW, nameMax);
-            int nameOffset = marqueeOffset(fullNameW, nameMax, now);
+            int nameOffset = marqueeOffset(fullNameW, nameMax, now, hovered);
             boolean scrollingName = fullNameW > nameMax;
             int chipY = y + (h - chipH) / 2;
             int textY = y + (h - font.lineHeight) / 2;

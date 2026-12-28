@@ -153,9 +153,5 @@
 	"gui.keybindoverview.coexistence_state_enabled": "已啟用",
 	"gui.keybindoverview.coexistence_state_disabled": "已停用",
 	"gui.keybindoverview.mouse_m9_reported": "已由真實輸入事件或現有綁定確認",
-	"gui.keybindoverview.mouse_m9_unknown": "尚未識別；廠商 DPI 鍵可能只在滑鼠內部切換 DPI",
-	"gui.keybindoverview.language_switch": "English",
-	"gui.keybindoverview.language_name": "繁體中文",
-	"gui.keybindoverview.language_tooltip": "目前語言：%s · 點擊切換（English / 简体中文 / 繁體中文）",
-	"gui.keybindoverview.language_save_failed": "語言已切換，但偏好無法儲存"
+	"gui.keybindoverview.mouse_m9_unknown": "尚未識別；廠商 DPI 鍵可能只在滑鼠內部切換 DPI"
 }

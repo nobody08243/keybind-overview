@@ -70,6 +70,7 @@ public class KeybindOverviewScreen extends Screen {
     private int lastCurrentGroup = -1;
     private final List<int[]> barArrowRects = new ArrayList<>();
     private int hoveredBarIndex = -1;
+    private int hoveredNameTooltipIndex = -1;
     private long openMs;
     /** Set in added() so the row stagger plays on every open, but not again on a resize. */
     private boolean freshOpen = true;
@@ -103,6 +104,8 @@ public class KeybindOverviewScreen extends Screen {
     private List<KeybindGroups.Group> groups = List.of();
     private final List<Integer> headerRowByGroup = new ArrayList<>();
     private final List<String> visibleGroupNames = new ArrayList<>();
+    private final List<String> visibleGroupKeys = new ArrayList<>();
+    private final Map<String, IndexMarquee.Clock> indexMarqueeClocks = new HashMap<>();
     private List<KeybindListWidget.Row> rowModel = new ArrayList<>();
     private String focusedRowId = null;
     private String flashId = null;
@@ -300,9 +303,8 @@ public class KeybindOverviewScreen extends Screen {
         }).bounds(x2, 46, w[5], Ui.BTN_H).build();
         addRenderableWidget(colorblindButton);
 
-        int languageW = Math.max(58, Math.min(84, contentW / 6));
-        int rulesAvailable = contentW - languageW - 2 * Ui.S4;
-        int smartW = Math.max(70, rulesAvailable / 2);
+        // The two rule controls share the full row; Minecraft owns all language selection.
+        int smartW = Math.max(70, (contentW - Ui.S4) / 2);
         smartFilterButton = Button.builder(smartFilterLabel(), b -> {
             if (CoexistenceStore.setEnabled(!CoexistenceStore.isEnabled())) {
                 refreshCoexistence();
@@ -320,8 +322,6 @@ public class KeybindOverviewScreen extends Screen {
         hiddenCoexistenceButton.setTooltip(Tooltip.create(
                 ModLanguage.text("gui.keybindoverview.coexistence_manage_hint")));
         addRenderableWidget(hiddenCoexistenceButton);
-        addRenderableWidget(ModLanguage.switchButton(startX + contentW - languageW,
-                68, languageW, Ui.BTN_H));
 
         // Real button, rendered by hand on top of the capture overlay (see renderCaptureOverlay).
         unbindButton = Button.builder(ModLanguage.text("gui.keybindoverview.unbind"), b -> {
@@ -478,6 +478,7 @@ public class KeybindOverviewScreen extends Screen {
         scrollTarget = null;
         headerRowByGroup.clear();
         visibleGroupNames.clear();
+        visibleGroupKeys.clear();
         hiddenUnbound = 0;
         hiddenByFilter = 0;
         hiddenMatched = 0;
@@ -566,6 +567,7 @@ public class KeybindOverviewScreen extends Screen {
         }
         rowModel = rows;
         this.list.setRows(rows);
+        indexMarqueeClocks.keySet().retainAll(visibleGroupKeys);
         restoreFocus();
         if (keepScroll) this.list.setScrollAmount(oldScroll);
     }
@@ -584,6 +586,7 @@ public class KeybindOverviewScreen extends Screen {
                           String groupKey, boolean collapsedHere) {
         headerRowByGroup.add(rows.size());
         visibleGroupNames.add(groupDisplayName);
+        visibleGroupKeys.add(groupKey);
         rows.add(new KeybindListWidget.HeaderRow(groupDisplayName, countText,
                 KeybindColors.colorFor(groupKey, 0), rowWidth, groupKey,
                 collapsedHere, this::toggleCollapse));
@@ -1111,6 +1114,16 @@ public class KeybindOverviewScreen extends Screen {
         int barWidth = INDEX_BAR_WIDTH - 12;
         return IndexBarHitMath.indexAt(mouseX, mouseY, barX, barX + barWidth,
                 barY, barRowHeight, barVisibleRows, barScroll, visibleGroupNames.size());
+    }
+
+    private int barNameTooltipAt(double mouseX, double mouseY) {
+        int idx = barIndexAt(mouseX, mouseY);
+        if (idx < 0) return -1;
+        int barWidth = INDEX_BAR_WIDTH - 12;
+        int rowTop = barY + (idx - barScroll) * barRowHeight;
+        int textWidth = this.font.width(visibleGroupNames.get(idx));
+        return IndexBarHitMath.nameTextAt(mouseX, mouseY, barX, barX + barWidth, textWidth,
+                rowTop, barRowHeight, this.font.lineHeight) ? idx : -1;
     }
 
     // ------------------------------------------------------------------ events
@@ -1777,6 +1790,8 @@ public class KeybindOverviewScreen extends Screen {
         if (n == 0) {
             barVisibleRows = 0;
             lastCurrentGroup = -1;
+            hoveredBarIndex = -1;
+            hoveredNameTooltipIndex = -1;
             return;
         }
         int top = list.getY();
@@ -1801,6 +1816,7 @@ public class KeybindOverviewScreen extends Screen {
         int barWidth = INDEX_BAR_WIDTH - 12;
 
         hoveredBarIndex = barIndexAt(mouseX, mouseY);
+        hoveredNameTooltipIndex = barNameTooltipAt(mouseX, mouseY);
 
         g.fill(barX - 4, barY - 2, barX + barWidth + 4, barY + barRowHeight * barVisibleRows + 2, 0x40303440);
 
@@ -1813,69 +1829,27 @@ public class KeybindOverviewScreen extends Screen {
             barArrowRects.add(new int[]{barX - 4, bottom - arrowH, barX + barWidth + 4, bottom, 1});
         }
 
-        String[] labels = indexLabels();
+        long marqueeNow = Util.getMillis();
         for (int i = 0; i < barVisibleRows; i++) {
             int idx = i + barScroll;
             if (idx >= n) break;
-            String label = labels[idx];
+            String label = visibleGroupNames.get(idx);
             int color = idx == current ? Ui.ACCENT : (idx == hoveredBarIndex ? Ui.TEXT : Ui.TEXT_DIM);
-            g.drawCenteredString(this.font, label, barX + barWidth / 2,
-                    barY + i * barRowHeight + (barRowHeight - this.font.lineHeight) / 2, color);
+            int textY = barY + i * barRowHeight + (barRowHeight - this.font.lineHeight) / 2;
+            int textWidth = this.font.width(label);
+            int textLeft = textWidth <= barWidth ? barX + (barWidth - textWidth) / 2 : barX;
+            int visibleWidth = Math.min(textWidth, barWidth);
+            IndexMarquee.draw(g, this.font, label, textLeft, textY, visibleWidth, color, true,
+                    marqueeNow, idx == hoveredBarIndex,
+                    indexMarqueeClocks.computeIfAbsent(visibleGroupKeys.get(idx),
+                            k -> new IndexMarquee.Clock()));
         }
 
-        // hovering shows the full group name, so an abbreviation never has to be guessed
-        if (hoveredBarIndex >= 0 && hoveredBarIndex < n) {
-            String full = clip(this.font, visibleGroupNames.get(hoveredBarIndex), Math.max(40, this.width - 16));
-            int tw = this.font.width(full);
-            int tx = rtl ? barX + barWidth + 8 : barX - tw - 10;
-            // never off screen, whatever the group name length
-            tx = Math.max(4, Math.min(this.width - tw - 4, tx));
-            int ty = Math.max(4, Math.min(this.height - 14, barY + (hoveredBarIndex - barScroll) * barRowHeight));
-            g.fill(tx - 3, ty - 3, tx + tw + 3, ty + this.font.lineHeight + 2, 0xF0101018);
-            g.renderOutline(tx - 3, ty - 3, tw + 6, this.font.lineHeight + 5, 0xFF3B3F52);
-            g.drawString(this.font, full, tx, ty, 0xFFE8E8E8, true);
+        // The full-name tooltip has its own narrow center target; item clicks still use the whole row.
+        if (hoveredNameTooltipIndex >= 0 && hoveredNameTooltipIndex < n) {
+            String full = visibleGroupNames.get(hoveredNameTooltipIndex);
+            g.setComponentTooltipForNextFrame(this.font, List.of(Component.literal(full)), mouseX, mouseY);
         }
-    }
-
-    /**
-     * Short labels for the index bar. They widen until they are unique; if four characters
-     * still collide (Minecraft / MiniHUD, two Xaero groups ...) an ordinal is appended.
-     */
-    private String[] indexLabels() {
-        int n = visibleGroupNames.size();
-        String[] out = new String[n];
-        // always aim for four characters so CJK and Latin groups look consistent
-        for (int i = 0; i < n; i++) out[i] = abbrev(visibleGroupNames.get(i), 4);
-
-        int maxPx = INDEX_BAR_WIDTH - 14;
-        for (int i = 0; i < n; i++) {
-            String l = out[i];
-            while (l.length() > 1 && this.font.width(l) > maxPx) {
-                l = l.substring(0, l.length() - 1);
-            }
-            out[i] = l;
-        }
-
-        Map<String, Integer> counts = new HashMap<>();
-        for (String s : out) counts.merge(s, 1, Integer::sum);
-        Map<String, Integer> running = new HashMap<>();
-        for (int i = 0; i < n; i++) {
-            String base = out[i];
-            if (counts.get(base) > 1) {
-                int k = running.merge(base, 1, Integer::sum);
-                String withDigit = base + k;
-                if (this.font.width(withDigit) > maxPx && base.length() > 1) {
-                    withDigit = base.substring(0, base.length() - 1) + k;
-                }
-                out[i] = withDigit;
-            }
-        }
-        return out;
-    }
-
-    private static String abbrev(String name, int width) {
-        if (name == null || name.isBlank()) return "?";
-        return name.substring(0, Math.min(width, name.length())).toUpperCase(Locale.ROOT);
     }
 
     static String clip(Font font, String s, int maxWidth) {

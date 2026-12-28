@@ -1,67 +1,59 @@
 package com.keybindoverview;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import org.junit.jupiter.api.AfterEach;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Verifies the resource packs consumed directly by Minecraft's language manager. */
 class ModLanguageTest {
-    @TempDir
-    Path temp;
-
-    @AfterEach
-    void reset() {
-        ModLanguage.resetAfterTests();
+    @Test
+    void allThreeGameLanguagesContainTheSameKeys() throws Exception {
+        Map<String, JsonObject> languages = new LinkedHashMap<>();
+        languages.put("en_us", load("en_us"));
+        languages.put("zh_cn", load("zh_cn"));
+        languages.put("zh_tw", load("zh_tw"));
+        assertEquals("All", languages.get("en_us").get("gui.keybindoverview.filter_all").getAsString());
+        assertEquals("全部", languages.get("zh_cn").get("gui.keybindoverview.filter_all").getAsString());
+        assertEquals("全部", languages.get("zh_tw").get("gui.keybindoverview.filter_all").getAsString());
+        assertEquals(languages.get("en_us").keySet(), languages.get("zh_cn").keySet());
+        assertEquals(languages.get("en_us").keySet(), languages.get("zh_tw").keySet());
     }
 
     @Test
-    void missingPreferenceDefaultsToEnglish() {
-        ModLanguage.useConfigFileForTests(temp.resolve("missing.json"));
-        assertEquals(ModLanguage.ENGLISH, ModLanguage.current());
-        assertEquals("All", ModLanguage.get("gui.keybindoverview.filter_all"));
-        assertEquals("中文", ModLanguage.switchLabel());
+    void languagePacksHaveNoIndependentSwitchOrPreferenceStrings() throws Exception {
+        for (String code : new String[]{"en_us", "zh_cn", "zh_tw"}) {
+            JsonObject lang = load(code);
+            for (String key : lang.keySet()) {
+                assertFalse(key.startsWith("gui.keybindoverview.language_"),
+                        code + " still contains mod-local language UI: " + key);
+            }
+        }
     }
 
     @Test
-    void cycleSwitchesAllThreeLanguagesAndPersistsAcrossReload() throws Exception {
-        Path config = temp.resolve("config").resolve("language.json");
-        ModLanguage.useConfigFileForTests(config);
-        assertTrue(ModLanguage.cycle());
-        assertEquals(ModLanguage.ZH_CN, ModLanguage.current());
-        assertEquals("智能冲突过滤", ModLanguage.get("gui.keybindoverview.smart_filter"));
-        assertTrue(Files.readString(config).contains("\"language\":\"zh_cn\""));
-        assertTrue(ModLanguage.cycle());
-        assertEquals(ModLanguage.ZH_TW, ModLanguage.current());
-        assertEquals("智慧衝突過濾", ModLanguage.get("gui.keybindoverview.smart_filter"));
-        ModLanguage.useConfigFileForTests(config);
-        assertEquals(ModLanguage.ZH_TW, ModLanguage.current());
-        assertTrue(ModLanguage.cycle());
-        assertEquals(ModLanguage.ENGLISH, ModLanguage.current());
-        assertEquals("Smart conflict filtering", ModLanguage.get("gui.keybindoverview.smart_filter"));
+    void placeholdersMatchAcrossGameLanguages() throws Exception {
+        JsonObject english = load("en_us");
+        JsonObject simplified = load("zh_cn");
+        JsonObject traditional = load("zh_tw");
+        for (String key : english.keySet()) {
+            String value = english.get(key).getAsString();
+            long placeholders = value.chars().filter(c -> c == '%').count();
+            assertEquals(placeholders, simplified.get(key).getAsString().chars().filter(c -> c == '%').count(), key);
+            assertEquals(placeholders, traditional.get(key).getAsString().chars().filter(c -> c == '%').count(), key);
+        }
     }
 
-    @Test
-    void malformedUnsupportedAndUnknownPreferencesFallBackSafely() throws Exception {
-        Path config = temp.resolve("language.json");
-        Files.writeString(config, "{broken");
-        ModLanguage.useConfigFileForTests(config);
-        assertEquals(ModLanguage.ENGLISH, ModLanguage.current());
-        assertEquals("All", ModLanguage.get("gui.keybindoverview.filter_all"));
-        Files.writeString(config, "{\"schemaVersion\":99,\"language\":\"zh_cn\"}");
-        ModLanguage.useConfigFileForTests(config);
-        assertEquals(ModLanguage.ENGLISH, ModLanguage.current());
-        Files.writeString(config, "{\"schemaVersion\":1,\"language\":\"fr_fr\"}");
-        ModLanguage.useConfigFileForTests(config);
-        assertEquals(ModLanguage.ENGLISH, ModLanguage.current());
-    }
-
-    @Test
-    void formatArgumentsUseTheSelectedModLanguage() {
-        ModLanguage.useConfigFileForTests(temp.resolve("language.json"));
-        assertEquals("Hidden: 3 pairs", ModLanguage.get("gui.keybindoverview.coexistence_hidden", 3));
-        ModLanguage.cycle();
-        assertEquals("已隐藏 3 组", ModLanguage.get("gui.keybindoverview.coexistence_hidden", 3));
+    private static JsonObject load(String code) throws Exception {
+        String path = "/assets/keybindoverview/lang/" + code + ".json";
+        try (InputStream in = ModLanguageTest.class.getResourceAsStream(path)) {
+            assertNotNull(in, path);
+            return JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+        }
     }
 }

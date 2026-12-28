@@ -7,10 +7,13 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Lets the player move a keybinding that could not be attributed automatically into another
@@ -32,6 +35,7 @@ public class GroupPickerScreen extends Screen {
     private int selected = 0;
     private int lastSelected = -1;
     private final List<int[]> rowRects = new ArrayList<>();
+    private final Map<String, IndexMarquee.Clock> marqueeClocks = new HashMap<>();
 
     public GroupPickerScreen(KeybindOverviewScreen parent, String keybindName, String display) {
         this(parent, keybindName, display, null);
@@ -168,6 +172,7 @@ public class GroupPickerScreen extends Screen {
         }
 
         rowRects.clear();
+        long marqueeNow = Util.getMillis();
         for (int i = scroll; i < Math.min(groups.size(), scroll + visibleRows); i++) {
             KeybindGroups.Group grp = groups.get(i);
             int rowY = y + (i - scroll) * ROW_H;
@@ -180,9 +185,10 @@ public class GroupPickerScreen extends Screen {
             }
             String marker = isCurrent ? ModLanguage.get("gui.keybindoverview.regroup_current") : "";
             int markerW = marker.isEmpty() ? 0 : this.font.width(marker) + Ui.S8;
-            g.drawString(this.font,
-                    KeybindOverviewScreen.clip(this.font, grp.displayName(), w - Ui.S8 - markerW),
-                    x, rowY + 2, Ui.TEXT, true);
+            int nameWidth = Math.max(1, w - Ui.S8 - markerW);
+            IndexMarquee.draw(g, this.font, grp.displayName(), x, rowY + 2, nameWidth,
+                    Ui.TEXT, true, marqueeNow, hovered,
+                    marqueeClocks.computeIfAbsent(grp.groupKey(), k -> new IndexMarquee.Clock()));
             if (markerW > 0) {
                 g.drawString(this.font, marker, x + w - markerW + Ui.S4, rowY + 2, Ui.OK, true);
             }

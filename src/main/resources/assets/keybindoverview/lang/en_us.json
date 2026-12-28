@@ -153,9 +153,5 @@
 	"gui.keybindoverview.coexistence_state_enabled": "Enabled",
 	"gui.keybindoverview.coexistence_state_disabled": "Disabled",
 	"gui.keybindoverview.mouse_m9_reported": "Reported by a real input event or an existing binding",
-	"gui.keybindoverview.mouse_m9_unknown": "Not reported; a vendor DPI key may only switch hardware DPI",
-	"gui.keybindoverview.language_switch": "中文",
-	"gui.keybindoverview.language_name": "English",
-	"gui.keybindoverview.language_tooltip": "Language: %s · click to switch (English / 简体中文 / 繁體中文)",
-	"gui.keybindoverview.language_save_failed": "Language changed, but the preference could not be saved"
+	"gui.keybindoverview.mouse_m9_unknown": "Not reported; a vendor DPI key may only switch hardware DPI"
 }

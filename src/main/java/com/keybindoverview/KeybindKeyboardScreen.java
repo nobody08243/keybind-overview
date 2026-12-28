@@ -75,6 +75,7 @@ public class KeybindKeyboardScreen extends Screen {
         final Anim.Channel focus = new Anim.Channel(0f);
         final Anim.Channel active = new Anim.Channel(0f);
         final Anim.Channel conflict = new Anim.Channel(0f);
+        final IndexMarquee.Clock marquee = new IndexMarquee.Clock();
     }
 
     private final Map<String, KeyMotion> motions = new HashMap<>();
@@ -133,7 +134,8 @@ public class KeybindKeyboardScreen extends Screen {
         int contentW = KeyboardLayoutMath.contentWidth(this.width);
         int contentX = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2;
         int maxR1 = contentW;
-        int[] r1Base = {76, 98, 66, 80, 52, 64};
+        // Minecraft owns language selection; the keyboard has no separate language button.
+        int[] r1Base = {76, 98, 66, 80, 52};
         int r1Sum = 0;
         for (int w : r1Base) r1Sum += w;
         r1Sum += row1Gap * (r1Base.length - 1);
@@ -145,7 +147,6 @@ public class KeybindKeyboardScreen extends Screen {
         int bw2 = Math.max(30, (int) (r1Base[2] * r1Scale));
         int bw3 = Math.max(32, (int) (r1Base[3] * r1Scale));
         int bw4 = Math.max(28, (int) (r1Base[4] * r1Scale));
-        int bw5 = Math.max(30, (int) (r1Base[5] * r1Scale));
         int x = contentX;
         addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.view_list"),
                 b -> closeTo(parent)).bounds(x, 26, bw0, Ui.BTN_H).build());
@@ -176,8 +177,6 @@ public class KeybindKeyboardScreen extends Screen {
             b.setMessage(layoutLabel());
         }).bounds(x, 26, bw4, 18).build();
         addRenderableWidget(layoutButton);
-        x += bw4 + row1Gap;
-        addRenderableWidget(ModLanguage.switchButton(x, 26, bw5, 18));
 
         int mx = contentX;
         int my = 50;
@@ -1097,8 +1096,9 @@ public class KeybindKeyboardScreen extends Screen {
         int right = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + KeyboardLayoutMath.contentWidth(this.width) - Ui.S8;
         int rows = 1;
         int x = left;
+        int maxTextW = Math.max(1, right - left - 28);
         for (KeybindGroups.Group grp : groups) {
-            int totalW = 14 + this.font.width(legendLabel(grp)) + 14;
+            int totalW = 14 + Math.min(this.font.width(legendLabel(grp)), maxTextW) + 14;
             if (x + totalW > right && x > left) {
                 x = left;
                 rows++;
@@ -1150,11 +1150,12 @@ public class KeybindKeyboardScreen extends Screen {
 
         int x = left;
         int row = 0;
+        int maxTextW = Math.max(1, right - left - 28);
         for (int gi = 0; gi < groups.size(); gi++) {
             KeybindGroups.Group grp = groups.get(gi);
             int color = groupColor.getOrDefault(grp.groupKey(), 0xFF888888);
             String text = legendLabel(grp);
-            int textW = this.font.width(text);
+            int textW = Math.min(this.font.width(text), maxTextW);
             int totalW = 14 + textW + 14;
             if (x + totalW > right && x > left) {
                 x = left;
@@ -1194,8 +1195,9 @@ public class KeybindKeyboardScreen extends Screen {
                 }
             }
             g.renderOutline(x, y + 1, 8, 8, Anim.alpha(0xFF101014, legendAlpha));
-            g.drawString(this.font, text, x + 12, y,
-                    Anim.alpha(Ui.mix(Ui.TEXT_DIM, Ui.TEXT, emphasis), legendAlpha), true);
+            IndexMarquee.draw(g, this.font, text, x + 12, y, textW,
+                    Anim.alpha(Ui.mix(Ui.TEXT_DIM, Ui.TEXT, emphasis), legendAlpha), true,
+                    now, hovered, motion.marquee);
             legendRects.add(new int[]{x - 2, y - 1, x + totalW, y + 11, gi});
             x += totalW;
         }
