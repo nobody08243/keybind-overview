@@ -100,7 +100,7 @@ public final class KeybindLayout {
                     letter('j'), letter('k'), letter('l'),
                     k("key.keyboard.semicolon", ";", 1), k("key.keyboard.apostrophe", "'", 1),
                     k("key.keyboard.enter", "Enter", 2.25),
-                    gap(0.5), gap(1), gap(1), k("key.keyboard.up", "\u2191", 1), gap(0.5),
+                    gap(0.5), gap(1), k("key.keyboard.up", "\u2191", 1), gap(0.5),
                     keypad("4", "4"), keypad("5", "5"), keypad("6", "6")),
             // Shift row + arrows + numpad (keypad.enter spans rows 4-5)
             List.of(
@@ -179,24 +179,28 @@ public final class KeybindLayout {
     public record MousePart(String saveKey, String label, double fx0, double fy0, double fx1, double fy1) {}
 
     /**
-     * Builds the mouse parts for the detected hardware: wheel needs 3 buttons,
-     * side buttons appear when the OS reports more than 3 (key.mouse.4 = back,
-     * key.mouse.5 = forward). A DPI button is never reported by the OS and is
-     * purely a user toggle.
+     * Mouse parts in body-relative coordinates. The integrated 8-button view has a thumb
+     * rest on the left; M4-M8 are independent shell regions, never detached rectangles.
+     * M9 is the top DPI position. It is a real key.mouse.9 target, but the screen marks it
+     * unidentified until GLFW or an existing binding proves that the game can receive it.
      */
     public static List<MousePart> mouseParts(int buttonCount, boolean dpiButton) {
         List<MousePart> parts = new ArrayList<>();
-        parts.add(new MousePart("key.mouse.left", "", 0.03, 0.03, 0.47, 0.45));
-        parts.add(new MousePart("key.mouse.right", "", 0.53, 0.03, 0.97, 0.45));
+        parts.add(new MousePart("key.mouse.left", "", 0.08, 0.04, 0.47, 0.45));
+        parts.add(new MousePart("key.mouse.right", "", 0.53, 0.04, 0.92, 0.45));
         if (buttonCount >= 3) {
             parts.add(new MousePart("key.mouse.middle", "", 0.40, 0.10, 0.60, 0.32));
         }
         if (dpiButton) {
-            parts.add(new MousePart(null, "DPI", 0.30, 0.49, 0.70, 0.63));
+            parts.add(new MousePart("key.mouse.9", "M9", 0.32, 0.37, 0.68, 0.48));
         }
-        int sides = Math.max(0, Math.min(2, buttonCount - 3));
-        if (sides >= 2) parts.add(new MousePart("key.mouse.5", "", -0.24, 0.48, -0.04, 0.60));
-        if (sides >= 1) parts.add(new MousePart("key.mouse.4", "", -0.24, 0.62, -0.04, 0.74));
+        if (buttonCount >= 8) {
+            parts.add(new MousePart("key.mouse.5", "M5", -0.28, 0.29, -0.02, 0.39));
+            parts.add(new MousePart("key.mouse.4", "M4", -0.28, 0.41, -0.02, 0.51));
+            parts.add(new MousePart("key.mouse.6", "M6", -0.28, 0.53, -0.02, 0.62));
+            parts.add(new MousePart("key.mouse.7", "M7", -0.28, 0.64, -0.02, 0.73));
+            parts.add(new MousePart("key.mouse.8", "M8", -0.28, 0.75, -0.02, 0.84));
+        }
         return parts;
     }
 

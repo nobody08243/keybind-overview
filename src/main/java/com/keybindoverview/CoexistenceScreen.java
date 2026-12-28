@@ -17,7 +17,7 @@ import java.util.Map;
 
 /** Pair-level marking, restore, import/export and reset. Also reachable with filtering off. */
 public class CoexistenceScreen extends Screen {
-    private static final int ROW_H = 34;
+    private static final int ROW_H = 64;
 
     private final KeybindOverviewScreen parent;
     private final String focusRuleId;
@@ -32,10 +32,16 @@ public class CoexistenceScreen extends Screen {
     private long messageStartMs;
 
     private record RowModel(CoexistencePair pair, String firstName, String secondName,
-                            String signature, CoexistenceRules.RuleView view) {}
+                            String firstMod, String secondMod, String firstKeys, String secondKeys,
+                            String signature, CoexistenceRules.RuleView view) {
+        private String fullEndpoint(boolean first) {
+            return (first ? firstMod + "\n" + firstName + " · " + firstKeys + "\n" + pair.firstId()
+                    : secondMod + "\n" + secondName + " · " + secondKeys + "\n" + pair.secondId());
+        }
+    }
 
     public CoexistenceScreen(KeybindOverviewScreen parent, String focusRuleId) {
-        super(Component.translatable("gui.keybindoverview.coexistence_title"));
+        super(ModLanguage.text("gui.keybindoverview.coexistence_title"));
         this.parent = parent;
         this.focusRuleId = focusRuleId;
     }
@@ -53,18 +59,18 @@ public class CoexistenceScreen extends Screen {
                 sayError();
             }
         }).bounds(x, 28, w, Ui.BTN_H).build();
-        toggle.setTooltip(Tooltip.create(Component.translatable("gui.keybindoverview.smart_filter_desc")));
+        toggle.setTooltip(Tooltip.create(ModLanguage.text("gui.keybindoverview.smart_filter_desc")));
         addRenderableWidget(toggle);
 
         int gap = Ui.S4;
         int bw = Math.max(28, (w - 3 * gap) / 4);
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.import_btn"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.import_btn"),
                 b -> onImport()).bounds(x, 52, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.export_short"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.export_short"),
                 b -> onExport()).bounds(x + bw + gap, 52, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.coexistence_reset"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.coexistence_reset"),
                 b -> onReset()).bounds(x + 2 * (bw + gap), 52, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.back"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.back"),
                 b -> onClose()).bounds(x + 3 * (bw + gap), 52, bw, Ui.BTN_H).build());
 
         listTop = 96;
@@ -76,33 +82,41 @@ public class CoexistenceScreen extends Screen {
             RowModel row = rows.get(i);
             int y = listTop + (i - scroll) * ROW_H + 3;
             CoexistenceRules.RuleView view = row.view();
-            boolean hasDelete = view != null && view.deletable();
-            int actionX = x + w - actionW - (hasDelete ? deleteW + gap : 0);
+            boolean builtIn = view != null && view.origin() == CoexistenceRules.Origin.BUILT_IN;
+            boolean hasDelete = view != null && (!builtIn || view.active());
+            boolean hasPrimary = view == null || !builtIn || !view.active();
+            int actionX = x + w - (hasPrimary ? actionW : 0) - (hasDelete ? deleteW + gap : 0);
             String actionKey = view == null ? "gui.keybindoverview.coexistence_mark"
                     : view.active() ? "gui.keybindoverview.coexistence_disable"
                     : "gui.keybindoverview.coexistence_restore";
-            addRenderableWidget(Button.builder(Component.translatable(actionKey), b -> onPrimary(row))
-                    .bounds(actionX, y, actionW, Ui.BTN_H).build());
+            if (hasPrimary) {
+                addRenderableWidget(Button.builder(ModLanguage.text(actionKey), b -> onPrimary(row))
+                        .bounds(actionX, y + 18, actionW, Ui.BTN_H).build());
+            }
             if (hasDelete) {
-                addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.preset_delete"),
-                        b -> onDelete(row)).bounds(x + w - deleteW, y, deleteW, Ui.BTN_H).build());
+                addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.preset_delete"),
+                        b -> onDelete(row)).bounds(x + w - deleteW, y + 18, deleteW, Ui.BTN_H).build());
             }
         }
     }
 
     private Component toggleLabel() {
         return Component.literal(Ui.toggle(CoexistenceStore.isEnabled())
-                + I18n.get("gui.keybindoverview.smart_filter"));
+                + ModLanguage.get("gui.keybindoverview.smart_filter"));
     }
 
     private void rebuildRows() {
         rows.clear();
         Map<String, String> names = new LinkedHashMap<>();
+        Map<String, String> mods = new LinkedHashMap<>();
+        Map<String, String> keyTexts = new LinkedHashMap<>();
         Map<String, String> signatures = new LinkedHashMap<>();
         List<CoexistenceFilter.Binding> bindings = new ArrayList<>();
         for (KeybindGroups.Group group : parent.currentGroups()) {
             for (KeybindGroups.BindEntry entry : group.entries()) {
                 names.put(entry.ruleId(), entry.display());
+                mods.put(entry.ruleId(), group.displayName());
+                keyTexts.put(entry.ruleId(), entry.keyText());
                 String signature = entry.unbound() ? "" : KeybindGroups.comboSignature(entry.saveKey(), entry.extraKeys());
                 signatures.put(entry.ruleId(), signature);
                 bindings.add(new CoexistenceFilter.Binding(entry.ruleId(), group.groupKey(),
@@ -120,8 +134,11 @@ public class CoexistenceScreen extends Screen {
             if (focusRuleId != null && !pair.contains(focusRuleId)) continue;
             String signature = signatures.getOrDefault(pair.firstId(), signatures.getOrDefault(pair.secondId(), ""));
             rows.add(new RowModel(pair,
-                    names.getOrDefault(pair.firstId(), pair.firstId()),
-                    names.getOrDefault(pair.secondId(), pair.secondId()),
+                    names.getOrDefault(pair.firstId(), ModLanguage.get("gui.keybindoverview.coexistence_missing_endpoint")),
+                    names.getOrDefault(pair.secondId(), ModLanguage.get("gui.keybindoverview.coexistence_missing_endpoint")),
+                    mods.getOrDefault(pair.firstId(), ModLanguage.get("gui.keybindoverview.coexistence_unknown_mod")),
+                    mods.getOrDefault(pair.secondId(), ModLanguage.get("gui.keybindoverview.coexistence_unknown_mod")),
+                    keyTexts.getOrDefault(pair.firstId(), ""), keyTexts.getOrDefault(pair.secondId(), ""),
                     signature, CoexistenceStore.find(pair)));
         }
         rows.sort(Comparator.comparing(RowModel::pair));
@@ -137,7 +154,7 @@ public class CoexistenceScreen extends Screen {
             return;
         }
         parent.refreshCoexistence();
-        say(I18n.get(row.view() == null ? "gui.keybindoverview.coexistence_marked"
+        say(ModLanguage.get(row.view() == null ? "gui.keybindoverview.coexistence_marked"
                 : row.view().active() ? "gui.keybindoverview.coexistence_disabled"
                 : "gui.keybindoverview.coexistence_restored"), Ui.OK);
         refreshWidgets();
@@ -145,14 +162,14 @@ public class CoexistenceScreen extends Screen {
 
     private void onDelete(RowModel row) {
         this.minecraft.setScreen(new ConfirmScreen(this,
-                Component.translatable("gui.keybindoverview.confirm_title"),
-                Component.translatable("gui.keybindoverview.coexistence_confirm_delete"),
-                Component.translatable("gui.keybindoverview.confirm_action_delete"),
-                Component.translatable("gui.keybindoverview.cancel"), () -> {
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.coexistence_confirm_delete"),
+                ModLanguage.text("gui.keybindoverview.confirm_action_delete"),
+                ModLanguage.text("gui.keybindoverview.cancel"), () -> {
             this.minecraft.setScreen(this);
-            if (CoexistenceStore.deleteUser(row.pair())) {
+            if (CoexistenceStore.deleteRule(row.pair())) {
                 parent.refreshCoexistence();
-                say(I18n.get("gui.keybindoverview.coexistence_deleted"), Ui.OK);
+                say(ModLanguage.get("gui.keybindoverview.coexistence_deleted"), Ui.OK);
             } else sayError();
             refreshWidgets();
         }, true));
@@ -160,14 +177,14 @@ public class CoexistenceScreen extends Screen {
 
     private void onReset() {
         this.minecraft.setScreen(new ConfirmScreen(this,
-                Component.translatable("gui.keybindoverview.confirm_title"),
-                Component.translatable("gui.keybindoverview.coexistence_confirm_reset"),
-                Component.translatable("gui.keybindoverview.coexistence_reset"),
-                Component.translatable("gui.keybindoverview.cancel"), () -> {
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.coexistence_confirm_reset"),
+                ModLanguage.text("gui.keybindoverview.coexistence_reset"),
+                ModLanguage.text("gui.keybindoverview.cancel"), () -> {
             this.minecraft.setScreen(this);
             if (CoexistenceStore.resetRules()) {
                 parent.refreshCoexistence();
-                say(I18n.get("gui.keybindoverview.coexistence_reset_done"), Ui.OK);
+                say(ModLanguage.get("gui.keybindoverview.coexistence_reset_done"), Ui.OK);
             } else sayError();
             refreshWidgets();
         }, true));
@@ -176,26 +193,26 @@ public class CoexistenceScreen extends Screen {
     private void onExport() {
         var exported = CoexistenceStore.exportFile();
         if (exported == null) sayError();
-        else say(I18n.get("gui.keybindoverview.coexistence_exported", exported.getFileName().toString()), Ui.OK);
+        else say(ModLanguage.get("gui.keybindoverview.coexistence_exported", exported.getFileName().toString()), Ui.OK);
     }
 
     private void onImport() {
         List<java.nio.file.Path> candidates = CoexistenceStore.importCandidates();
         if (candidates.isEmpty()) {
-            say(I18n.get("gui.keybindoverview.coexistence_import_none"), Ui.FAIL);
+            say(ModLanguage.get("gui.keybindoverview.coexistence_import_none"), Ui.FAIL);
             return;
         }
         java.nio.file.Path source = candidates.get(0);
         this.minecraft.setScreen(new ConfirmScreen(this,
-                Component.translatable("gui.keybindoverview.confirm_title"),
-                Component.translatable("gui.keybindoverview.coexistence_confirm_import",
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.coexistence_confirm_import",
                         source.getFileName().toString()),
-                Component.translatable("gui.keybindoverview.confirm_action_import"),
-                Component.translatable("gui.keybindoverview.cancel"), () -> {
+                ModLanguage.text("gui.keybindoverview.confirm_action_import"),
+                ModLanguage.text("gui.keybindoverview.cancel"), () -> {
             this.minecraft.setScreen(this);
             if (CoexistenceStore.importFile(source)) {
                 parent.refreshCoexistence();
-                say(I18n.get("gui.keybindoverview.coexistence_imported"), Ui.OK);
+                say(ModLanguage.get("gui.keybindoverview.coexistence_imported"), Ui.OK);
             } else sayError();
             refreshWidgets();
         }, true));
@@ -204,7 +221,7 @@ public class CoexistenceScreen extends Screen {
     private void sayError() {
         String code = CoexistenceStore.lastError();
         if (code == null || !List.of("parse", "type", "version", "io", "missing").contains(code)) code = "io";
-        say(I18n.get("gui.keybindoverview.coexistence_error." + code), Ui.FAIL);
+        say(ModLanguage.get("gui.keybindoverview.coexistence_error." + code), Ui.FAIL);
     }
 
     private void say(String text, int color) {
@@ -262,10 +279,10 @@ public class CoexistenceScreen extends Screen {
                 Anim.alpha(Ui.TEXT, transition.visibility()));
         Ui.accentRule(g, this.width / 2, Ui.S12 + this.font.lineHeight + 2,
                 Anim.alpha(Ui.ACCENT, transition.visibility()));
-        g.drawString(this.font, I18n.get("gui.keybindoverview.coexistence_list", rows.size()),
+        g.drawString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_list", rows.size()),
                 x, 80, Ui.TEXT_DIM, false);
         if (rows.isEmpty()) {
-            g.drawString(this.font, I18n.get("gui.keybindoverview.coexistence_empty"),
+            g.drawString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_empty"),
                     x, listTop, Ui.TEXT_FAINT, false);
         }
         int actionW = Math.max(48, Math.min(64, w / 7));
@@ -273,34 +290,58 @@ public class CoexistenceScreen extends Screen {
         for (int i = scroll; i < Math.min(rows.size(), scroll + visibleRows); i++) {
             RowModel row = rows.get(i);
             int y = listTop + (i - scroll) * ROW_H;
-            boolean hasDelete = row.view() != null && row.view().deletable();
-            int textW = Math.max(30, w - actionW - (hasDelete ? deleteW + Ui.S4 : 0) - Ui.S12);
+            boolean builtIn = row.view() != null && row.view().origin() == CoexistenceRules.Origin.BUILT_IN;
+            boolean hasDelete = row.view() != null && (!builtIn || row.view().active());
+            boolean hasPrimary = row.view() == null || !builtIn || !row.view().active();
+            int reserved = (hasPrimary ? actionW : 0) + (hasDelete ? deleteW + Ui.S4 : 0);
+            int textW = Math.max(60, w - reserved - Ui.S12);
+            int colW = Math.max(30, (textW - 16) / 2);
             if (i % 2 == 0) g.fill(x - 2, y, x + w, y + ROW_H - 2, 0x18FFFFFF);
-            String names = row.firstName() + "  ↔  " + row.secondName();
-            g.drawString(this.font, KeybindOverviewScreen.clip(this.font, names, textW),
-                    x, y + 3, Ui.TEXT, false);
-            String status = switch (row.view() == null ? 0 : row.view().active() ? 1 : 2) {
-                case 0 -> I18n.get("gui.keybindoverview.coexistence_status_unconfirmed");
-                case 1 -> I18n.get(row.view().origin() == CoexistenceRules.Origin.BUILT_IN
-                        ? "gui.keybindoverview.coexistence_status_builtin"
-                        : "gui.keybindoverview.coexistence_status_user");
-                default -> I18n.get("gui.keybindoverview.coexistence_status_disabled");
-            };
-            String detail = row.view() != null && row.view().builtIn() != null
-                    ? I18n.get(row.view().builtIn().reasonKey()) : row.signature();
-            String line = status + (detail.isBlank() ? "" : " · " + detail);
-            g.drawString(this.font, KeybindOverviewScreen.clip(this.font, line, textW),
-                    x, y + 17, row.view() != null && row.view().active() ? Ui.OK : Ui.TEXT_DIM, false);
+            renderEndpoint(g, row, true, x, y + 2, colW, mouseX, mouseY);
+            renderEndpoint(g, row, false, x + colW + 16, y + 2, colW, mouseX, mouseY);
+            g.drawCenteredString(this.font, "↔", x + colW + 8, y + 16, Ui.TEXT_DIM);
+            String origin = row.view() == null
+                    ? ModLanguage.get("gui.keybindoverview.coexistence_status_unconfirmed")
+                    : ModLanguage.get(builtIn ? "gui.keybindoverview.coexistence_origin_builtin"
+                    : "gui.keybindoverview.coexistence_origin_user");
+            String enabled = row.view() == null ? "" : " · " + ModLanguage.get(row.view().active()
+                    ? "gui.keybindoverview.coexistence_state_enabled"
+                    : "gui.keybindoverview.coexistence_state_disabled");
+            g.drawString(this.font, KeybindOverviewScreen.clip(this.font, origin + enabled, textW),
+                    x, y + 49, row.view() != null && row.view().active() ? Ui.OK : Ui.TEXT_DIM, false);
         }
         if (message != null && Util.getMillis() < messageUntil) {
             Ui.pill(g, this.font, this.width / 2, this.height - Ui.S12 - (this.font.lineHeight + Ui.S4),
                     KeybindOverviewScreen.clip(this.font, message, this.width - 4 * Ui.S16), messageColor,
                     Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L));
         } else {
-            g.drawCenteredString(this.font, I18n.get("gui.keybindoverview.coexistence_footer"),
+            g.drawCenteredString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_footer"),
                     this.width / 2, this.height - Ui.S16, Ui.TEXT_DIM);
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, this.width, this.height, overlay);
     }
+    private void renderEndpoint(GuiGraphics g, RowModel row, boolean first, int x, int y, int width,
+                                int mouseX, int mouseY) {
+        String mod = first ? row.firstMod() : row.secondMod();
+        String name = first ? row.firstName() : row.secondName();
+        String keys = first ? row.firstKeys() : row.secondKeys();
+        String id = first ? row.pair().firstId() : row.pair().secondId();
+        g.drawString(this.font, KeybindOverviewScreen.clip(this.font, mod, width), x, y, Ui.TEXT_DIM, false);
+        String action = name + (keys.isEmpty() ? "" : " · " + keys);
+        g.drawString(this.font, KeybindOverviewScreen.clip(this.font, action, width),
+                x, y + 13, Ui.TEXT, false);
+        g.drawString(this.font, KeybindOverviewScreen.clip(this.font, id, width),
+                x, y + 26, Ui.TEXT_FAINT, false);
+        if (mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 36) {
+            List<Component> tooltip = new ArrayList<>();
+            for (String line : row.fullEndpoint(first).split("\n")) tooltip.add(Component.literal(line));
+            if (row.view() != null && row.view().builtIn() != null) {
+                tooltip.add(ModLanguage.text(row.view().builtIn().reasonKey()));
+                tooltip.add(ModLanguage.text(row.view().builtIn().contextKey()));
+            }
+            g.setComponentTooltipForNextFrame(this.font, tooltip, mouseX, mouseY);
+        }
+    }
+
 }

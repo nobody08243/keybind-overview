@@ -41,7 +41,7 @@ public class ColorPickerScreen extends Screen {
     }
 
     public ColorPickerScreen(Screen parent, String groupKey, String groupDisplay) {
-        super(Component.translatable("gui.keybindoverview.picker_title", groupDisplay));
+        super(ModLanguage.text("gui.keybindoverview.picker_title", groupDisplay));
         this.parent = parent;
         this.groupKey = groupKey;
         this.groupDisplay = groupDisplay;
@@ -63,11 +63,11 @@ public class ColorPickerScreen extends Screen {
         int w = gridWidth();
         // the panel bottom is height/2 + 92, so the buttons have to sit above it
         int by = this.height / 2 + 52;
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.reset"), b -> {
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.reset"), b -> {
             KeybindColors.reset(groupKey);
             back();
         }).bounds(this.width / 2 - w / 2, by, (w - Ui.S8) / 2, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.cancel"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.cancel"),
                 b -> back()).bounds(this.width / 2 - w / 2 + (w - Ui.S8) / 2 + Ui.S8, by,
                 (w - Ui.S8) / 2, Ui.BTN_H).build());
     }
@@ -150,11 +150,11 @@ public class ColorPickerScreen extends Screen {
         int previewColor = (Math.round(previewR.update((targetColor >> 16) & 0xFF, now, 18f)) << 16)
                 | (Math.round(previewG.update((targetColor >> 8) & 0xFF, now, 18f)) << 8)
                 | Math.round(previewB.update(targetColor & 0xFF, now, 18f));
-        g.drawString(this.font, I18n.get("gui.keybindoverview.picker_preview"), x0, py, Ui.TEXT_DIM, false);
-        Ui.swatch(g, x0 + this.font.width(I18n.get("gui.keybindoverview.picker_preview")) + Ui.S8,
+        g.drawString(this.font, ModLanguage.get("gui.keybindoverview.picker_preview"), x0, py, Ui.TEXT_DIM, false);
+        Ui.swatch(g, x0 + this.font.width(ModLanguage.get("gui.keybindoverview.picker_preview")) + Ui.S8,
                 py, 10, previewColor);
         g.drawString(this.font, groupDisplay,
-                x0 + this.font.width(I18n.get("gui.keybindoverview.picker_preview")) + Ui.S8 + 10 + Ui.S8,
+                x0 + this.font.width(ModLanguage.get("gui.keybindoverview.picker_preview")) + Ui.S8 + 10 + Ui.S8,
                 py, Ui.TEXT, true);
         int overlay = transition.overlayArgb();
         if (overlay != 0) {

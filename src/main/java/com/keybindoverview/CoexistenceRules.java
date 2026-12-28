@@ -153,6 +153,14 @@ public final class CoexistenceRules {
             return !builtInsByPair.containsKey(pair.key()) && users.remove(pair.key()) != null;
         }
 
+        /** Delete a user rule, or persist a removable disabled override for a built-in. */
+        public boolean deleteRule(CoexistencePair pair) {
+            if (pair == null) return false;
+            CoexistenceRule builtIn = builtInsByPair.get(pair.key());
+            if (builtIn != null) return disabledBuiltIns.add(builtIn.id());
+            return users.remove(pair.key()) != null;
+        }
+
         public void resetRules() {
             users.clear();
             disabledBuiltIns.clear();

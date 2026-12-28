@@ -44,7 +44,7 @@ public class ProfileScreen extends Screen {
     private final List<int[]> arrowRects = new ArrayList<>();
 
     public ProfileScreen(KeybindOverviewScreen parent) {
-        super(Component.translatable("gui.keybindoverview.presets_title"));
+        super(ModLanguage.text("gui.keybindoverview.presets_title"));
         this.parent = parent;
     }
 
@@ -56,7 +56,7 @@ public class ProfileScreen extends Screen {
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
         nameBox = new EditBox(this.font, x, 28, w, Ui.BTN_H, Component.empty());
-        nameBox.setHint(Component.translatable("gui.keybindoverview.preset_name_hint"));
+        nameBox.setHint(ModLanguage.text("gui.keybindoverview.preset_name_hint"));
         nameBox.setMaxLength(40);
         nameBox.setValue(pendingName);
         nameBox.setResponder(s -> pendingName = s);
@@ -64,19 +64,19 @@ public class ProfileScreen extends Screen {
 
         int bw = Math.max(52, (w - Ui.S8) / 2);
         int by = 52;
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.preset_save"), b -> onSave())
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.preset_save"), b -> onSave())
                 .bounds(x, by, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.import_btn"), b -> onImport())
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.import_btn"), b -> onImport())
                 .bounds(x + bw + Ui.S8, by, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.export_short"), b -> {
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.export_short"), b -> {
             // the parent used to be void, so a failed export still showed a green "exported"
             if (parent.exportSnapshot()) {
-                say(I18n.get("gui.keybindoverview.export_done_here"), Ui.OK);
+                say(ModLanguage.get("gui.keybindoverview.export_done_here"), Ui.OK);
             } else {
-                say(I18n.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
+                say(ModLanguage.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
             }
         }).bounds(x, by + Ui.BTN_H + Ui.S4, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.back"), b -> onClose())
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.back"), b -> onClose())
                 .bounds(x + bw + Ui.S8, by + Ui.BTN_H + Ui.S4, bw, Ui.BTN_H).build());
     }
 
@@ -110,16 +110,16 @@ public class ProfileScreen extends Screen {
         String typed = nameBox.getValue();
         if (KeybindSnapshots.sanitize(typed) == null) {
             // Keep what the player typed so they can fix it.
-            say(I18n.get("gui.keybindoverview.preset_name_invalid"), 0xFFFF7777);
+            say(ModLanguage.get("gui.keybindoverview.preset_name_invalid"), 0xFFFF7777);
             return;
         }
         if (KeybindSnapshots.profileExists(typed)) {
             String safe = KeybindSnapshots.sanitize(typed);
             this.minecraft.setScreen(new ConfirmScreen(this,
-                    Component.translatable("gui.keybindoverview.confirm_title"),
-                    Component.translatable("gui.keybindoverview.confirm_overwrite", safe),
-                    Component.translatable("gui.keybindoverview.confirm_action_overwrite"),
-                    Component.translatable("gui.keybindoverview.cancel"),
+                    ModLanguage.text("gui.keybindoverview.confirm_title"),
+                    ModLanguage.text("gui.keybindoverview.confirm_overwrite", safe),
+                    ModLanguage.text("gui.keybindoverview.confirm_action_overwrite"),
+                    ModLanguage.text("gui.keybindoverview.cancel"),
                     () -> doSave(typed), true));
             return;
         }
@@ -139,9 +139,9 @@ public class ProfileScreen extends Screen {
             }
         }
         if (saved == null) {
-            say(I18n.get("gui.keybindoverview.preset_save_failed_here"), 0xFFFF7777);
+            say(ModLanguage.get("gui.keybindoverview.preset_save_failed_here"), 0xFFFF7777);
         } else {
-            say(I18n.get("gui.keybindoverview.preset_saved", saved), 0xFFA0E8A0);
+            say(ModLanguage.get("gui.keybindoverview.preset_saved", saved), 0xFFA0E8A0);
             nameBox.setValue("");
             pendingName = "";
         }
@@ -149,21 +149,21 @@ public class ProfileScreen extends Screen {
 
     private void onLoad(String name) {
         this.minecraft.setScreen(new ConfirmScreen(this,
-                Component.translatable("gui.keybindoverview.confirm_title"),
-                Component.translatable("gui.keybindoverview.confirm_load", name),
-                Component.translatable("gui.keybindoverview.confirm_action_load"),
-                Component.translatable("gui.keybindoverview.cancel"),
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.confirm_load", name),
+                ModLanguage.text("gui.keybindoverview.confirm_action_load"),
+                ModLanguage.text("gui.keybindoverview.cancel"),
                 () -> {
                     this.minecraft.setScreen(this);
                     var res = parent.loadProfile(name);
                     if (!res.ok()) {
-                        say(I18n.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
+                        say(ModLanguage.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
                     } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
                             || res.missing() > 0 || res.backup() == null) {
-                        say(I18n.get("gui.keybindoverview.preset_loaded_here", name,
+                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", name,
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFFFD97A);
                     } else {
-                        say(I18n.get("gui.keybindoverview.preset_loaded_here", name,
+                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", name,
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFA0E8A0);
                     }
                 }, true));
@@ -171,18 +171,18 @@ public class ProfileScreen extends Screen {
 
     private void onDelete(String name) {
         this.minecraft.setScreen(new ConfirmScreen(this,
-                Component.translatable("gui.keybindoverview.confirm_title"),
-                Component.translatable("gui.keybindoverview.confirm_delete", name),
-                Component.translatable("gui.keybindoverview.confirm_action_delete"),
-                Component.translatable("gui.keybindoverview.cancel"),
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.confirm_delete", name),
+                ModLanguage.text("gui.keybindoverview.confirm_action_delete"),
+                ModLanguage.text("gui.keybindoverview.cancel"),
                 () -> {
                     this.minecraft.setScreen(this);
                     boolean gone = parent.deleteProfile(name);
                     refreshList();
                     if (gone) {
-                        say(I18n.get("gui.keybindoverview.preset_deleted", name), 0xFFA0E8A0);
+                        say(ModLanguage.get("gui.keybindoverview.preset_deleted", name), 0xFFA0E8A0);
                     } else {
-                        say(I18n.get("gui.keybindoverview.preset_delete_failed", name), 0xFFFF7777);
+                        say(ModLanguage.get("gui.keybindoverview.preset_delete_failed", name), 0xFFFF7777);
                     }
                 }, true));
     }
@@ -191,26 +191,26 @@ public class ProfileScreen extends Screen {
         List<java.nio.file.Path> candidates = KeybindSnapshots.importCandidates();
         if (candidates.isEmpty()) {
             // no confirm dialog with a meaningless target - just say there is nothing to import
-            say(I18n.get("gui.keybindoverview.import_none"), 0xFFFF7777);
+            say(ModLanguage.get("gui.keybindoverview.import_none"), 0xFFFF7777);
             return;
         }
         String target = KeybindSnapshots.displayName(candidates.get(0));
         this.minecraft.setScreen(new ConfirmScreen(this,
-                Component.translatable("gui.keybindoverview.confirm_title"),
-                Component.translatable("gui.keybindoverview.confirm_import", target),
-                Component.translatable("gui.keybindoverview.confirm_action_import"),
-                Component.translatable("gui.keybindoverview.cancel"),
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.confirm_import", target),
+                ModLanguage.text("gui.keybindoverview.confirm_action_import"),
+                ModLanguage.text("gui.keybindoverview.cancel"),
                 () -> {
                     this.minecraft.setScreen(this);
                     var res = parent.importSnapshot();
                     if (!res.ok()) {
-                        say(I18n.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
+                        say(ModLanguage.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
                     } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
                             || res.missing() > 0 || res.backup() == null) {
-                        say(I18n.get("gui.keybindoverview.import_done_here", res.source(),
+                        say(ModLanguage.get("gui.keybindoverview.import_done_here", res.source(),
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFFFD97A);
                     } else {
-                        say(I18n.get("gui.keybindoverview.import_done_here", res.source(),
+                        say(ModLanguage.get("gui.keybindoverview.import_done_here", res.source(),
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFA0E8A0);
                     }
                 }, true));
@@ -304,7 +304,7 @@ public class ProfileScreen extends Screen {
         rowRects.clear();
         arrowRects.clear();
 
-        g.drawString(this.font, I18n.get("gui.keybindoverview.presets_list"), x, y, Ui.TEXT_DIM, false);
+        g.drawString(this.font, ModLanguage.get("gui.keybindoverview.presets_list"), x, y, Ui.TEXT_DIM, false);
         y += Ui.S12;
 
         int bottom = this.height - 26;
@@ -325,10 +325,10 @@ public class ProfileScreen extends Screen {
         }
 
         if (profiles.isEmpty()) {
-            g.drawString(this.font, I18n.get("gui.keybindoverview.presets_empty"), x, y, 0xFF707070, false);
+            g.drawString(this.font, ModLanguage.get("gui.keybindoverview.presets_empty"), x, y, 0xFF707070, false);
         } else {
-            int loadW = this.font.width(I18n.get("gui.keybindoverview.preset_load")) + 6;
-            int delW = this.font.width(I18n.get("gui.keybindoverview.preset_delete")) + 6;
+            int loadW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_load")) + 6;
+            int delW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_delete")) + 6;
             for (int i = scroll; i < Math.min(profiles.size(), scroll + visibleRows); i++) {
                 String name = profiles.get(i);
                 int rowY = y + (i - scroll) * ROW_H;
@@ -345,8 +345,8 @@ public class ProfileScreen extends Screen {
 
                 int lx0 = x + w - loadW - delW - Ui.S4;
                 int dx0 = x + w - delW - 2;
-                g.drawString(this.font, I18n.get("gui.keybindoverview.preset_load"), lx0, rowY + 2, Ui.ACCENT, true);
-                g.drawString(this.font, I18n.get("gui.keybindoverview.preset_delete"), dx0, rowY + 2, Ui.FAIL, true);
+                g.drawString(this.font, ModLanguage.get("gui.keybindoverview.preset_load"), lx0, rowY + 2, Ui.ACCENT, true);
+                g.drawString(this.font, ModLanguage.get("gui.keybindoverview.preset_delete"), dx0, rowY + 2, Ui.FAIL, true);
                 rowRects.add(new int[]{lx0 - 2, rowY, lx0 + loadW, rowY + ROW_H, i, 0});
                 rowRects.add(new int[]{dx0 - 2, rowY, dx0 + delW, rowY + ROW_H, i, 1});
             }
@@ -362,7 +362,7 @@ public class ProfileScreen extends Screen {
                     Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L));
         } else {
             g.drawCenteredString(this.font,
-                    KeybindOverviewScreen.clip(this.font, I18n.get("gui.keybindoverview.presets_footer"),
+                    KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.presets_footer"),
                             this.width - 2 * Ui.S8),
                     this.width / 2, this.height - Ui.S16, Ui.TEXT_DIM);
         }

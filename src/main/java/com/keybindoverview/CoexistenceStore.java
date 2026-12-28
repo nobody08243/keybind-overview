@@ -140,6 +140,9 @@ public final class CoexistenceStore {
     public static synchronized boolean deleteUser(CoexistencePair pair) {
         return change(s -> s.deleteUser(pair));
     }
+    public static synchronized boolean deleteRule(CoexistencePair pair) {
+        return change(s -> s.deleteRule(pair));
+    }
     public static synchronized boolean resetRules() {
         return change(CoexistenceRules.State::resetRules);
     }

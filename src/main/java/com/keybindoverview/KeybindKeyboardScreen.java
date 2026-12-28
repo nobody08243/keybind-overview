@@ -11,8 +11,6 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
-import org.lwjgl.system.Platform;
-import org.lwjgl.system.windows.User32;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,7 +29,6 @@ import java.util.Set;
 public class KeybindKeyboardScreen extends Screen {
 
     private static final int TOOLBAR_H = 74;
-    private static final int LEGEND_RESERVED = 46;
     /** Radial stagger: keys further from the centre start later, so the board blooms outward. */
     private static final long KEY_STAGGER_MS = 180;
     private static final long KEY_ANIM_MS = 220;
@@ -44,6 +41,7 @@ public class KeybindKeyboardScreen extends Screen {
     private String activeModifier = null;
     private boolean miscComboOnly = false;
     private int hoveredLegendGroup = -1;
+    private final Set<Integer> activeLegendGroups = new HashSet<>();
     private int legendScroll = 0;
     private int legendRows = 1;
     private boolean legendScrollable = false;
@@ -55,6 +53,7 @@ public class KeybindKeyboardScreen extends Screen {
     private Button miscButton;
     private Button freeKeysButton;
     private Button layoutButton;
+    private Button dpiButton;
     private final List<Button> modifierButtons = new ArrayList<>();
     private final List<int[]> legendRects = new ArrayList<>();
     private record KeyRect(int x0, int y0, int x1, int y1, String saveKey) {}
@@ -115,30 +114,13 @@ public class KeybindKeyboardScreen extends Screen {
     // transient render state
     private String tooltip = null;
 
-    private static Integer mouseButtonCount = null;
-
-    /**
-     * Real button count of the player's mouse via Win32 SM_CMOUSEBUTTONS (LWJGL User32
-     * binding) - 2/3 for plain mice, 5+ for side-button mice. DPI adjust buttons are
-     * handled inside mouse firmware and invisible to the OS, so they are a config toggle
-     * instead. Non-Windows falls back to 3.
-     */
+    /** Only runtime input/binding signals select the integrated mouse, never OS guessing. */
     private static int mouseButtons() {
-        if (mouseButtonCount == null) {
-            try {
-                // Non-Windows defaults to 5 so side buttons (mouse4/mouse5) remain visible on Linux/macOS
-                int n = Platform.get() == Platform.WINDOWS
-                        ? User32.GetSystemMetrics(83 /* SM_CMOUSEBUTTONS */) : 5;
-                mouseButtonCount = n <= 0 ? 5 : Math.min(n, 8);
-            } catch (Throwable t) {
-                mouseButtonCount = 5;
-            }
-        }
-        return mouseButtonCount;
+        return SessionState.mouseButtons.hasSideButtons() ? 8 : 3;
     }
 
     public KeybindKeyboardScreen(Screen parent) {
-        super(Component.translatable("gui.keybindoverview.title"));
+        super(ModLanguage.text("gui.keybindoverview.title"));
         this.parent = parent;
     }
 
@@ -148,10 +130,10 @@ public class KeybindKeyboardScreen extends Screen {
         SearchUtil.invalidateCaches(); // resource packs may have changed since last time
 
         int row1Gap = Ui.S4;
-        int contentW = Ui.wideW(this.width);
-        int contentX = Ui.wideX(this.width);
+        int contentW = KeyboardLayoutMath.contentWidth(this.width);
+        int contentX = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2;
         int maxR1 = contentW;
-        int[] r1Base = {76, 98, 66, 80, 52};
+        int[] r1Base = {76, 98, 66, 80, 52, 64};
         int r1Sum = 0;
         for (int w : r1Base) r1Sum += w;
         r1Sum += row1Gap * (r1Base.length - 1);
@@ -163,8 +145,9 @@ public class KeybindKeyboardScreen extends Screen {
         int bw2 = Math.max(30, (int) (r1Base[2] * r1Scale));
         int bw3 = Math.max(32, (int) (r1Base[3] * r1Scale));
         int bw4 = Math.max(28, (int) (r1Base[4] * r1Scale));
+        int bw5 = Math.max(30, (int) (r1Base[5] * r1Scale));
         int x = contentX;
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.view_list"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.view_list"),
                 b -> closeTo(parent)).bounds(x, 26, bw0, Ui.BTN_H).build());
         x += bw0 + row1Gap;
         Button misc = Button.builder(miscLabel(), b -> {
@@ -179,7 +162,7 @@ public class KeybindKeyboardScreen extends Screen {
             KeybindColors.setDpiButton(!KeybindColors.isDpiButton());
             b.setMessage(dpiLabel());
         }).bounds(x, 26, bw2, 18).build();
-        addRenderableWidget(dpi);
+        dpiButton = addRenderableWidget(dpi);
         x += bw2 + row1Gap;
         freeKeysButton = Button.builder(freeKeysLabel(), b -> {
             SessionState.freeKeysOnly = !SessionState.freeKeysOnly;
@@ -193,6 +176,8 @@ public class KeybindKeyboardScreen extends Screen {
             b.setMessage(layoutLabel());
         }).bounds(x, 26, bw4, 18).build();
         addRenderableWidget(layoutButton);
+        x += bw4 + row1Gap;
+        addRenderableWidget(ModLanguage.switchButton(x, 26, bw5, 18));
 
         int mx = contentX;
         int my = 50;
@@ -216,7 +201,7 @@ public class KeybindKeyboardScreen extends Screen {
         int searchX = mx + Ui.S4;
         int searchW = Math.max(40, contentX + contentW - searchX);
         searchBox = new EditBox(this.font, searchX, my, searchW, Ui.BTN_H, Component.empty());
-        searchBox.setHint(Component.translatable("gui.keybindoverview.search_hint"));
+        searchBox.setHint(ModLanguage.text("gui.keybindoverview.search_hint"));
         searchBox.setMaxLength(60);
         searchQ = SessionState.searchQuery.trim().toLowerCase(Locale.ROOT);
         searchBox.setValue(SessionState.searchQuery);
@@ -267,18 +252,20 @@ public class KeybindKeyboardScreen extends Screen {
                 }
             }
         }
+        SessionState.retainKeyboardGroupLocks(new HashSet<>(groupIndex.keySet()));
+        SessionState.mouseButtons.noteBindings(lightsByKey.keySet());
     }
 
     private Component miscLabel() {
-        return Component.literal(Ui.toggle(miscComboOnly) + I18n.get("gui.keybindoverview.misc_combo"));
+        return Component.literal(Ui.toggle(miscComboOnly) + ModLanguage.get("gui.keybindoverview.misc_combo"));
     }
 
     private Component dpiLabel() {
-        return Component.literal(Ui.toggle(KeybindColors.isDpiButton()) + I18n.get("gui.keybindoverview.dpi_key"));
+        return Component.literal(Ui.toggle(KeybindColors.isDpiButton()) + ModLanguage.get("gui.keybindoverview.dpi_key"));
     }
 
     private Component freeKeysLabel() {
-        return Component.literal(Ui.toggle(SessionState.freeKeysOnly) + I18n.get("gui.keybindoverview.free_keys"));
+        return Component.literal(Ui.toggle(SessionState.freeKeysOnly) + ModLanguage.get("gui.keybindoverview.free_keys"));
     }
 
     private Component layoutLabel() {
@@ -306,8 +293,8 @@ public class KeybindKeyboardScreen extends Screen {
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
         // Exactly one background pass per frame (SmoothGUI/Blur safe), panel behind the widgets.
         super.renderBackground(g, mouseX, mouseY, delta);
-        int x = Math.max(0, Ui.wideX(this.width) - Ui.S8);
-        int w = Math.min(this.width - x, Ui.wideW(this.width) + 2 * Ui.S8);
+        int x = Math.max(0, (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 - Ui.S8);
+        int w = Math.min(this.width - x, KeyboardLayoutMath.contentWidth(this.width) + 2 * Ui.S8);
         Ui.panel(g, x, Ui.S4, w, this.height - 2 * Ui.S4, transition.visibility());
     }
 
@@ -435,9 +422,18 @@ public class KeybindKeyboardScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        SessionState.mouseButtons.noteButton(event.button());
         if (transition.tick()) return true;
         if (transition.closing()) return true;
         if (!transition.inputReady()) return true;
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            for (int[] r : legendRects) {
+                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                    SessionState.toggleKeyboardGroupLock(groups.get(r[4]).groupKey());
+                    return true;
+                }
+            }
+        }
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int[] r : uiRects) {
                 if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
@@ -545,7 +541,7 @@ public class KeybindKeyboardScreen extends Screen {
         g.drawCenteredString(this.font, this.title, this.width / 2, Ui.S8,
                 Anim.alpha(Ui.TEXT, transition.visibility()));
         if (focusSaveKey != null || soloSticky) {
-            String hint = I18n.get("gui.keybindoverview.kb_nav_hint");
+            String hint = ModLanguage.get("gui.keybindoverview.kb_nav_hint");
             int titleW = this.font.width(this.title);
             int room = this.width / 2 - titleW / 2 - Ui.S16 - Ui.S8;
             if (room > 40) {
@@ -563,6 +559,9 @@ public class KeybindKeyboardScreen extends Screen {
         freeKeysPaused = false;
 
         long now = Util.getMillis();
+        // Latching prevents view changes on every frame; hiding the manual toggle avoids a
+        // control that could not hide the auto-detected integrated M9/DPI region.
+        if (dpiButton != null) dpiButton.visible = !SessionState.mouseButtons.hasSideButtons();
         legendAlpha = Anim.enabled()
                 ? Anim.easeOutCubic(Anim.progress(openMs + Anim.dur(LEGEND_DELAY_MS), now, Anim.dur(220)))
                 : 1f;
@@ -572,45 +571,42 @@ public class KeybindKeyboardScreen extends Screen {
         mouseAlpha = mouseT;
         int mouseOffset = (int) ((1f - mouseT) * 28f);
 
-        int contentW = Ui.wideW(this.width);
-        int contentX = Ui.wideX(this.width);
+        int contentW = KeyboardLayoutMath.contentWidth(this.width);
+        int contentX = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2;
 
         int legendH = computeLegendHeight();
-        // Render legend first so hoveredLegendGroup is fresh for the keyboard & mouse below
+        // Render legend first so hover is fresh; active groups may contain many right-locked mods.
         renderLegend(g, mouseX, mouseY, legendH);
-        // Mouse hover wins; otherwise the keyboard solo ([ / ]) drives it.
-        if (hoveredLegendGroup == -1 && soloSticky && soloIndex >= 0 && soloIndex < groups.size()) {
-            hoveredLegendGroup = soloIndex;
-        }
+        updateActiveLegendGroups();
 
         List<List<KeybindLayout.Key>> activeRows = KeybindLayout.rowsFor(SessionState.layoutMode);
         hiddenByLayout = countHiddenByLayout(activeRows);
         Set<String> litKeys = activeComboKeys();
         double maxUnits = maxUnits(activeRows);
-        int mouseAreaW = 76; // 52px mouse body + 16px side-button protrusion + 8px gap
+        int mouseAreaW = KeyboardLayoutMath.MOUSE_AREA_W;
         int availH = Math.max(60, this.height - TOOLBAR_H - legendH - 12);
-        int u = (int) Math.max(8, Math.min(40, Math.min((double) (contentW - 24 - mouseAreaW) / maxUnits,
-                (double) availH / activeRows.size())));
+        int u = KeyboardLayoutMath.keyUnit(contentW, availH, maxUnits, activeRows.size());
         int rowH = u;
         int kbY = TOOLBAR_H + Math.max(0, (availH - rowH * activeRows.size()) / 2) - 4;
         int x0 = contentX + (int) ((contentW - mouseAreaW - maxUnits * u) / 2);
         focusSeen = false;
         renderKeyboard(g, mouseX, mouseY, x0, u, rowH, kbY, activeRows, litKeys);
         if (focusSaveKey != null && !focusSeen) focusSaveKey = null; // layout changed under us
-        renderMouse(g, mouseX, mouseY, x0 + (int) (maxUnits * u) + 22 + mouseOffset,
+        renderMouse(g, mouseX, mouseY,
+                KeyboardLayoutMath.mouseX(contentX, contentW) + mouseOffset,
                 kbY, rowH, activeRows.size(), litKeys);
         int noticeY = this.height - legendH - 12;
         if (hiddenByLayout > 0) {
             g.drawCenteredString(this.font,
                     KeybindOverviewScreen.clip(this.font,
-                            I18n.get("gui.keybindoverview.layout_hidden", hiddenByLayout), this.width - 16),
+                            ModLanguage.get("gui.keybindoverview.layout_hidden", hiddenByLayout), this.width - 16),
                     this.width / 2, noticeY, 0xFFFFD97A);
             noticeY -= 11;
         }
         if (freeKeysPaused) {
             g.drawCenteredString(this.font,
                     KeybindOverviewScreen.clip(this.font,
-                            I18n.get("gui.keybindoverview.free_keys_paused"), this.width - 16),
+                            ModLanguage.get("gui.keybindoverview.free_keys_paused"), this.width - 16),
                     this.width / 2, noticeY, 0xFFFFD97A);
         }
 
@@ -650,7 +646,7 @@ public class KeybindKeyboardScreen extends Screen {
                                 List<List<KeybindLayout.Key>> rows, Set<String> litKeys) {
         boolean comboFilter = litKeys != null;
         boolean qActive = !searchQ.isEmpty();
-        boolean solo = hoveredLegendGroup != -1;
+        boolean solo = !activeLegendGroups.isEmpty();
         boolean freeOnly = SessionState.freeKeysOnly && !qActive && !solo && !comboFilter;
         // Never silently drop the free-key overlay: keep showing it (dimmed) and say so.
         boolean freeSuppressed = SessionState.freeKeysOnly && !freeOnly;
@@ -707,7 +703,7 @@ public class KeybindKeyboardScreen extends Screen {
                     labelColor = 0xFF8AA896;
                 } else if (lit) {
                     Light light = pickDisplayLight(k.saveKey(), ls, solo, qActive);
-                    boolean soloMatch = !solo || anyGroupMatch(ls, hoveredLegendGroup);
+                    boolean soloMatch = !solo || anyGroupMatch(ls, activeLegendGroups);
                     boolean queryMatch = !qActive || lightsMatchQ(k.saveKey(), ls, searchQ);
                     highlight = soloMatch && queryMatch;
                     int color = light.color() & 0x00FFFFFF;
@@ -823,8 +819,9 @@ public class KeybindKeyboardScreen extends Screen {
         return false;
     }
 
-    private boolean anyGroupMatch(List<Light> lights, int wanted) {
-        for (Light light : lights) if (light.groupIdx() == wanted) return true;
+    private static boolean anyGroupMatch(List<Light> lights, Set<Integer> activeGroups) {
+        if (activeGroups.isEmpty()) return true;
+        for (Light light : lights) if (activeGroups.contains(light.groupIdx())) return true;
         return false;
     }
 
@@ -858,7 +855,7 @@ public class KeybindKeyboardScreen extends Screen {
     private Light pickDisplayLight(String saveKey, List<Light> ls, boolean solo, boolean qActive) {
         if (solo) {
             for (Light l : ls) {
-                if (l.groupIdx() == hoveredLegendGroup) return l;
+                if (activeLegendGroups.contains(l.groupIdx())) return l;
             }
         }
         if (qActive) {
@@ -884,21 +881,26 @@ public class KeybindKeyboardScreen extends Screen {
         return false;
     }
 
-    /** Mouse drawn to the right of the keyboard; style follows the detected hardware. */
+    /** Mouse drawn to the right of the keyboard; style follows reliable runtime signals. */
     private void renderMouse(GuiGraphics g, int mouseX, int mouseY,
                              int mx, int kbY, int rowH, int rowCount, Set<String> litKeys) {
-        if (mx + 52 > this.width - 4) return;
-        int mw = 52;
-        int mh = 80;
+        boolean integrated = SessionState.mouseButtons.hasSideButtons();
+        if (KeyboardLayoutMath.sideButtonX(mx) < 4) return;
+        int mw = KeyboardLayoutMath.MOUSE_BODY_W;
+        int mh = KeyboardLayoutMath.MOUSE_BODY_H;
         int my = kbY + Math.max(0, (rowH * rowCount - mh) / 2);
-        List<KeybindLayout.MousePart> parts =
-                KeybindLayout.mouseParts(mouseButtons(), KeybindColors.isDpiButton());
+        boolean showM9 = integrated || KeybindColors.isDpiButton()
+                || SessionState.mouseButtons.isKnown(8);
+        List<KeybindLayout.MousePart> parts = KeybindLayout.mouseParts(mouseButtons(), showM9);
 
-        g.fill(mx + 1, my + 3, mx + mw + 1, my + mh + 3, Anim.alpha(0xFF12131A, mouseAlpha));
-        g.fill(mx, my, mx + mw, my + mh, Anim.alpha(0xFF1A1C24, mouseAlpha));
-        g.renderOutline(mx, my, mw, mh, Anim.alpha(0xFF3B3F52, mouseAlpha));
+        if (integrated) renderIntegratedShell(g, mx, my, mw, mh);
+        else {
+            g.fill(mx + 1, my + 3, mx + mw + 1, my + mh + 3, Anim.alpha(0xFF12131A, mouseAlpha));
+            g.fill(mx, my, mx + mw, my + mh, Anim.alpha(0xFF1A1C24, mouseAlpha));
+            g.renderOutline(mx, my, mw, mh, Anim.alpha(0xFF3B3F52, mouseAlpha));
+        }
 
-        boolean solo = hoveredLegendGroup != -1;
+        boolean solo = !activeLegendGroups.isEmpty();
         boolean qActive = !searchQ.isEmpty();
         boolean showFree = SessionState.freeKeysOnly && !qActive && !solo && litKeys == null;
         boolean freePaused = SessionState.freeKeysOnly && !showFree;
@@ -911,27 +913,29 @@ public class KeybindKeyboardScreen extends Screen {
             int py = (int) (my + p.fy0() * mh);
             int pw = Math.max(3, (int) ((p.fx1() - p.fx0()) * mw));
             int ph = Math.max(3, (int) ((p.fy1() - p.fy0()) * mh));
-            boolean isDpi = p.saveKey() == null;
-            List<Light> ls = isDpi ? null : lightsByKey.get(p.saveKey());
+            boolean isDpi = "key.mouse.9".equals(p.saveKey());
+            List<Light> ls = lightsByKey.get(p.saveKey());
             boolean hasLights = ls != null && !ls.isEmpty();
+            boolean dpiUsable = !isDpi || hasLights || SessionState.mouseButtons.isKnown(8);
+            if (dpiUsable) keyRects.add(new KeyRect(px, py, px + pw, py + ph, p.saveKey()));
             boolean lit = hasLights && (litKeys == null || litKeys.contains(p.saveKey()));
-            boolean soloMatch = !solo || (hasLights && anyGroupMatch(ls, hoveredLegendGroup));
+            boolean soloMatch = !solo || (hasLights && anyGroupMatch(ls, activeLegendGroups));
             boolean queryMatch = !qActive || (hasLights && lightsMatchQ(p.saveKey(), ls, searchQ));
             boolean highlight = soloMatch && queryMatch;
             boolean hovered = mouseX >= px && mouseX < px + pw && mouseY >= py && mouseY < py + ph;
-            String id = isDpi ? "mouse:dpi" : p.saveKey();
-            KeyMotion motion = motionFor(id);
-            float hover = motion.hover.update(hovered ? 1f : 0f, now, 22f);
-            float active = motion.active.update(isDpi ? 0f : (hasLights || showFree || (freePaused && !hasLights) ? 1f : 0f), now, 14f);
-            boolean conflicting = !isDpi && lit && highlight && anyConflict(ls);
+            KeyMotion motion = motionFor(p.saveKey());
+            float hover = motion.hover.update(hovered && dpiUsable ? 1f : 0f, now, 22f);
+            float active = motion.active.update(hasLights || showFree || (freePaused && !hasLights) ? 1f : 0f,
+                    now, 14f);
+            boolean conflicting = lit && highlight && anyConflict(ls);
             float conflict = motion.conflict.update(conflicting ? 1f : 0f, now, 16f);
 
             int body = 0xFF262933;
             int edge = 0xFF3B3F52;
             boolean overflow = false;
-            if (isDpi) {
-                body = 0xFF262933;
-                edge = 0xFF4A4F63;
+            if (isDpi && !SessionState.mouseButtons.isKnown(8) && !hasLights) {
+                body = 0xFF1B1D24;
+                edge = 0xFF454751;
             } else if (showFree) {
                 body = hasLights ? 0xFF1A1C24 : 0xFF2B8A3E;
                 edge = hasLights ? 0xFF2B2F3B : 0xFF51CF66;
@@ -948,14 +952,19 @@ public class KeybindKeyboardScreen extends Screen {
             int displayBody = Ui.mix(0xFF262933, body, active);
             displayBody = Ui.mix(displayBody, 0xFF515563, hover * 0.24f);
             int displayEdge = Ui.mix(edge, Ui.TEXT, hover * 0.65f);
-            g.fill(px, py, px + pw, py + ph, Anim.alpha(displayBody, mouseAlpha));
+            int aBody = Anim.alpha(displayBody, mouseAlpha);
+            int aEdge = Anim.alpha(displayEdge, mouseAlpha);
+            if (integrated) drawIntegratedPart(g, p, px, py, pw, ph, aBody, aEdge);
+            else {
+                g.fill(px, py, px + pw, py + ph, aBody);
+                g.renderOutline(px, py, pw, ph, aEdge);
+            }
             if (overflow) {
                 int stripe = Anim.alpha(0x55000000, mouseAlpha * active);
                 for (int yy = py + 2; yy < py + ph - 1; yy += 3) {
                     g.fill(px + 1, yy, px + pw - 1, yy + 1, stripe);
                 }
             }
-            g.renderOutline(px, py, pw, ph, Anim.alpha(displayEdge, mouseAlpha));
             if (conflict > 0.001f) {
                 g.renderOutline(px, py, pw, ph,
                         Anim.alpha((pulseAlpha << 24) | 0xFF5555, mouseAlpha * conflict));
@@ -964,56 +973,74 @@ public class KeybindKeyboardScreen extends Screen {
                             Anim.alpha(Ui.TEXT, mouseAlpha * conflict), false);
                 }
             }
-            if (isDpi) {
-                g.drawCenteredString(this.font, "DPI", px + pw / 2,
-                        py + (ph - this.font.lineHeight) / 2 + 1,
-                        Anim.alpha(Ui.TEXT_DIM, mouseAlpha));
+            if (isDpi || p.saveKey().startsWith("key.mouse.") && p.saveKey().matches("key\\.mouse\\.[4-9]")) {
+                String label = isDpi ? "M9" : "M" + p.saveKey().substring("key.mouse.".length());
+                int labelColor = isDpi && !SessionState.mouseButtons.isKnown(8) && !hasLights
+                        ? Ui.TEXT_FAINT : Ui.TEXT_DIM;
+                g.drawCenteredString(this.font, label, px + pw / 2,
+                        py + Math.max(0, (ph - this.font.lineHeight) / 2),
+                        Anim.alpha(labelColor, mouseAlpha));
             }
 
             if (hovered) {
-                if (isDpi) tooltip = I18n.get("gui.keybindoverview.dpi_key");
-                else if (hasLights) tooltip = formatTooltip(ls);
-                else tooltip = I18n.get("gui.keybindoverview.unbound");
+                if (isDpi) {
+                    String state = ModLanguage.get(SessionState.mouseButtons.isKnown(8) || hasLights
+                            ? "gui.keybindoverview.mouse_m9_reported"
+                            : "gui.keybindoverview.mouse_m9_unknown");
+                    tooltip = "M9 / DPI\n" + state + (hasLights ? "\n" + formatTooltip(ls) : "");
+                } else if (hasLights) tooltip = formatTooltip(ls);
+                else tooltip = KeybindGroups.keyDisplay(p.saveKey()) + "\n"
+                        + ModLanguage.get("gui.keybindoverview.unbound");
             }
         }
+    }
 
-        // Extra chips below the mouse body for bound mouse6..mouse8 on any platform.
-        int chipY = my + mh + 4;
-        for (int btn = 5; btn <= 7; btn++) {
-            String key = "key.mouse." + (btn + 1);
-            List<Light> ls = lightsByKey.get(key);
-            boolean idle = ls == null || ls.isEmpty();
-            if (idle) ls = List.of();
-            boolean lit = !idle && (litKeys == null || litKeys.contains(key));
-            boolean soloMatch = !solo || anyGroupMatch(ls, hoveredLegendGroup);
-            boolean queryMatch = !qActive || (!idle && lightsMatchQ(key, ls, searchQ));
-            boolean highlight = lit && soloMatch && queryMatch;
-            int ch = 12;
-            boolean hovered = mouseX >= mx - 1 && mouseX < mx + mw + 1
-                    && mouseY >= chipY - 1 && mouseY < chipY + ch + 1;
-            KeyMotion motion = motionFor(key);
-            float hover = motion.hover.update(hovered ? 1f : 0f, now, 22f);
-            float active = motion.active.update(highlight ? 1f : 0f, now, 14f);
-            int color = idle ? 0xFF262933 : (pickDisplayLight(key, ls, solo, qActive).color() & 0x00FFFFFF);
-            int body = Ui.mix(0xFF262933, 0xFF000000 | color, active);
-            body = Ui.mix(body, 0xFF515563, hover * 0.24f);
-            g.fill(mx, chipY, mx + mw, chipY + ch, Anim.alpha(body, mouseAlpha));
-            if (highlight && !idle) {
-                Light chipLight = pickDisplayLight(key, ls, solo, qActive);
-                if (chipLight.groupIdx() < groups.size()
-                        && KeybindColors.isOverflow(groups.get(chipLight.groupIdx()).groupKey())) {
-                    int stripe = Anim.alpha(0x55000000, mouseAlpha * active);
-                    for (int yy = chipY + 2; yy < chipY + ch - 1; yy += 3) {
-                        g.fill(mx + 1, yy, mx + mw - 1, yy + 1, stripe);
-                    }
-                }
+    /** Programmatic long-body/top-view silhouette with a fused left thumb rest. */
+    private void renderIntegratedShell(GuiGraphics g, int mx, int my, int mw, int mh) {
+        int shadow = Anim.alpha(0xFF101117, mouseAlpha);
+        int shell = Anim.alpha(0xFF20232C, mouseAlpha);
+        int edge = Anim.alpha(0xFF505564, mouseAlpha);
+        for (int yy = 0; yy < mh; yy += 2) {
+            double t = (yy + 1.0) / mh;
+            int inset = (int) Math.round((1.0 - Math.sin(Math.PI * t)) * mw * 0.12);
+            int y1 = Math.min(mh, yy + 2);
+            g.fill(mx + inset + 2, my + yy + 3, mx + mw - inset + 2, my + y1 + 3, shadow);
+            g.fill(mx + inset, my + yy, mx + mw - inset, my + y1, shell);
+            g.fill(mx + inset, my + yy, mx + inset + 1, my + y1, edge);
+            g.fill(mx + mw - inset - 1, my + yy, mx + mw - inset, my + y1, edge);
+        }
+        // Thumb rest is part of the silhouette, underneath the five independent side keys.
+        g.fill(mx - 9, my + mh * 43 / 100 + 2, mx + 5, my + mh * 90 / 100 + 3, shadow);
+        g.fill(mx - 11, my + mh * 42 / 100, mx + 4, my + mh * 88 / 100, shell);
+        g.fill(mx - 11, my + mh * 42 / 100, mx - 10, my + mh * 88 / 100, edge);
+        g.fill(mx + 1, my + 4, mx + mw / 2 - 1, my + mh * 44 / 100,
+                Anim.alpha(0x18FFFFFF, mouseAlpha));
+        g.fill(mx + mw / 2, my + 7, mx + mw / 2 + 1, my + mh * 46 / 100,
+                Anim.alpha(0xFF11131A, mouseAlpha));
+    }
+
+    private void drawIntegratedPart(GuiGraphics g, KeybindLayout.MousePart p,
+                                    int px, int py, int pw, int ph, int body, int edge) {
+        boolean main = "key.mouse.left".equals(p.saveKey()) || "key.mouse.right".equals(p.saveKey());
+        boolean wheel = "key.mouse.middle".equals(p.saveKey());
+        if (main) {
+            g.fill(px + 2, py, px + pw - 1, py + 2, edge);
+            g.fill(px + 1, py + 2, px + pw, py + ph, body);
+            g.renderOutline(px + 1, py + 2, Math.max(1, pw - 1), Math.max(1, ph - 2), edge);
+            g.fill(px + 3, py + 3, px + pw - 2, py + 4, Anim.alpha(0x24FFFFFF, mouseAlpha));
+        } else if (wheel) {
+            g.fill(px + 1, py, px + pw - 1, py + ph, body);
+            g.fill(px, py + 2, px + pw, py + ph - 2, body);
+            g.renderOutline(px, py + 1, pw, Math.max(1, ph - 2), edge);
+            for (int yy = py + 3; yy < py + ph - 2; yy += 3) {
+                g.fill(px + 2, yy, px + pw - 2, yy + 1, Anim.alpha(0xFF11131A, mouseAlpha));
             }
-            g.renderOutline(mx, chipY, mw, ch,
-                    Anim.alpha(Ui.mix(0xFF3B3F52, Ui.TEXT, hover * 0.75f), mouseAlpha));
-            g.drawCenteredString(this.font, "M" + (btn + 1), mx + mw / 2, chipY + 2,
-                    Anim.alpha(Ui.mix(idle ? Ui.TEXT_FAINT : Ui.TEXT_DIM, 0xFF101014, active), mouseAlpha));
-            if (hovered && !idle) tooltip = formatTooltip(ls);
-            chipY += ch + 2;
+        } else {
+            g.fill(px + 1, py + 1, px + pw + 1, py + ph + 1,
+                    Anim.alpha(0xFF111218, mouseAlpha));
+            g.fill(px, py, px + pw, py + ph, body);
+            g.renderOutline(px, py, pw, ph, edge);
+            g.fill(px + 1, py + 1, px + pw - 1, py + 2, Anim.alpha(0x20FFFFFF, mouseAlpha));
         }
     }
 
@@ -1031,7 +1058,7 @@ public class KeybindKeyboardScreen extends Screen {
         }
         if (ls.size() > limit) {
             sb.append("\n+").append(ls.size() - limit).append(" ")
-                    .append(I18n.get("gui.keybindoverview.tooltip_more"));
+                    .append(ModLanguage.get("gui.keybindoverview.tooltip_more"));
         }
         return sb.toString();
     }
@@ -1048,13 +1075,26 @@ public class KeybindKeyboardScreen extends Screen {
                 : grp.displayName() + " (" + total + ")";
     }
 
+    private void updateActiveLegendGroups() {
+        activeLegendGroups.clear();
+        if (hoveredLegendGroup >= 0) {
+            activeLegendGroups.add(hoveredLegendGroup);
+        } else if (soloSticky && soloIndex >= 0 && soloIndex < groups.size()) {
+            activeLegendGroups.add(soloIndex);
+        } else {
+            for (int i = 0; i < groups.size(); i++) {
+                if (SessionState.isKeyboardGroupLocked(groups.get(i).groupKey())) activeLegendGroups.add(i);
+            }
+        }
+    }
+
     private int legendRowStep() {
         return legendRows >= 3 ? 12 : 14;
     }
 
     private int computeLegendHeight() {
-        int left = Ui.wideX(this.width) + Ui.S12;
-        int right = Ui.wideX(this.width) + Ui.wideW(this.width) - Ui.S8;
+        int left = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + Ui.S12;
+        int right = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + KeyboardLayoutMath.contentWidth(this.width) - Ui.S8;
         int rows = 1;
         int x = left;
         for (KeybindGroups.Group grp : groups) {
@@ -1068,10 +1108,10 @@ public class KeybindKeyboardScreen extends Screen {
         legendRows = rows;
         int rowStep = legendRowStep();
         int wanted = 18 + rows * rowStep;
-        int maxH = Math.max(LEGEND_RESERVED, this.height / 2);
-        legendScrollable = wanted > maxH;
+        int height = KeyboardLayoutMath.legendHeight(rows, this.height);
+        legendScrollable = wanted > height;
         if (!legendScrollable) legendScroll = 0;
-        return Math.max(LEGEND_RESERVED, Math.min(maxH, wanted));
+        return height;
     }
 
     private void renderLegend(GuiGraphics g, int mouseX, int mouseY, int legendH) {
@@ -1082,16 +1122,16 @@ public class KeybindKeyboardScreen extends Screen {
         int maxScroll = Math.max(0, legendRows - visibleRows);
         legendScroll = Math.max(0, Math.min(maxScroll, legendScroll));
 
-        int left = Ui.wideX(this.width) + Ui.S12;
-        int right = Ui.wideX(this.width) + Ui.wideW(this.width) - Ui.S8;
-        g.drawString(this.font, I18n.get("gui.keybindoverview.legend_hint"), left, top - 12,
-                Anim.alpha(Ui.TEXT_DIM, legendAlpha), false);
-
-        String cb = I18n.get("gui.keybindoverview.colorblind") + ": "
-                + I18n.get(KeybindColors.isColorblind()
+        int left = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + Ui.S12;
+        int right = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + KeyboardLayoutMath.contentWidth(this.width) - Ui.S8;
+        String cb = ModLanguage.get("gui.keybindoverview.colorblind") + ": "
+                + ModLanguage.get(KeybindColors.isColorblind()
                 ? "gui.keybindoverview.on" : "gui.keybindoverview.off");
         int cbW = this.font.width(cb);
         int cbX = right - cbW;
+        int hintRoom = Math.max(0, cbX - left - (legendScrollable ? 34 : 8));
+        g.drawString(this.font, clip(this.font, ModLanguage.get("gui.keybindoverview.legend_hint"), hintRoom),
+                left, top - 12, Anim.alpha(Ui.TEXT_DIM, legendAlpha), false);
         boolean cbHover = mouseX >= cbX - 2 && mouseX <= cbX + cbW && mouseY >= top - 13 && mouseY < top - 1;
         float cbh = colorblindHover.update(cbHover ? 1f : 0f, Util.getMillis(), 22f);
         g.drawString(this.font, cb, cbX, top - 12,
@@ -1130,15 +1170,21 @@ public class KeybindKeyboardScreen extends Screen {
             int y = top + (row - legendScroll) * rowStep;
             boolean hovered = mouseX >= x && mouseX <= x + totalW && mouseY >= y && mouseY < y + 11;
             boolean kbSelected = soloSticky && gi == soloIndex;
+            boolean locked = SessionState.isKeyboardGroupLocked(grp.groupKey());
             if (hovered) hoveredLegendGroup = gi;
             long now = Util.getMillis();
             KeyMotion motion = motionFor("legend:" + grp.groupKey());
             float hover = motion.hover.update(hovered ? 1f : 0f, now, 22f);
-            float selected = motion.active.update(kbSelected ? 1f : 0f, now, 16f);
+            float selected = motion.active.update(kbSelected || locked ? 1f : 0f, now, 16f);
             float emphasis = Math.max(hover, selected);
             if (emphasis > 0.001f) {
                 g.fill(x - 2, y - 1, x + totalW, y + 11,
-                        Anim.alpha(0x30FFFFFF, legendAlpha * emphasis));
+                        Anim.alpha(locked ? 0x3866CCFF : 0x30FFFFFF, legendAlpha * emphasis));
+            }
+            if (locked) {
+                g.renderOutline(x - 2, y - 1, totalW + 2, 12, Anim.alpha(Ui.ACCENT, legendAlpha));
+                g.drawString(this.font, "✓", x + totalW - 12, y,
+                        Anim.alpha(Ui.OK, legendAlpha), true);
             }
             g.fill(x, y + 1, x + 8, y + 9, Anim.alpha(0xFF000000 | color, legendAlpha));
             if (KeybindColors.isOverflow(grp.groupKey())) {

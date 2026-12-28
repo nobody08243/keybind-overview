@@ -19,6 +19,8 @@ public final class SessionState {
     public static boolean hideUnbound = false;
     public static final Set<String> collapsed = new HashSet<>();
     public static KeybindLayout.LayoutMode layoutMode = KeybindLayout.LayoutMode.FULL;
+    /** Runtime-only mouse signals; never persisted as a claim about physical hardware. */
+    public static final MouseButtonState mouseButtons = new MouseButtonState();
     public static boolean freeKeysOnly = false;
     /**
      * Entry ids that must stay visible even while "hide unbound" is on - an entry that was
@@ -30,6 +32,32 @@ public final class SessionState {
      * regroup so the moved entry does not silently drop out of the current search.
      */
     public static final Set<String> pinned = new HashSet<>();
+
+    /** Keyboard-legend locks survive view switches and resizes for this game session. */
+    private static final Set<String> keyboardGroupLocks = new HashSet<>();
+
+    /** Toggles one group only and returns its new locked state. */
+    public static boolean toggleKeyboardGroupLock(String groupKey) {
+        if (groupKey == null || groupKey.isBlank()) return false;
+        if (!keyboardGroupLocks.add(groupKey)) {
+            keyboardGroupLocks.remove(groupKey);
+            return false;
+        }
+        return true;
+    }
+
+    public static boolean isKeyboardGroupLocked(String groupKey) {
+        return groupKey != null && keyboardGroupLocks.contains(groupKey);
+    }
+
+    public static Set<String> keyboardGroupLocks() {
+        return Set.copyOf(keyboardGroupLocks);
+    }
+
+    /** Drops only locks for mods that are no longer present; other locks stay independent. */
+    public static void retainKeyboardGroupLocks(Set<String> presentGroups) {
+        keyboardGroupLocks.retainAll(presentGroups);
+    }
 
     private SessionState() {}
 }

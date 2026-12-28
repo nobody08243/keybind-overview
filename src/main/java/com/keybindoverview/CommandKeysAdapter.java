@@ -117,7 +117,7 @@ public final class CommandKeysAdapter {
         String name = optString(macro, "name", "");
         if (!name.isBlank()) return name;
         // Never leak raw command/chat message text from unnamed macros
-        return net.minecraft.client.resources.language.I18n.get("gui.keybindoverview.unnamed_macro");
+        return ModLanguage.get("gui.keybindoverview.unnamed_macro");
     }
 
     /** Translated key label like the vanilla controls screen shows ("Y", "Mouse 5"...). */

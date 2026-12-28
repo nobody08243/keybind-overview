@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSelectionList;
+import net.minecraft.client.input.MouseButtonEvent;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
@@ -29,6 +30,8 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
     private final int rowWidth;
     private int focusedIndex = -1;
     private boolean rtl = false;
+    private boolean scrollbarDragging = false;
+    private double scrollbarGrabOffset = 0.0;
 
     public KeybindListWidget(Minecraft mc, int width, int height, int y, int itemHeight) {
         super(mc, width, height, y, itemHeight);
@@ -41,6 +44,7 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
     }
 
     public void setRows(List<Row> rows) {
+        scrollbarDragging = false;
         // Rebuilt model objects inherit their old motion, so filtering or collapsing never
         // makes a persistent row's hover/focus/press channel jump back to zero.
         Map<String, RowMotion> previous = new HashMap<>();
@@ -87,6 +91,56 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
         return rtl;
     }
 
+    public boolean isScrollbarDragging() {
+        return scrollbarDragging;
+    }
+
+    /** Track hit area used by the parent to cancel any pending smooth-wheel motion. */
+    public boolean isScrollbarAt(double mouseX, double mouseY) {
+        return scrollbarVisible()
+                && ScrollDragMath.inside(mouseX, scrollBarX() - 2, SCROLLBAR_WIDTH + 4)
+                && ScrollDragMath.inside(mouseY, getY(), getHeight());
+    }
+
+    @Override
+    public boolean updateScrolling(MouseButtonEvent event) {
+        if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT || !isScrollbarAt(event.x(), event.y())) {
+            return false;
+        }
+        int thumbHeight = scrollerHeight();
+        int thumbY = scrollBarY();
+        boolean onThumb = ScrollDragMath.inside(event.y(), thumbY, thumbHeight);
+        scrollbarGrabOffset = onThumb
+                ? ScrollDragMath.grabOffset(event.y(), thumbY, thumbHeight)
+                : thumbHeight / 2.0;
+        scrollbarDragging = true;
+        if (!onThumb) {
+            // Track clicks centre the thumb under the pointer; thumb clicks never jump.
+            setScrollAmount(ScrollDragMath.scrollForDrag(event.y(), getY(), getHeight(),
+                    thumbHeight, maxScrollAmount(), scrollbarGrabOffset));
+        }
+        return true;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (scrollbarDragging && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            setScrollAmount(ScrollDragMath.scrollForDrag(event.y(), getY(), getHeight(),
+                    scrollerHeight(), maxScrollAmount(), scrollbarGrabOffset));
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public void onRelease(MouseButtonEvent event) {
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            scrollbarDragging = false;
+            scrollbarGrabOffset = 0.0;
+        }
+        super.onRelease(event);
+    }
+
     @Override
     protected void updateWidgetNarration(net.minecraft.client.gui.narration.NarrationElementOutput output) {
         int i = focusedIndex;
@@ -103,6 +157,7 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
         final Anim.Channel focus = new Anim.Channel(0f);
         final Anim.Channel press = new Anim.Channel(0f);
         long pressUntil;
+        long marqueeStartMs;
     }
 
     public abstract static class Row extends AbstractSelectionList.Entry<Row> {
@@ -147,6 +202,12 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
 
         protected void pulsePress() {
             motion.pressUntil = net.minecraft.util.Util.getMillis() + 130L;
+        }
+
+        protected int marqueeOffset(int textWidth, int viewportWidth, long now) {
+            if (textWidth <= viewportWidth) return 0;
+            if (motion.marqueeStartMs == 0L) motion.marqueeStartMs = now;
+            return IndexMarquee.offset(textWidth, viewportWidth, now - motion.marqueeStartMs);
         }
 
         public String rowId() {
@@ -344,8 +405,11 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             int chipW = font.width(keyText) + Ui.S8;
             int badgeW = badge == null ? 0 : font.width(badge) + Ui.S4;
             int nameMax = Math.max(20, rowWidth - chipW - badgeW - Ui.S16 - Ui.S12);
-            String label = KeybindOverviewScreen.clip(font, nameText, nameMax);
-            int nameW = font.width(label);
+            String label = nameText;
+            int fullNameW = font.width(label);
+            int nameW = Math.min(fullNameW, nameMax);
+            int nameOffset = marqueeOffset(fullNameW, nameMax, now);
+            boolean scrollingName = fullNameW > nameMax;
             int chipY = y + (h - chipH) / 2;
             int textY = y + (h - font.lineHeight) / 2;
             int leaderY = y + h / 2;
@@ -356,9 +420,12 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
 
             if (rtl) {
                 int chipX = x + Ui.S8;
-                int nameX = x + rowWidth - Ui.S8 - nameW;
-                g.drawString(font, label, nameX, textY, displayNameColor, true);
-                Ui.leader(g, chipX + chipW + badgeW + Ui.S8, nameX - Ui.S4, leaderY, leaderColor);
+                int nameRight = x + rowWidth - Ui.S8;
+                int nameAreaLeft = scrollingName ? nameRight - nameMax : nameRight - nameW;
+                int nameX = scrollingName ? nameAreaLeft - nameOffset : nameRight - nameW;
+                drawName(g, font, label, nameAreaLeft, nameRight, nameX, textY,
+                        displayNameColor, scrollingName);
+                Ui.leader(g, chipX + chipW + badgeW + Ui.S8, nameAreaLeft - Ui.S4, leaderY, leaderColor);
                 Ui.keycap(g, font, chipX, chipY, chipH, keyText, edge, keyCol, hover, press);
                 if (badge != null) {
                     g.drawString(font, badge, chipX + chipW + Ui.S4, textY,
@@ -367,12 +434,28 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             } else {
                 int chipX = x + rowWidth - Ui.S8 - chipW;
                 int nameX = x + Ui.S12;
-                g.drawString(font, label, nameX, textY, displayNameColor, true);
+                drawName(g, font, label, nameX, nameX + nameMax, nameX - nameOffset, textY,
+                        displayNameColor, scrollingName);
                 Ui.leader(g, nameX + nameW + Ui.S8, chipX - badgeW - Ui.S4, leaderY, leaderColor);
                 if (badge != null) {
                     g.drawString(font, badge, chipX - badgeW, textY, Anim.alpha(badgeColor, a), true);
                 }
                 Ui.keycap(g, font, chipX, chipY, chipH, keyText, edge, keyCol, hover, press);
+            }
+        }
+
+        private void drawName(GuiGraphics g, Font font, String text, int areaLeft, int areaRight,
+                              int textX, int textY, int color, boolean clip) {
+            if (!clip) {
+                g.drawString(font, text, textX, textY, color, true);
+                return;
+            }
+            // The marquee must stay inside its own row and never paint over the key chip.
+            g.enableScissor(areaLeft, textY - 1, areaRight, textY + font.lineHeight + 1);
+            try {
+                g.drawString(font, text, textX, textY, color, true);
+            } finally {
+                g.disableScissor();
             }
         }
 

@@ -38,7 +38,7 @@ public class GroupPickerScreen extends Screen {
     }
 
     public GroupPickerScreen(KeybindOverviewScreen parent, String keybindName, String display, String entryId) {
-        super(Component.translatable("gui.keybindoverview.regroup_title", display));
+        super(ModLanguage.text("gui.keybindoverview.regroup_title", display));
         this.parent = parent;
         this.keybindName = keybindName;
         this.display = display;
@@ -59,12 +59,12 @@ public class GroupPickerScreen extends Screen {
         }
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.regroup_auto"), b -> {
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.regroup_auto"), b -> {
             KeybindColors.setGroupOverride(overrideKey(), null);
             parent.refreshAfterExternalChange(entryId);
             onClose();
         }).bounds(x, this.height - 46, w, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.back"), b -> onClose())
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.back"), b -> onClose())
                 .bounds(x, this.height - 26, w, Ui.BTN_H).build());
     }
 
@@ -178,7 +178,7 @@ public class GroupPickerScreen extends Screen {
             } else if (hovered) {
                 g.fill(x - 2, rowY - 1, x + w, rowY + ROW_H, 0x18FFFFFF);
             }
-            String marker = isCurrent ? I18n.get("gui.keybindoverview.regroup_current") : "";
+            String marker = isCurrent ? ModLanguage.get("gui.keybindoverview.regroup_current") : "";
             int markerW = marker.isEmpty() ? 0 : this.font.width(marker) + Ui.S8;
             g.drawString(this.font,
                     KeybindOverviewScreen.clip(this.font, grp.displayName(), w - Ui.S8 - markerW),
@@ -190,7 +190,7 @@ public class GroupPickerScreen extends Screen {
         }
 
         g.drawCenteredString(this.font,
-                KeybindOverviewScreen.clip(this.font, I18n.get("gui.keybindoverview.regroup_footer"), this.width - 2 * Ui.S8),
+                KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.regroup_footer"), this.width - 2 * Ui.S8),
                 this.width / 2, this.height - 60, Ui.TEXT_DIM);
         int overlay = transition.overlayArgb();
         if (overlay != 0) {

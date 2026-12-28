@@ -8,6 +8,11 @@
 		"nobody08243 & AI"
 	],
 	"license": "MIT",
+	"contact": {
+		"homepage": "https://github.com/nobody08243/keybind-overview",
+		"sources": "https://github.com/nobody08243/keybind-overview",
+		"issues": "https://github.com/nobody08243/keybind-overview/issues"
+	},
 	"environment": "client",
 	"entrypoints": {
 		"client": [

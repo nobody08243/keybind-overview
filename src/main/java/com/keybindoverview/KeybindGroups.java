@@ -236,10 +236,10 @@ public final class KeybindGroups {
             r.ruleId = uniqueId(usedRuleIds, r.baseId);
             r.groupKey = resolveGroupKey(km, byId);
             r.rawName = km.getName();
-            r.display = Component.translatable(km.getName()).getString();
+            r.display = ModLanguage.text(km.getName()).getString();
             r.id = uniqueId(usedIds, r.baseId);
             r.keyText = km.isUnbound()
-                    ? I18n.get("gui.keybindoverview.unbound")
+                    ? ModLanguage.get("gui.keybindoverview.unbound")
                     : km.getTranslatedKeyMessage().getString();
             r.saveKey = km.saveString();
             r.unbound = km.isUnbound();
@@ -263,7 +263,7 @@ public final class KeybindGroups {
             // Category matters: two hotkeys of the same mod can share a config name.
             r.id = uniqueId(usedIds, r.baseId);
             r.keyText = h.unbound()
-                    ? I18n.get("gui.keybindoverview.unbound")
+                    ? ModLanguage.get("gui.keybindoverview.unbound")
                     : comboDisplay(h.primarySaveKey(), h.extraSaveKeys());
             r.saveKey = h.primarySaveKey();
             r.extras = h.extraSaveKeys();
@@ -278,7 +278,7 @@ public final class KeybindGroups {
         if (adapter != null && !adapter.entries().isEmpty()) {
             String dn = adapterDisplayName(byId);
             if (adapter.profileName() != null && !adapter.profileName().isBlank()) {
-                dn = dn + " \u00B7 " + I18n.get("gui.keybindoverview.commandkeys_profile", adapter.profileName());
+                dn = dn + " \u00B7 " + ModLanguage.get("gui.keybindoverview.commandkeys_profile", adapter.profileName());
             }
             int index = 0;
             for (CommandKeysAdapter.MacroEntry me : adapter.entries()) {
@@ -298,7 +298,7 @@ public final class KeybindGroups {
                 r.weakName = "macro";
                 r.id = uniqueId(usedIds, r.baseId);
                 index++;
-                r.keyText = me.unbound() ? I18n.get("gui.keybindoverview.unbound") : me.keyText();
+                r.keyText = me.unbound() ? ModLanguage.get("gui.keybindoverview.unbound") : me.keyText();
                 r.saveKey = me.unbound() ? "" : me.saveKey();
                 r.extras = me.limitSaveKey() != null ? List.of(me.limitSaveKey()) : List.of();
                 r.unbound = me.unbound();
@@ -465,7 +465,7 @@ public final class KeybindGroups {
 
     /** Uses InputConstants.getKey().getDisplayName() so keys like key.keyboard.y -> "Y", key.mouse.5 -> "Mouse Button 5". */
     public static String keyDisplay(String saveKey) {
-        if (saveKey == null || saveKey.isBlank()) return I18n.get("gui.keybindoverview.unbound");
+        if (saveKey == null || saveKey.isBlank()) return ModLanguage.get("gui.keybindoverview.unbound");
         try {
             InputConstants.Key k = InputConstants.getKey(saveKey);
             if (!k.equals(InputConstants.UNKNOWN)) {
@@ -474,7 +474,7 @@ public final class KeybindGroups {
         } catch (Throwable ignored) {
         }
         try {
-            return Component.translatable(saveKey).getString();
+            return ModLanguage.text(saveKey).getString();
         } catch (Throwable t) {
             return saveKey;
         }
@@ -491,7 +491,7 @@ public final class KeybindGroups {
 
     /** Original mod name from its metadata, never translated; falls back to the mod id. */
     public static String displayName(String modId, Map<String, ModContainer> byId) {
-        if (modId.equals("minecraft")) return I18n.get("gui.keybindoverview.vanilla");
+        if (modId.equals("minecraft")) return ModLanguage.get("gui.keybindoverview.vanilla");
         ModContainer c = byId.get(modId);
         if (c != null) {
             String name = c.getMetadata().getName();

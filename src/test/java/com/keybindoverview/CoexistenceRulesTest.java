@@ -103,6 +103,25 @@ class CoexistenceRulesTest {
         assertEquals("type", error.code());
     }
 
+    @Test
+    void deletingBuiltInPersistsDisableAndDeletingUserRemovesOnlyThatRule() throws Exception {
+        CoexistenceRules.State state = state();
+        state.mark("x", "y");
+        assertTrue(state.deleteRule(CoexistencePair.of("b", "a")));
+        assertFalse(state.isConfirmed(CoexistencePair.of("a", "b")));
+        assertTrue(state.isConfirmed(CoexistencePair.of("x", "y")));
+        var loaded = CoexistenceRules.readUser(CoexistenceRules.writeUser(state),
+                state.builtIns(), false).state();
+        assertFalse(loaded.isConfirmed(CoexistencePair.of("a", "b")));
+        assertTrue(loaded.deleteRule(CoexistencePair.of("y", "x")));
+        assertTrue(loaded.userRules().isEmpty());
+        loaded.restore(CoexistencePair.of("a", "b"));
+        assertTrue(loaded.isConfirmed(CoexistencePair.of("a", "b")));
+        loaded.resetRules();
+        assertEquals(1, loaded.allRules().size());
+        assertTrue(loaded.allRules().get(0).active());
+    }
+
     private CoexistenceRules.State stateUnchecked() {
         try { return state(); } catch (Exception e) { throw new RuntimeException(e); }
     }

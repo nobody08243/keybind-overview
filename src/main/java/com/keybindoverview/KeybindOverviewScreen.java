@@ -153,7 +153,7 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     public KeybindOverviewScreen(Screen parent, String initialFindKey) {
-        super(Component.translatable("gui.keybindoverview.title"));
+        super(ModLanguage.text("gui.keybindoverview.title"));
         this.parent = parent;
         this.initialFindKey = initialFindKey;
         if (initialFindKey != null && !initialFindKey.isBlank()) {
@@ -206,13 +206,13 @@ public class KeybindOverviewScreen extends Screen {
         for (String key : new String[]{"gui.keybindoverview.filter_all", "gui.keybindoverview.filter_default",
                 "gui.keybindoverview.filter_modified", "gui.keybindoverview.filter_conflicts",
                 "gui.keybindoverview.filter_potential"}) {
-            longestFilter = Math.max(longestFilter, this.font.width(I18n.get(key)));
+            longestFilter = Math.max(longestFilter, this.font.width(ModLanguage.get(key)));
         }
         int buttonW = Math.min(Math.max(54, longestFilter + Ui.S12), Math.max(54, contentW / 3));
         int searchW = Math.max(60, contentW - buttonW * 2 - 2 * Ui.S8);
         int startX = contentX;
         searchBox = new EditBox(this.font, startX, 24, searchW, Ui.BTN_H, Component.empty());
-        searchBox.setHint(Component.translatable("gui.keybindoverview.search_hint"));
+        searchBox.setHint(ModLanguage.text("gui.keybindoverview.search_hint"));
         searchBox.setMaxLength(80);
         searchBox.setValue(initialFindKey != null ? "" : SessionState.searchQuery);
         searchBox.setResponder(s -> {
@@ -231,17 +231,17 @@ public class KeybindOverviewScreen extends Screen {
             rebuild(false);
         }).bounds(startX + searchW + Ui.S8, 24, buttonW, Ui.BTN_H).build());
 
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.view_keyboard"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.view_keyboard"),
                 b -> closeTo(new KeybindKeyboardScreen(this)))
                 .bounds(startX + searchW + buttonW + 2 * Ui.S8, 24, buttonW, Ui.BTN_H).build());
 
         String[] labels = {
-                I18n.get("gui.keybindoverview.find_key"),
-                I18n.get("gui.keybindoverview.hide_unbound"),
-                I18n.get("gui.keybindoverview.undo"),
-                I18n.get("gui.keybindoverview.export_short"),
-                I18n.get("gui.keybindoverview.presets_short"),
-                I18n.get("gui.keybindoverview.colorblind_short")
+                ModLanguage.get("gui.keybindoverview.find_key"),
+                ModLanguage.get("gui.keybindoverview.hide_unbound"),
+                ModLanguage.get("gui.keybindoverview.undo"),
+                ModLanguage.get("gui.keybindoverview.export_short"),
+                ModLanguage.get("gui.keybindoverview.presets_short"),
+                ModLanguage.get("gui.keybindoverview.colorblind_short")
         };
         int gap = Ui.S4;
         int count = labels.length;
@@ -287,10 +287,10 @@ public class KeybindOverviewScreen extends Screen {
         undoButton.active = !UNDO_STACK.isEmpty();
         addRenderableWidget(undoButton);
         x2 += w[2] + gap;
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.export_short"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.export_short"),
                 b -> exportSnapshot()).bounds(x2, 46, w[3], Ui.BTN_H).build());
         x2 += w[3] + gap;
-        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.presets_short"),
+        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.presets_short"),
                 b -> closeTo(new ProfileScreen(this))).bounds(x2, 46, w[4], Ui.BTN_H).build());
         x2 += w[4] + gap;
         colorblindButton = Button.builder(colorblindLabel(), b -> {
@@ -300,7 +300,9 @@ public class KeybindOverviewScreen extends Screen {
         }).bounds(x2, 46, w[5], Ui.BTN_H).build();
         addRenderableWidget(colorblindButton);
 
-        int smartW = Math.max(70, (contentW - Ui.S4) / 2);
+        int languageW = Math.max(58, Math.min(84, contentW / 6));
+        int rulesAvailable = contentW - languageW - 2 * Ui.S4;
+        int smartW = Math.max(70, rulesAvailable / 2);
         smartFilterButton = Button.builder(smartFilterLabel(), b -> {
             if (CoexistenceStore.setEnabled(!CoexistenceStore.isEnabled())) {
                 refreshCoexistence();
@@ -310,17 +312,19 @@ public class KeybindOverviewScreen extends Screen {
             }
         }).bounds(startX, 68, smartW, Ui.BTN_H).build();
         smartFilterButton.setTooltip(Tooltip.create(
-                Component.translatable("gui.keybindoverview.smart_filter_desc")));
+                ModLanguage.text("gui.keybindoverview.smart_filter_desc")));
         addRenderableWidget(smartFilterButton);
         hiddenCoexistenceButton = Button.builder(hiddenCoexistenceLabel(),
                 b -> closeTo(new CoexistenceScreen(this, null)))
                 .bounds(startX + smartW + Ui.S4, 68, contentW - smartW - Ui.S4, Ui.BTN_H).build();
         hiddenCoexistenceButton.setTooltip(Tooltip.create(
-                Component.translatable("gui.keybindoverview.coexistence_manage_hint")));
+                ModLanguage.text("gui.keybindoverview.coexistence_manage_hint")));
         addRenderableWidget(hiddenCoexistenceButton);
+        addRenderableWidget(ModLanguage.switchButton(startX + contentW - languageW,
+                68, languageW, Ui.BTN_H));
 
         // Real button, rendered by hand on top of the capture overlay (see renderCaptureOverlay).
-        unbindButton = Button.builder(Component.translatable("gui.keybindoverview.unbind"), b -> {
+        unbindButton = Button.builder(ModLanguage.text("gui.keybindoverview.unbind"), b -> {
             if (capturing != null && capturing.canRebind()) {
                 KeybindGroups.BindEntry e = capturing;
                 cancelCapture();
@@ -421,7 +425,7 @@ public class KeybindOverviewScreen extends Screen {
     // ------------------------------------------------------------------ toasts
 
     private static String tr(String key, Object... args) {
-        return args.length == 0 ? I18n.get(key) : Component.translatable(key, args).getString();
+        return args.length == 0 ? ModLanguage.get(key) : ModLanguage.text(key, args).getString();
     }
 
     private void toast(String key, Object... args) {
@@ -650,21 +654,21 @@ public class KeybindOverviewScreen extends Screen {
 
     private Component filterLabel() {
         return switch (SessionState.filterMode) {
-            case 1 -> Component.translatable("gui.keybindoverview.filter_default");
-            case 2 -> Component.translatable("gui.keybindoverview.filter_modified");
-            case 3 -> Component.translatable("gui.keybindoverview.filter_conflicts");
-            case 4 -> Component.translatable("gui.keybindoverview.filter_potential");
-            default -> Component.translatable("gui.keybindoverview.filter_all");
+            case 1 -> ModLanguage.text("gui.keybindoverview.filter_default");
+            case 2 -> ModLanguage.text("gui.keybindoverview.filter_modified");
+            case 3 -> ModLanguage.text("gui.keybindoverview.filter_conflicts");
+            case 4 -> ModLanguage.text("gui.keybindoverview.filter_potential");
+            default -> ModLanguage.text("gui.keybindoverview.filter_all");
         };
     }
 
     private Component smartFilterLabel() {
         return Component.literal(Ui.toggle(CoexistenceStore.isEnabled())
-                + I18n.get("gui.keybindoverview.smart_filter"));
+                + ModLanguage.get("gui.keybindoverview.smart_filter"));
     }
 
     private Component hiddenCoexistenceLabel() {
-        return Component.translatable("gui.keybindoverview.coexistence_hidden",
+        return ModLanguage.text("gui.keybindoverview.coexistence_hidden",
                 KeybindGroups.hiddenCoexistencePairs());
     }
 
@@ -687,16 +691,16 @@ public class KeybindOverviewScreen extends Screen {
 
     private Component hideUnboundLabel() {
         return Component.literal(Ui.toggle(SessionState.hideUnbound)
-                + I18n.get("gui.keybindoverview.hide_unbound"));
+                + ModLanguage.get("gui.keybindoverview.hide_unbound"));
     }
 
     private Component undoLabel() {
-        return Component.translatable("gui.keybindoverview.undo");
+        return ModLanguage.text("gui.keybindoverview.undo");
     }
 
     private Component colorblindLabel() {
         return Component.literal(Ui.toggle(KeybindColors.isColorblind())
-                + I18n.get("gui.keybindoverview.colorblind_short"));
+                + ModLanguage.get("gui.keybindoverview.colorblind_short"));
     }
 
     // ------------------------------------------------------------------ undo
@@ -775,7 +779,7 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private Component findLabel() {
-        return Component.literal(Ui.toggle(findMode) + I18n.get("gui.keybindoverview.find_key"));
+        return Component.literal(Ui.toggle(findMode) + ModLanguage.get("gui.keybindoverview.find_key"));
     }
 
     // ------------------------------------------------------------------ rebind
@@ -796,6 +800,14 @@ public class KeybindOverviewScreen extends Screen {
         pendingAt = 0;
         specialKey = -1;
         lastModifierCode = -1;
+    }
+
+    /** Escape closes only the capture overlay, synchronously; the Overview stays open. */
+    private void cancelCaptureImmediately() {
+        if (capturing == null) return;
+        cancelCapture();
+        captureFeedbackUntil = 0L;
+        warn("gui.keybindoverview.capture_cancelled");
     }
 
     private static void addOnce(List<Integer> list, int value) {
@@ -1095,26 +1107,28 @@ public class KeybindOverviewScreen extends Screen {
                 && mouseY >= barY - 12 && mouseY < barY + barRowHeight * barVisibleRows + 12;
     }
 
-    private int barIndexAt(double mouseY) {
-        int i = (int) ((mouseY - barY) / barRowHeight);
-        int idx = i + barScroll;
-        return (i >= 0 && i < barVisibleRows && idx >= 0 && idx < visibleGroupNames.size()) ? idx : -1;
+    private int barIndexAt(double mouseX, double mouseY) {
+        int barWidth = INDEX_BAR_WIDTH - 12;
+        return IndexBarHitMath.indexAt(mouseX, mouseY, barX, barX + barWidth,
+                barY, barRowHeight, barVisibleRows, barScroll, visibleGroupNames.size());
     }
 
     // ------------------------------------------------------------------ events
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        SessionState.mouseButtons.noteButton(event.button());
+        double mx = event.x();
+        double my = event.y();
+        // Capture owns input even during an old transition or the entrance lock.
+        if (capturing != null) {
+            return handleCaptureClick(event, doubled, mx, my);
+        }
         if (transition.tick()) return true;
         if (transition.closing()) return true;
         // Rows and the index bar are still moving during the entrance - ignore clicks so a
         // hit never lands on a position the player cannot see yet.
         if (inputLocked()) return true;
-        double mx = event.x();
-        double my = event.y();
-        if (capturing != null) {
-            return handleCaptureClick(event, doubled, mx, my);
-        }
         if (findMode && !searchBox.isFocused()) {
             boolean overToolbar = false;
             for (var child : this.children()) {
@@ -1153,6 +1167,9 @@ public class KeybindOverviewScreen extends Screen {
             }
         }
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (list != null && list.isScrollbarAt(mx, my)) {
+                scrollTarget = null;
+            }
             for (int[] r : barArrowRects) {
                 if (mx >= r[0] && mx <= r[2] && my >= r[1] && my <= r[3]) {
                     barScroll += r[4];
@@ -1160,11 +1177,10 @@ public class KeybindOverviewScreen extends Screen {
                 }
             }
             if (overIndexBar(mx, my)) {
-                int idx = barIndexAt(my);
-                if (idx >= 0) {
-                    jumpToVisible(idx);
-                    return true;
-                }
+                int idx = barIndexAt(mx, my);
+                if (idx >= 0) jumpToVisible(idx);
+                // Track, arrows and blank/clipped space never activate a mod or a list row.
+                return true;
             }
         }
         return super.mouseClicked(event, doubled);
@@ -1218,9 +1234,14 @@ public class KeybindOverviewScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (transition.tick()) return true;
-        if (transition.closing()) return true;
         int key = event.key();
+        if (key == GLFW.GLFW_KEY_ESCAPE
+                && RebindEscapePolicy.onEscape(capturing != null) == RebindEscapePolicy.Action.CANCEL_CAPTURE) {
+            cancelCaptureImmediately();
+            return true;
+        }
+        if (transition.tick()) return true;
+        if (transition.closing()) return capturing != null && handleCaptureKey(event);
         if (capturing != null) {
             return handleCaptureKey(event);
         }
@@ -1306,9 +1327,7 @@ public class KeybindOverviewScreen extends Screen {
         long now = Util.getMillis();
         String saveKey = InputConstants.Type.KEYSYM.getOrCreate(key).getName();
         boolean isModifier = KeybindGroups.isModifierKey(saveKey);
-        boolean isSpecial = key == GLFW.GLFW_KEY_ESCAPE
-                || key == GLFW.GLFW_KEY_BACKSPACE
-                || key == GLFW.GLFW_KEY_DELETE;
+        boolean isSpecial = key == GLFW.GLFW_KEY_BACKSPACE || key == GLFW.GLFW_KEY_DELETE;
 
         if (isSpecial) {
             if (specialKey == key && now - specialAt < SPECIAL_WINDOW_MS) {
@@ -1391,10 +1410,7 @@ public class KeybindOverviewScreen extends Screen {
         int key = specialKey;
         specialKey = -1;
         if (capturing == null) return;
-        if (key == GLFW.GLFW_KEY_ESCAPE) {
-            cancelCapture();
-            warn("gui.keybindoverview.capture_cancelled");
-        } else if (key == GLFW.GLFW_KEY_BACKSPACE || key == GLFW.GLFW_KEY_DELETE) {
+        if (key == GLFW.GLFW_KEY_BACKSPACE || key == GLFW.GLFW_KEY_DELETE) {
             KeybindGroups.BindEntry e = capturing;
             cancelCapture();
             restoreDefault(e);
@@ -1403,14 +1419,14 @@ public class KeybindOverviewScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (transition.tick() || transition.closing() || inputLocked()) return true;
-        // Capture owns the wheel: even a zero-delta event must not reach the list or index.
+        // Capture owns the wheel before any entrance/close gate: no queued key may leak out.
         if (capturing != null) return true;
+        if (transition.tick() || transition.closing() || inputLocked()) return true;
         if (overIndexBar(mouseX, mouseY) && !visibleGroupNames.isEmpty()) {
             barScroll += scrollY > 0 ? -1 : 1;
             return true;
         }
-        if (list.isMouseOver(mouseX, mouseY) && Anim.enabled()) {
+        if (list.isMouseOver(mouseX, mouseY) && Anim.enabled() && !list.isScrollbarDragging()) {
             double cur = scrollTarget != null ? scrollTarget : list.scrollAmount();
             double next = Math.max(0, Math.min(list.maxScrollAmount(), cur - scrollY * 24));
             scrollTarget = next;
@@ -1427,7 +1443,13 @@ public class KeybindOverviewScreen extends Screen {
         float dt = (now - lastScrollFrameMs) / 1000f;
         lastScrollFrameMs = now;
         if (dt <= 0f) return;
-        if (list == null || scrollTarget == null) return;
+        if (list == null) return;
+        if (list.isScrollbarDragging()) {
+            // A drag owns the scroll position; an older wheel target must never pull it back.
+            scrollTarget = null;
+            return;
+        }
+        if (scrollTarget == null) return;
         double current = list.scrollAmount();
         double target = scrollTarget;
         double next = Anim.damp((float) current, (float) target, 22f, dt);
@@ -1468,26 +1490,26 @@ public class KeybindOverviewScreen extends Screen {
     private List<OvLine> overlayLines() {
         boolean isVanilla = capturing.source() != null;
         List<OvLine> lines = new ArrayList<>();
-        lines.add(new OvLine(I18n.get("gui.keybindoverview.capturing_title", capturing.display()), 0xFFFFFFA0));
+        lines.add(new OvLine(ModLanguage.get("gui.keybindoverview.capturing_title", capturing.display()), 0xFFFFFFA0));
         lines.add(new OvLine(capturing.keyText(), 0xFF66CCFF));
-        lines.add(new OvLine(I18n.get(isVanilla
+        lines.add(new OvLine(ModLanguage.get(isVanilla
                 ? "gui.keybindoverview.capturing_hint"
                 : "gui.keybindoverview.capturing_hint_kb_only"), 0xFFC8C8C8));
 
         List<String> conflictNames = collectConflictNames(capturing, 3);
         if (!conflictNames.isEmpty()) {
-            lines.add(new OvLine(I18n.get("gui.keybindoverview.conflict_with",
+            lines.add(new OvLine(ModLanguage.get("gui.keybindoverview.conflict_with",
                     String.join(", ", conflictNames)), 0xFFFF7777));
             String free = findOneFreeKey();
             if (free != null) {
-                lines.add(new OvLine(I18n.get("gui.keybindoverview.suggest_free",
+                lines.add(new OvLine(ModLanguage.get("gui.keybindoverview.suggest_free",
                         KeybindGroups.keyDisplay(free)), 0xFFA0E8A0));
             }
         } else if (isVanilla) {
-            lines.add(new OvLine(I18n.get("gui.keybindoverview.combo_unsupported_short"), 0xFF8A8A8A));
+            lines.add(new OvLine(ModLanguage.get("gui.keybindoverview.combo_unsupported_short"), 0xFF8A8A8A));
         }
         if (!pendingCodes.isEmpty()) {
-            lines.add(new OvLine(I18n.get("gui.keybindoverview.pending_keys"), 0xFFFFE066));
+            lines.add(new OvLine(ModLanguage.get("gui.keybindoverview.pending_keys"), 0xFFFFE066));
         }
         return lines;
     }
@@ -1562,21 +1584,21 @@ public class KeybindOverviewScreen extends Screen {
 
         int listCenterX = (this.width - INDEX_BAR_WIDTH) / 2;
         if (visibleGroupNames.isEmpty()) {
-            String msg = I18n.get("gui.keybindoverview.no_results")
+            String msg = ModLanguage.get("gui.keybindoverview.no_results")
                     + (hiddenByFilter > 0
-                    ? "  (" + I18n.get("gui.keybindoverview.no_results_filtered", hiddenByFilter) + ")"
+                    ? "  (" + ModLanguage.get("gui.keybindoverview.no_results_filtered", hiddenByFilter) + ")"
                     : "");
             g.drawCenteredString(this.font, clip(this.font, msg, this.width - 16),
                     listCenterX, list.getY() + Math.max(16, list.getHeight() / 2 - 4), 0xFF9A9A9A);
         }
         if (hiddenMatched > 0) {
             g.drawCenteredString(this.font,
-                    clip(this.font, I18n.get("gui.keybindoverview.hidden_matched_hint", hiddenMatched),
+                    clip(this.font, ModLanguage.get("gui.keybindoverview.hidden_matched_hint", hiddenMatched),
                             this.width - Ui.S16),
                     listCenterX, list.getY() - 2, TOAST_WARN);
         } else if (hiddenUnbound > 0) {
             g.drawCenteredString(this.font,
-                    clip(this.font, I18n.get("gui.keybindoverview.filtered_hint", hiddenUnbound),
+                    clip(this.font, ModLanguage.get("gui.keybindoverview.filtered_hint", hiddenUnbound),
                             this.width - Ui.S16),
                     listCenterX, list.getY() - 2, TOAST_WARN);
         }
@@ -1592,9 +1614,9 @@ public class KeybindOverviewScreen extends Screen {
 
     private void renderTitle(GuiGraphics g) {
         float v = transition.visibility();
-        String title = I18n.get("gui.keybindoverview.title");
+        String title = ModLanguage.get("gui.keybindoverview.title");
         String conf = hardConflicts > 0
-                ? I18n.get("gui.keybindoverview.conflict_summary", hardConflicts, hardConflictEntries)
+                ? ModLanguage.get("gui.keybindoverview.conflict_summary", hardConflicts, hardConflictEntries)
                 : "";
         int tw = this.font.width(title);
         int cw = conf.isEmpty() ? 0 : this.font.width(conf);
@@ -1614,24 +1636,24 @@ public class KeybindOverviewScreen extends Screen {
 
         // The navigation help is permanent - a toast must never push it off screen.
         boolean finding = findMode && (findKeys == null || findKeys.isEmpty());
-        String help = I18n.get(finding ? "gui.keybindoverview.find_active" : "gui.keybindoverview.footer");
+        String help = ModLanguage.get(finding ? "gui.keybindoverview.find_active" : "gui.keybindoverview.footer");
         g.drawCenteredString(this.font, clip(this.font, help, this.width - Ui.S16),
                 this.width / 2, baseY, finding ? 0xFFFFFFA0 : Ui.TEXT_DIM);
 
         // Micro legend for the badges, so ! ? ~ * never have to be guessed.
         g.drawCenteredString(this.font,
-                clip(this.font, I18n.get("gui.keybindoverview.legend_badges"), this.width - Ui.S16),
+                clip(this.font, ModLanguage.get("gui.keybindoverview.legend_badges"), this.width - Ui.S16),
                 this.width / 2, baseY - lineStep, Ui.TEXT_FAINT);
 
         int y = baseY - 2 * lineStep;
         String notice = null;
         int noticeColor = Ui.TEXT_DIM;
         if (KeybindColors.lastErrorCode() != null) {
-            notice = I18n.get("gui.keybindoverview.config_error." + KeybindColors.lastErrorCode())
+            notice = ModLanguage.get("gui.keybindoverview.config_error." + KeybindColors.lastErrorCode())
                     + (KeybindColors.lastErrorDetail() == null ? "" : " (" + KeybindColors.lastErrorDetail() + ")");
             noticeColor = Ui.WARN;
         } else if (!internalKeyMods.isEmpty()) {
-            notice = I18n.get("gui.keybindoverview.internal_keys", String.join(", ", internalKeyMods));
+            notice = ModLanguage.get("gui.keybindoverview.internal_keys", String.join(", ", internalKeyMods));
         }
         if (notice != null) {
             g.drawCenteredString(this.font, clip(this.font, notice, this.width - Ui.S16),
@@ -1778,7 +1800,7 @@ public class KeybindOverviewScreen extends Screen {
         barY = top + arrowH;
         int barWidth = INDEX_BAR_WIDTH - 12;
 
-        hoveredBarIndex = overIndexBar(mouseX, mouseY) ? barIndexAt(mouseY) : -1;
+        hoveredBarIndex = barIndexAt(mouseX, mouseY);
 
         g.fill(barX - 4, barY - 2, barX + barWidth + 4, barY + barRowHeight * barVisibleRows + 2, 0x40303440);
 

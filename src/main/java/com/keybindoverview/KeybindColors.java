@@ -11,9 +11,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Per-mod colors for the keyboard view, plus the small amount of persistent mod config
@@ -25,16 +29,20 @@ import java.util.Map;
  *
  * <p>Config handling is deliberately forgiving: an unreadable file is backed up next to
  * the original (never silently discarded) and the reason is exposed through
- * {@link #lastLoadError()} so the UI can tell the player what happened.
+ * {@link #lastErrorCode()} so the UI can tell the player what happened.
  */
 public final class KeybindColors {
 
-    /** 20 visually distinct hues that stay readable on the dark keyboard background. */
+    /**
+     * 20 hues, one per colour family plus earth/neutral tones. The previous set carried four
+     * yellows and three cyans, which were indistinguishable once more than a dozen groups
+     * were on screen.
+     */
     private static final int[] PALETTE = {
-            0xFFFF5C5C, 0xFFFFA94D, 0xFFFFE066, 0xFF94D82D, 0xFF40C057,
-            0xFF22B8CF, 0xFF339AF0, 0xFF5C7CFA, 0xFF9775FA, 0xFFDA77F2,
-            0xFFF06595, 0xFFFF8787, 0xFFFFC078, 0xFFD8F5A2, 0xFF12B886,
-            0xFF66D9E8, 0xFF74C0FC, 0xFF91A7FF, 0xFFE599F7, 0xFFFCC2D7
+            0xFFE5484D, 0xFFF76B15, 0xFFFFB224, 0xFFC9C227, 0xFF8BC34A,
+            0xFF2FBF71, 0xFF12A594, 0xFF22B8CF, 0xFF339AF0, 0xFF4C6EF5,
+            0xFF7048E8, 0xFFAE3EC9, 0xFFA61E4D, 0xFFFFA8C5, 0xFFC2855A,
+            0xFFE0A96D, 0xFF7A5C3E, 0xFF8A8F98, 0xFFB8BCC4, 0xFF5F6B7A
     };
 
     /**
@@ -59,7 +67,6 @@ public final class KeybindColors {
     private static boolean dpiButton = false;
     private static boolean colorblind = false;
     /** 0 = animations off (and the conflict pulse with them), 1 = fast, 2 = normal. */
-    private static int animMode = 2;
     private static Path file = null;
     /** Original document, kept so unknown/future fields are not wiped on save. */
     private static JsonObject document = null;
@@ -84,18 +91,34 @@ public final class KeybindColors {
      * Base palette, extended with lightness variants when there are more groups than colors,
      * so a 60-group pack does not end up with five identical reds.
      */
-    private static int[] paletteFor(int groupCount) {
-        int[] base = palette0();
-        if (groupCount <= base.length) return base;
-        int[] out = new int[groupCount];
-        System.arraycopy(base, 0, out, 0, base.length);
-        for (int i = base.length; i < out.length; i++) {
-            int round = (i / base.length) % 3;
-            // never 1.0 - that would duplicate the base colour exactly
-            float f = round == 0 ? 0.58f : (round == 1 ? 0.76f : 0.9f);
-            out[i] = scaleColor(base[i % base.length], f);
+    /** Lightness variants, used only when the base palette is exhausted for a group. */
+    private static int[] extendedPalette(int[] base) {
+        int[] out = new int[base.length * 3];
+        int n = 0;
+        for (float f : new float[]{0.58f, 0.76f, 0.9f}) {
+            for (int b : base) {
+                int c = scaleColor(b, f);
+                boolean dup = false;
+                for (int i = 0; i < n; i++) {
+                    if (out[i] == c) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) out[n++] = c;
+            }
         }
-        return out;
+        int[] trimmed = new int[n];
+        System.arraycopy(out, 0, trimmed, 0, n);
+        return trimmed;
+    }
+
+    private static int stableHash(String groupKey) {
+        int h = groupKey == null ? 0 : groupKey.hashCode();
+        h ^= (h >>> 16);
+        h *= 0x7feb352d;
+        h ^= (h >>> 15);
+        return h;
     }
 
     public static void load() {
@@ -125,14 +148,6 @@ public final class KeybindColors {
 
             dpiButton = readBoolean(root, "dpiButton");
             colorblind = readBoolean(root, "colorblind");
-            if (root.has("animMode") && root.get("animMode").isJsonPrimitive()) {
-                try {
-                    animMode = Math.max(0, Math.min(2, root.get("animMode").getAsInt()));
-                } catch (Throwable ignored) {
-                    animMode = 2;
-                }
-            }
-
             JsonElement colorsEl = root.get("colorOverrides");
             if (colorsEl != null && colorsEl.isJsonObject()) {
                 for (Map.Entry<String, JsonElement> e : colorsEl.getAsJsonObject().entrySet()) {
@@ -244,7 +259,7 @@ public final class KeybindColors {
             root.addProperty("schemaVersion", 2);
             root.addProperty("dpiButton", dpiButton);
             root.addProperty("colorblind", colorblind);
-            root.addProperty("animMode", animMode);
+            root.remove("animMode"); // the switch is gone; drop any stale value
             root.add("colorOverrides", overrides);
             root.add("groupOverrides", groupOverrides);
             document = root;
@@ -268,44 +283,56 @@ public final class KeybindColors {
      * length groups), respecting user overrides. Coprime probe step (7) guarantees full
      * coverage; beyond the palette size colors repeat, which is expected.
      */
+    /**
+     * Assigns colours from the fixed base palette by a hash of the group key, resolving
+     * collisions in sorted key order.
+     *
+     * <p>The previous version sized the palette by the number of groups, so installing or
+     * removing one mod shifted every colour. Now a group keeps its colour as long as its
+     * preferred slot is free; only a group whose slot is taken by a lexicographically smaller
+     * key (or by a user override) can change.
+     */
     public static void assignGroupColors(List<String> groupKeys) {
-        int[] palette = paletteFor(groupKeys.size());
-        activePalette = palette;
+        int[] base = palette0();
+        activePalette = base;
         ASSIGNED_CACHE.clear();
         OVERFLOW.clear();
-        int baseLength = palette0().length;
-        boolean[] used = new boolean[palette.length];
-        for (int i = 0; i < palette.length; i++) {
-            for (String gk : groupKeys) {
-                Integer o = OVERRIDES.get(gk);
-                if (o != null && (0xFF000000 | o) == palette[i]) {
-                    used[i] = true; // an override must not collide with an assigned color
-                    break;
-                }
-            }
-        }
+
+        Set<Integer> taken = new HashSet<>();
         for (String gk : groupKeys) {
             Integer o = OVERRIDES.get(gk);
             if (o != null) {
-                ASSIGNED_CACHE.put(gk, 0xFF000000 | o);
-                continue;
+                int c = 0xFF000000 | o;
+                ASSIGNED_CACHE.put(gk, c);
+                taken.add(c); // an override must not be handed out to anybody else
             }
-            int h = gk == null ? 0 : gk.hashCode();
-            h ^= (h >>> 16);
-            h *= 0x7feb352d;
-            h ^= (h >>> 15);
-            int idx = Math.floorMod(h, palette.length);
-            int chosen = idx;
-            for (int step = 0; step < palette.length; step++) {
-                int candidate = (idx + step * 7) % palette.length;
-                if (!used[candidate]) {
-                    chosen = candidate;
+        }
+
+        List<String> ordered = new ArrayList<>(groupKeys);
+        Collections.sort(ordered); // deterministic, independent of collection order
+        int[] extended = extendedPalette(base);
+
+        for (String gk : ordered) {
+            if (ASSIGNED_CACHE.containsKey(gk)) continue;
+            int idx = Math.floorMod(stableHash(gk), base.length);
+            int chosen = -1;
+            for (int step = 0; step < base.length; step++) {
+                int c = (idx + step * 7) % base.length;
+                if (!taken.contains(base[c])) {
+                    chosen = c;
                     break;
                 }
             }
-            used[chosen] = true;
-            ASSIGNED_CACHE.put(gk, palette[chosen]);
-            if (chosen >= baseLength) OVERFLOW.add(gk);
+            if (chosen >= 0) {
+                taken.add(base[chosen]);
+                ASSIGNED_CACHE.put(gk, base[chosen]);
+            } else {
+                int e = Math.floorMod(stableHash(gk) / base.length, extended.length);
+                int c = extended[e];
+                taken.add(c);
+                ASSIGNED_CACHE.put(gk, c);
+                OVERFLOW.add(gk);
+            }
         }
     }
 
@@ -349,20 +376,6 @@ public final class KeybindColors {
         save();
     }
 
-    public static int animMode() {
-        return animMode;
-    }
-
-    public static void setAnimMode(int mode) {
-        animMode = Math.max(0, Math.min(2, mode));
-        save();
-    }
-
-    /** The conflict pulse is an animation, so it follows the animation switch. */
-    public static boolean pulseEnabled() {
-        return animMode != 0;
-    }
-
     public static boolean isColorblind() {
         return colorblind;
     }
@@ -401,6 +414,15 @@ public final class KeybindColors {
     /** @return mod id forced for this keybind translation key, or null. */
     public static String groupOverride(String keybindName) {
         return GROUP_OVERRIDES.get(keybindName);
+    }
+
+    /** Removes overrides whose key is not in {@code validKeys}; returns how many were dropped. */
+    public static int pruneGroupOverrides(java.util.Set<String> validKeys) {
+        int before = GROUP_OVERRIDES.size();
+        GROUP_OVERRIDES.keySet().removeIf(k -> !validKeys.contains(k));
+        int dropped = before - GROUP_OVERRIDES.size();
+        if (dropped > 0) save();
+        return dropped;
     }
 
     public static void setGroupOverride(String keybindName, String modId) {
