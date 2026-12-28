@@ -18,7 +18,6 @@
 	"gui.keybindoverview.view_keyboard": "Keyboard view",
 	"gui.keybindoverview.view_list": "List view",
 	"gui.keybindoverview.misc_combo": "Misc combos",
-	"gui.keybindoverview.dpi_key": "DPI button",
 	"gui.keybindoverview.picker_title": "Color: %s",
 	"gui.keybindoverview.reset": "Reset",
 	"gui.keybindoverview.cancel": "Cancel",
@@ -152,6 +151,6 @@
 	"gui.keybindoverview.coexistence_origin_user": "Custom",
 	"gui.keybindoverview.coexistence_state_enabled": "Enabled",
 	"gui.keybindoverview.coexistence_state_disabled": "Disabled",
-	"gui.keybindoverview.mouse_m9_reported": "Reported by a real input event or an existing binding",
-	"gui.keybindoverview.mouse_m9_unknown": "Not reported; a vendor DPI key may only switch hardware DPI"
+	"gui.keybindoverview.mouse_back": "Back",
+	"gui.keybindoverview.mouse_forward": "Forward"
 }

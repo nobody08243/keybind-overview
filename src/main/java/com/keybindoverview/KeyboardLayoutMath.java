@@ -5,8 +5,9 @@ final class KeyboardLayoutMath {
     static final int CONTENT_MAX_W = Ui.WIDE + 120;
     static final int MOUSE_BODY_W = 52;
     static final int MOUSE_BODY_H = 84;
-    /** Body plus the integrated thumb-rest/side-button overhang. */
-    static final int MOUSE_AREA_W = 72;
+    /** Compact body-only and body-plus-thumb-rest reservations. */
+    static final int PLAIN_MOUSE_AREA_W = 56;
+    static final int SIDE_MOUSE_AREA_W = 68;
 
     private KeyboardLayoutMath() {}
 
@@ -22,8 +23,13 @@ final class KeyboardLayoutMath {
         return Math.max(46, Math.min(maximum, wanted));
     }
 
-    static int keyUnit(int contentWidth, int availableHeight, double maxUnits, int rowCount) {
-        double byWidth = (contentWidth - 24 - MOUSE_AREA_W) / Math.max(1.0, maxUnits);
+    static int mouseAreaWidth(boolean sideButtons) {
+        return sideButtons ? SIDE_MOUSE_AREA_W : PLAIN_MOUSE_AREA_W;
+    }
+
+    static int keyUnit(int contentWidth, int availableHeight, double maxUnits, int rowCount,
+                       boolean sideButtons) {
+        double byWidth = (contentWidth - 24 - mouseAreaWidth(sideButtons)) / Math.max(1.0, maxUnits);
         double byHeight = availableHeight / (double) Math.max(1, rowCount);
         return (int) Math.max(8, Math.min(48, Math.min(byWidth, byHeight)));
     }

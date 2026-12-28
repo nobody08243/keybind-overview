@@ -18,7 +18,6 @@
 	"gui.keybindoverview.view_keyboard": "鍵盤視圖",
 	"gui.keybindoverview.view_list": "列表視圖",
 	"gui.keybindoverview.misc_combo": "其他組合鍵",
-	"gui.keybindoverview.dpi_key": "DPI 鍵",
 	"gui.keybindoverview.picker_title": "選擇顏色：%s",
 	"gui.keybindoverview.reset": "重設",
 	"gui.keybindoverview.cancel": "取消",
@@ -152,6 +151,6 @@
 	"gui.keybindoverview.coexistence_origin_user": "自訂",
 	"gui.keybindoverview.coexistence_state_enabled": "已啟用",
 	"gui.keybindoverview.coexistence_state_disabled": "已停用",
-	"gui.keybindoverview.mouse_m9_reported": "已由真實輸入事件或現有綁定確認",
-	"gui.keybindoverview.mouse_m9_unknown": "尚未識別；廠商 DPI 鍵可能只在滑鼠內部切換 DPI"
+	"gui.keybindoverview.mouse_back": "後退",
+	"gui.keybindoverview.mouse_forward": "前進"
 }

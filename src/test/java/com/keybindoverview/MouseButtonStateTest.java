@@ -12,28 +12,34 @@ class MouseButtonStateTest {
         state.noteButton(1);
         state.noteButton(2);
         assertFalse(state.hasSideButtons());
-        assertTrue(KeybindLayout.mouseParts(3, true).stream()
-                .noneMatch(p -> p.saveKey() != null && p.saveKey().matches("key\\.mouse\\.[4-8]")));
+        assertEquals(3, KeybindLayout.mouseParts(state.hasSideButtons()).size());
     }
 
     @Test
-    void actualSideEventOrExistingSideBindingLatchesIntegratedView() {
-        MouseButtonState event = new MouseButtonState();
-        event.noteButton(3);
-        assertTrue(event.hasSideButtons());
-        MouseButtonState binding = new MouseButtonState();
-        binding.noteBindings(List.of("key.mouse.8", "key.mouse.left"));
-        assertTrue(binding.hasSideButtons());
-        assertTrue(binding.isKnown(7));
+    void standardSideEventOrExistingBindingLatchesFiveButtonView() {
+        for (int button : List.of(3, 4)) {
+            MouseButtonState event = new MouseButtonState();
+            event.noteButton(button);
+            assertTrue(event.hasSideButtons());
+            assertEquals(5, KeybindLayout.mouseParts(event.hasSideButtons()).size());
+        }
+        for (String key : List.of("key.mouse.4", "key.mouse.5")) {
+            MouseButtonState binding = new MouseButtonState();
+            binding.noteBindings(List.of(key, "key.mouse.left"));
+            assertTrue(binding.hasSideButtons());
+        }
     }
 
     @Test
-    void m9IsReservedButNeverUsedAsSideViewEvidence() {
-        MouseButtonState state = new MouseButtonState();
-        assertEquals(8, MouseButtonState.buttonCode("key.mouse.9"));
-        state.noteButton(8);
-        assertTrue(state.isKnown(8));
-        assertFalse(state.hasSideButtons());
+    void higherNumberedButtonsNeverSelectOrAppearInFiveButtonView() {
+        for (int button = 5; button <= 8; button++) {
+            MouseButtonState event = new MouseButtonState();
+            event.noteButton(button);
+            assertFalse(event.hasSideButtons());
+            MouseButtonState binding = new MouseButtonState();
+            binding.noteBindings(List.of("key.mouse." + (button + 1)));
+            assertFalse(binding.hasSideButtons());
+        }
         assertEquals(-1, MouseButtonState.buttonCode("key.mouse.not-a-number"));
         assertEquals(-1, MouseButtonState.buttonCode("key.keyboard.x"));
     }

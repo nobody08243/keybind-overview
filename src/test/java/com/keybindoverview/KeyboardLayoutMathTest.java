@@ -23,9 +23,19 @@ class KeyboardLayoutMathTest {
     @Test
     void savedSpaceAndExtraWidthCanEnlargeKeyboard() {
         int before = (int) Math.max(8, Math.min(40, Math.min((760 - 24 - 76) / 23.5, 300 / 6.0)));
-        int after = KeyboardLayoutMath.keyUnit(840, 340, 23.5, 6);
+        int after = KeyboardLayoutMath.keyUnit(840, 340, 23.5, 6, false);
         assertTrue(after > before);
-        assertTrue(KeyboardLayoutMath.keyUnit(840, 1000, 23.5, 6) <= 48);
+        assertTrue(KeyboardLayoutMath.keyUnit(840, 1000, 23.5, 6, false) <= 48);
+    }
+
+    @Test
+    void compactMouseReservationsReleaseWidthToTheKeyboard() {
+        assertEquals(56, KeyboardLayoutMath.mouseAreaWidth(false));
+        assertEquals(68, KeyboardLayoutMath.mouseAreaWidth(true));
+        int plain = KeyboardLayoutMath.keyUnit(840, 340, 23.5, 6, false);
+        int five = KeyboardLayoutMath.keyUnit(840, 340, 23.5, 6, true);
+        assertTrue(plain >= five);
+        assertTrue(KeyboardLayoutMath.SIDE_MOUSE_AREA_W < 72);
     }
 
     @Test
@@ -35,8 +45,8 @@ class KeyboardLayoutMathTest {
         int sideX = KeyboardLayoutMath.sideButtonX(mouseX);
         assertEquals(contentX + 880 - KeyboardLayoutMath.MOUSE_BODY_W, mouseX);
         assertTrue(sideX < mouseX);
-        assertTrue(sideX >= contentX + 880 - KeyboardLayoutMath.MOUSE_AREA_W);
-        assertTrue(KeyboardLayoutMath.MOUSE_AREA_W >= KeyboardLayoutMath.MOUSE_BODY_W
+        assertTrue(sideX >= contentX + 880 - KeyboardLayoutMath.SIDE_MOUSE_AREA_W);
+        assertTrue(KeyboardLayoutMath.SIDE_MOUSE_AREA_W >= KeyboardLayoutMath.MOUSE_BODY_W
                 + (mouseX - sideX));
     }
 

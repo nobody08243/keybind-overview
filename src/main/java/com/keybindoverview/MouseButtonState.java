@@ -1,19 +1,13 @@
 package com.keybindoverview;
 
-import java.util.HashSet;
-import java.util.Set;
-
 /**
- * Session-latched mouse capabilities from reliable runtime signals only: an actual GLFW
- * button event or an existing binding. No OS/hardware enumeration and no fabricated input.
+ * Session-latched standard side-button presence from reliable runtime signals only: an
+ * actual GLFW M4/M5 event or an existing M4/M5 binding. No OS/hardware enumeration.
  */
 public final class MouseButtonState {
-    private final Set<Integer> knownButtons = new HashSet<>();
     private boolean sideButtonsDetected;
 
     public void noteButton(int buttonCode) {
-        if (buttonCode < 0) return;
-        knownButtons.add(buttonCode);
         if (isSideButton(buttonCode)) sideButtonsDetected = true;
     }
 
@@ -29,13 +23,9 @@ public final class MouseButtonState {
         return sideButtonsDetected;
     }
 
-    public boolean isKnown(int buttonCode) {
-        return knownButtons.contains(buttonCode);
-    }
-
-    /** GLFW codes 3..7 correspond to Minecraft key.mouse.4 through key.mouse.8. */
+    /** Only GLFW codes 3 and 4 are the standard Back (M4) and Forward (M5) buttons. */
     public static boolean isSideButton(int buttonCode) {
-        return buttonCode >= 3 && buttonCode <= 7;
+        return buttonCode == 3 || buttonCode == 4;
     }
 
     /** Numeric Minecraft mouse names use buttonCode + 1; left/right/middle are named. */
