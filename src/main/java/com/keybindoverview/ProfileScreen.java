@@ -1,18 +1,18 @@
 package com.keybindoverview;
 
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.class_1074;
-import net.minecraft.class_11908;
-import net.minecraft.class_11909;
-import net.minecraft.class_156;
-import net.minecraft.class_2561;
-import net.minecraft.class_332;
-import net.minecraft.class_342;
-import net.minecraft.class_4185;
-import net.minecraft.class_437;
 
 /**
  * Snapshot import/export and named presets.
@@ -22,17 +22,18 @@ import net.minecraft.class_437;
  * screen reports its own results instead of writing a toast on the parent screen that is
  * usually gone by the time the player comes back.
  */
-public class ProfileScreen extends class_437 {
+public class ProfileScreen extends Screen {
 
     private static final int ROW_H = 14;
 
     private final KeybindOverviewScreen parent;
     private final Anim.Transition transition = new Anim.Transition(260, 120);
-    private class_342 nameBox;
+    private EditBox nameBox;
     private String pendingName = "";
     private String message = null;
     private int messageColor = 0xFFA0E8A0;
     private long messageUntil = 0;
+    private long messageStartMs = 0;
     private List<String> profiles = new ArrayList<>();
     private int selected = 0;
     private int lastSelected = -1;
@@ -43,42 +44,59 @@ public class ProfileScreen extends class_437 {
     private final List<int[]> arrowRects = new ArrayList<>();
 
     public ProfileScreen(KeybindOverviewScreen parent) {
-        super(class_2561.method_43471("gui.keybindoverview.presets_title"));
+        super(Component.translatable("gui.keybindoverview.presets_title"));
         this.parent = parent;
     }
 
     @Override
-    protected void method_25426() {
+    protected void init() {
         profiles = KeybindSnapshots.listProfiles();
         if (selected >= profiles.size()) selected = Math.max(0, profiles.size() - 1);
 
-        int w = Math.min(260, Math.max(110, this.field_22789 - 24));
-        int x = (this.field_22789 - w) / 2;
-        nameBox = new class_342(this.field_22793, x, 28, w, 18, class_2561.method_43473());
-        nameBox.method_47404(class_2561.method_43471("gui.keybindoverview.preset_name_hint"));
-        nameBox.method_1880(40);
-        nameBox.method_1852(pendingName);
-        nameBox.method_1863(s -> pendingName = s);
-        method_37063(nameBox);
+        int w = Ui.narrowW(this.width);
+        int x = Ui.narrowX(this.width);
+        nameBox = new EditBox(this.font, x, 28, w, Ui.BTN_H, Component.empty());
+        nameBox.setHint(Component.translatable("gui.keybindoverview.preset_name_hint"));
+        nameBox.setMaxLength(40);
+        nameBox.setValue(pendingName);
+        nameBox.setResponder(s -> pendingName = s);
+        addRenderableWidget(nameBox);
 
-        int bw = Math.max(52, Math.min(120, (w - 6) / 2));
+        int bw = Math.max(52, (w - Ui.S8) / 2);
         int by = 52;
-        method_37063(class_4185.method_46430(class_2561.method_43471("gui.keybindoverview.preset_save"), b -> onSave())
-                .method_46434(x, by, bw, 18).method_46431());
-        method_37063(class_4185.method_46430(class_2561.method_43471("gui.keybindoverview.import_btn"), b -> onImport())
-                .method_46434(x + bw + 6, by, bw, 18).method_46431());
-        method_37063(class_4185.method_46430(class_2561.method_43471("gui.keybindoverview.export_short"), b -> {
-            parent.exportSnapshot();
-            say(class_1074.method_4662("gui.keybindoverview.export_done_here"), 0xFFA0E8A0);
-        }).method_46434(x, by + 22, bw, 18).method_46431());
-        method_37063(class_4185.method_46430(class_2561.method_43471("gui.keybindoverview.back"), b -> method_25419())
-                .method_46434(x + bw + 6, by + 22, bw, 18).method_46431());
+        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.preset_save"), b -> onSave())
+                .bounds(x, by, bw, Ui.BTN_H).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.import_btn"), b -> onImport())
+                .bounds(x + bw + Ui.S8, by, bw, Ui.BTN_H).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.export_short"), b -> {
+            // the parent used to be void, so a failed export still showed a green "exported"
+            if (parent.exportSnapshot()) {
+                say(I18n.get("gui.keybindoverview.export_done_here"), Ui.OK);
+            } else {
+                say(I18n.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
+            }
+        }).bounds(x, by + Ui.BTN_H + Ui.S4, bw, Ui.BTN_H).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.back"), b -> onClose())
+                .bounds(x + bw + Ui.S8, by + Ui.BTN_H + Ui.S4, bw, Ui.BTN_H).build());
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        super.renderBackground(g, mouseX, mouseY, delta);
+        int w = Ui.narrowW(this.width);
+        int x = Ui.narrowX(this.width);
+        // the panel stretches with the screen so a long preset list is not cramped
+        Ui.panel(g, Math.max(0, x - Ui.S12), Ui.S8, Math.min(this.width, w + 2 * Ui.S12),
+                this.height - 2 * Ui.S8, transition.visibility());
     }
 
     private void say(String msg, int color) {
         message = msg;
         messageColor = color;
-        messageUntil = class_156.method_658() + 4000;
+        messageStartMs = Util.getMillis();
+        messageUntil = messageStartMs + 4000;
+        // hand it to the parent too, so it survives the exit animation and the screen switch
+        if (parent != null) parent.showMessage(msg, color);
     }
 
     private void refreshList() {
@@ -89,19 +107,19 @@ public class ProfileScreen extends class_437 {
     // ------------------------------------------------------------------ actions
 
     private void onSave() {
-        String typed = nameBox.method_1882();
+        String typed = nameBox.getValue();
         if (KeybindSnapshots.sanitize(typed) == null) {
             // Keep what the player typed so they can fix it.
-            say(class_1074.method_4662("gui.keybindoverview.preset_name_invalid"), 0xFFFF7777);
+            say(I18n.get("gui.keybindoverview.preset_name_invalid"), 0xFFFF7777);
             return;
         }
         if (KeybindSnapshots.profileExists(typed)) {
             String safe = KeybindSnapshots.sanitize(typed);
-            this.field_22787.method_1507(new ConfirmScreen(this,
-                    class_2561.method_43471("gui.keybindoverview.confirm_title"),
-                    class_2561.method_43469("gui.keybindoverview.confirm_overwrite", safe),
-                    class_2561.method_43471("gui.keybindoverview.confirm_yes"),
-                    class_2561.method_43471("gui.keybindoverview.confirm_no"),
+            this.minecraft.setScreen(new ConfirmScreen(this,
+                    Component.translatable("gui.keybindoverview.confirm_title"),
+                    Component.translatable("gui.keybindoverview.confirm_overwrite", safe),
+                    Component.translatable("gui.keybindoverview.confirm_action_overwrite"),
+                    Component.translatable("gui.keybindoverview.cancel"),
                     () -> doSave(typed), true));
             return;
         }
@@ -109,53 +127,62 @@ public class ProfileScreen extends class_437 {
     }
 
     private void doSave(String typed) {
-        this.field_22787.method_1507(this);
+        this.minecraft.setScreen(this);
         String saved = parent.saveProfile(typed);
         refreshList();
+        if (saved != null) {
+            // jump to the preset that was just written instead of leaving the list where it was
+            int i = profiles.indexOf(saved);
+            if (i >= 0) {
+                selected = i;
+                lastSelected = -1;
+            }
+        }
         if (saved == null) {
-            say(class_1074.method_4662("gui.keybindoverview.preset_save_failed_here"), 0xFFFF7777);
+            say(I18n.get("gui.keybindoverview.preset_save_failed_here"), 0xFFFF7777);
         } else {
-            say(class_1074.method_4662("gui.keybindoverview.preset_saved", saved), 0xFFA0E8A0);
-            nameBox.method_1852("");
+            say(I18n.get("gui.keybindoverview.preset_saved", saved), 0xFFA0E8A0);
+            nameBox.setValue("");
             pendingName = "";
         }
     }
 
     private void onLoad(String name) {
-        this.field_22787.method_1507(new ConfirmScreen(this,
-                class_2561.method_43471("gui.keybindoverview.confirm_title"),
-                class_2561.method_43469("gui.keybindoverview.confirm_load", name),
-                class_2561.method_43471("gui.keybindoverview.confirm_yes"),
-                class_2561.method_43471("gui.keybindoverview.confirm_no"),
+        this.minecraft.setScreen(new ConfirmScreen(this,
+                Component.translatable("gui.keybindoverview.confirm_title"),
+                Component.translatable("gui.keybindoverview.confirm_load", name),
+                Component.translatable("gui.keybindoverview.confirm_action_load"),
+                Component.translatable("gui.keybindoverview.cancel"),
                 () -> {
-                    this.field_22787.method_1507(this);
+                    this.minecraft.setScreen(this);
                     var res = parent.loadProfile(name);
                     if (!res.ok()) {
-                        say(class_1074.method_4662("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
-                    } else if (res.applied() == 0 || res.failed() > 0) {
-                        say(class_1074.method_4662("gui.keybindoverview.preset_loaded_here", name,
+                        say(I18n.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
+                    } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
+                            || res.missing() > 0 || res.backup() == null) {
+                        say(I18n.get("gui.keybindoverview.preset_loaded_here", name,
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFFFD97A);
                     } else {
-                        say(class_1074.method_4662("gui.keybindoverview.preset_loaded_here", name,
+                        say(I18n.get("gui.keybindoverview.preset_loaded_here", name,
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFA0E8A0);
                     }
                 }, true));
     }
 
     private void onDelete(String name) {
-        this.field_22787.method_1507(new ConfirmScreen(this,
-                class_2561.method_43471("gui.keybindoverview.confirm_title"),
-                class_2561.method_43469("gui.keybindoverview.confirm_delete", name),
-                class_2561.method_43471("gui.keybindoverview.confirm_yes"),
-                class_2561.method_43471("gui.keybindoverview.confirm_no"),
+        this.minecraft.setScreen(new ConfirmScreen(this,
+                Component.translatable("gui.keybindoverview.confirm_title"),
+                Component.translatable("gui.keybindoverview.confirm_delete", name),
+                Component.translatable("gui.keybindoverview.confirm_action_delete"),
+                Component.translatable("gui.keybindoverview.cancel"),
                 () -> {
-                    this.field_22787.method_1507(this);
+                    this.minecraft.setScreen(this);
                     boolean gone = parent.deleteProfile(name);
                     refreshList();
                     if (gone) {
-                        say(class_1074.method_4662("gui.keybindoverview.preset_deleted", name), 0xFFA0E8A0);
+                        say(I18n.get("gui.keybindoverview.preset_deleted", name), 0xFFA0E8A0);
                     } else {
-                        say(class_1074.method_4662("gui.keybindoverview.preset_delete_failed", name), 0xFFFF7777);
+                        say(I18n.get("gui.keybindoverview.preset_delete_failed", name), 0xFFFF7777);
                     }
                 }, true));
     }
@@ -164,59 +191,60 @@ public class ProfileScreen extends class_437 {
         List<java.nio.file.Path> candidates = KeybindSnapshots.importCandidates();
         if (candidates.isEmpty()) {
             // no confirm dialog with a meaningless target - just say there is nothing to import
-            say(class_1074.method_4662("gui.keybindoverview.import_none"), 0xFFFF7777);
+            say(I18n.get("gui.keybindoverview.import_none"), 0xFFFF7777);
             return;
         }
         String target = KeybindSnapshots.displayName(candidates.get(0));
-        this.field_22787.method_1507(new ConfirmScreen(this,
-                class_2561.method_43471("gui.keybindoverview.confirm_title"),
-                class_2561.method_43469("gui.keybindoverview.confirm_import", target),
-                class_2561.method_43471("gui.keybindoverview.confirm_yes"),
-                class_2561.method_43471("gui.keybindoverview.confirm_no"),
+        this.minecraft.setScreen(new ConfirmScreen(this,
+                Component.translatable("gui.keybindoverview.confirm_title"),
+                Component.translatable("gui.keybindoverview.confirm_import", target),
+                Component.translatable("gui.keybindoverview.confirm_action_import"),
+                Component.translatable("gui.keybindoverview.cancel"),
                 () -> {
-                    this.field_22787.method_1507(this);
+                    this.minecraft.setScreen(this);
                     var res = parent.importSnapshot();
                     if (!res.ok()) {
-                        say(class_1074.method_4662("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
-                    } else if (res.applied() == 0 || res.failed() > 0) {
-                        say(class_1074.method_4662("gui.keybindoverview.import_done_here", res.source(),
+                        say(I18n.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
+                    } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
+                            || res.missing() > 0 || res.backup() == null) {
+                        say(I18n.get("gui.keybindoverview.import_done_here", res.source(),
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFFFD97A);
                     } else {
-                        say(class_1074.method_4662("gui.keybindoverview.import_done_here", res.source(),
+                        say(I18n.get("gui.keybindoverview.import_done_here", res.source(),
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFA0E8A0);
                     }
                 }, true));
     }
 
-    private void closeTo(class_437 target) {
+    private void closeTo(Screen target) {
         if (transition.closing()) return;
         transition.startClose(() -> {
-            if (this.field_22787 != null && this.field_22787.field_1755 == this) {
-                this.field_22787.method_1507(target);
+            if (this.minecraft != null && this.minecraft.screen == this) {
+                this.minecraft.setScreen(target);
             }
         });
     }
 
     @Override
-    public void method_25419() {
+    public void onClose() {
         closeTo(parent);
     }
 
     // ------------------------------------------------------------------ input
 
     @Override
-    public boolean method_25402(class_11909 event, boolean doubled) {
-        if (transition.tick() || transition.closing()) return true;
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        if (transition.tick() || !transition.inputReady()) return true;
         if (doubled) return true; // a double click must not delete two presets
-        if (event.method_74245() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int[] r : arrowRects) {
-                if (event.comp_4798() >= r[0] && event.comp_4798() <= r[2] && event.comp_4799() >= r[1] && event.comp_4799() <= r[3]) {
+                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
                     scroll += r[4];
                     return true;
                 }
             }
             for (int[] r : rowRects) {
-                if (event.comp_4798() >= r[0] && event.comp_4798() <= r[2] && event.comp_4799() >= r[1] && event.comp_4799() <= r[3]) {
+                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
                     selected = r[4];
                     String name = profiles.get(r[4]);
                     if (r[5] == 0) onLoad(name);
@@ -225,20 +253,22 @@ public class ProfileScreen extends class_437 {
                 }
             }
         }
-        return super.method_25402(event, doubled);
+        return super.mouseClicked(event, doubled);
     }
 
     @Override
-    public boolean method_25401(double mouseX, double mouseY, double scrollX, double scrollY) {
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        // the wheel must not reach the list while a transition is running
+        if (transition.tick() || !transition.inputReady()) return true;
         scroll += scrollY > 0 ? -1 : 1;
         return true;
     }
 
     @Override
-    public boolean method_25404(class_11908 event) {
-        if (transition.tick() || transition.closing()) return true;
-        int key = event.comp_4795();
-        if (!nameBox.method_25370()) {
+    public boolean keyPressed(KeyEvent event) {
+        if (transition.tick() || !transition.inputReady()) return true;
+        int key = event.key();
+        if (!nameBox.isFocused()) {
             if (key == GLFW.GLFW_KEY_UP) {
                 selected = Math.max(0, selected - 1);
                 return true;
@@ -256,26 +286,28 @@ public class ProfileScreen extends class_437 {
                 return true;
             }
         }
-        return super.method_25404(event);
+        return super.keyPressed(event);
     }
 
     @Override
-    public void method_25394(class_332 g, int mouseX, int mouseY, float delta) {
-        super.method_25394(g, mouseX, mouseY, delta);
-        if (transition.tick()) return;
-        g.method_27534(this.field_22793, this.field_22785, this.field_22789 / 2, 10,
-                Anim.alpha(0xFFFFFFFF, transition.visibility()));
+    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        transition.tick();
+        super.render(g, mouseX, mouseY, delta);
+        g.drawCenteredString(this.font, this.title, this.width / 2, Ui.S12,
+                Anim.alpha(Ui.TEXT, transition.visibility()));
+        Ui.accentRule(g, this.width / 2, Ui.S12 + this.font.lineHeight + 2,
+                Anim.alpha(Ui.ACCENT, transition.visibility()));
 
-        int w = Math.min(260, Math.max(110, this.field_22789 - 24));
-        int x = (this.field_22789 - w) / 2;
+        int w = Ui.narrowW(this.width);
+        int x = Ui.narrowX(this.width);
         int y = 104;
         rowRects.clear();
         arrowRects.clear();
 
-        g.method_51433(this.field_22793, class_1074.method_4662("gui.keybindoverview.presets_list"), x, y, 0xFFA0A0A0, false);
-        y += 12;
+        g.drawString(this.font, I18n.get("gui.keybindoverview.presets_list"), x, y, Ui.TEXT_DIM, false);
+        y += Ui.S12;
 
-        int bottom = this.field_22790 - 26;
+        int bottom = this.height - 26;
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
         int maxScroll = Math.max(0, profiles.size() - visibleRows);
         scroll = Math.max(0, Math.min(maxScroll, scroll));
@@ -286,51 +318,57 @@ public class ProfileScreen extends class_437 {
         }
 
         if (maxScroll > 0) {
-            g.method_51433(this.field_22793, "\u25B2", x + w - 20, y - 12,
-                    scroll > 0 ? 0xFFFFFFFF : 0xFF505050, false);
-            g.method_51433(this.field_22793, "\u25BC", x + w - 10, y - 12,
-                    scroll < maxScroll ? 0xFFFFFFFF : 0xFF505050, false);
+            Ui.triangle(g, x + w - 18, y - 9, false, scroll > 0 ? Ui.TEXT : Ui.TEXT_FAINT);
+            Ui.triangle(g, x + w - 8, y - 9, true, scroll < maxScroll ? Ui.TEXT : Ui.TEXT_FAINT);
             arrowRects.add(new int[]{x + w - 22, y - 13, x + w - 11, y - 1, -1});
             arrowRects.add(new int[]{x + w - 12, y - 13, x + w - 1, y - 1, 1});
         }
 
         if (profiles.isEmpty()) {
-            g.method_51433(this.field_22793, class_1074.method_4662("gui.keybindoverview.presets_empty"), x, y, 0xFF707070, false);
+            g.drawString(this.font, I18n.get("gui.keybindoverview.presets_empty"), x, y, 0xFF707070, false);
         } else {
-            int loadW = this.field_22793.method_1727(class_1074.method_4662("gui.keybindoverview.preset_load")) + 6;
-            int delW = this.field_22793.method_1727(class_1074.method_4662("gui.keybindoverview.preset_delete")) + 6;
+            int loadW = this.font.width(I18n.get("gui.keybindoverview.preset_load")) + 6;
+            int delW = this.font.width(I18n.get("gui.keybindoverview.preset_delete")) + 6;
             for (int i = scroll; i < Math.min(profiles.size(), scroll + visibleRows); i++) {
                 String name = profiles.get(i);
                 int rowY = y + (i - scroll) * ROW_H;
                 boolean hovered = mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
                 if (i == selected) {
-                    g.method_25294(x - 2, rowY - 1, x + w, rowY + ROW_H, 0x30FFFFFF);
+                    // selected: solid left marker, no fill
+                    g.fill(x - 3, rowY - 1, x - 1, rowY + ROW_H, Ui.ACCENT);
                 } else if (hovered) {
-                    g.method_25294(x - 2, rowY - 1, x + w, rowY + ROW_H, 0x18FFFFFF);
+                    g.fill(x - 2, rowY - 1, x + w, rowY + ROW_H, 0x18FFFFFF);
                 }
-                g.method_51433(this.field_22793,
-                        KeybindOverviewScreen.clip(this.field_22793, name, w - loadW - delW - 12),
-                        x, rowY + 2, 0xFFE8E8E8, true);
+                g.drawString(this.font,
+                        KeybindOverviewScreen.clip(this.font, name, w - loadW - delW - Ui.S12),
+                        x, rowY + 2, Ui.TEXT, true);
 
-                int lx0 = x + w - loadW - delW - 6;
+                int lx0 = x + w - loadW - delW - Ui.S4;
                 int dx0 = x + w - delW - 2;
-                g.method_51433(this.field_22793, class_1074.method_4662("gui.keybindoverview.preset_load"), lx0, rowY + 2, 0xFF66CCFF, true);
-                g.method_51433(this.field_22793, class_1074.method_4662("gui.keybindoverview.preset_delete"), dx0, rowY + 2, 0xFFFF7777, true);
+                g.drawString(this.font, I18n.get("gui.keybindoverview.preset_load"), lx0, rowY + 2, Ui.ACCENT, true);
+                g.drawString(this.font, I18n.get("gui.keybindoverview.preset_delete"), dx0, rowY + 2, Ui.FAIL, true);
                 rowRects.add(new int[]{lx0 - 2, rowY, lx0 + loadW, rowY + ROW_H, i, 0});
                 rowRects.add(new int[]{dx0 - 2, rowY, dx0 + delW, rowY + ROW_H, i, 1});
             }
         }
 
-        String footer = message != null && class_156.method_658() < messageUntil
-                ? message
-                : class_1074.method_4662("gui.keybindoverview.presets_footer");
-        int color = message != null && class_156.method_658() < messageUntil ? messageColor : 0xFF8A8A8A;
-        g.method_25300(this.field_22793,
-                KeybindOverviewScreen.clip(this.field_22793, footer, this.field_22789 - 16),
-                this.field_22789 / 2, this.field_22790 - 14, color);
+        boolean showMsg = message != null && Util.getMillis() < messageUntil;
+        if (showMsg) {
+            // a pill inside the panel, not a line that can be half cut by the panel edge
+            String text = KeybindOverviewScreen.clip(this.font, message,
+                    Math.max(60, this.width - 4 * Ui.S16));
+            Ui.pill(g, this.font, this.width / 2,
+                    this.height - Ui.S12 - (this.font.lineHeight + Ui.S4), text, messageColor,
+                    Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L));
+        } else {
+            g.drawCenteredString(this.font,
+                    KeybindOverviewScreen.clip(this.font, I18n.get("gui.keybindoverview.presets_footer"),
+                            this.width - 2 * Ui.S8),
+                    this.width / 2, this.height - Ui.S16, Ui.TEXT_DIM);
+        }
         int overlay = transition.overlayArgb();
         if (overlay != 0) {
-            g.method_25294(0, 0, this.field_22789, this.field_22790, overlay);
+            g.fill(0, 0, this.width, this.height, overlay);
         }
     }
 }

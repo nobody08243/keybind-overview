@@ -1,5 +1,21 @@
 package com.keybindoverview;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.Util;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayDeque;
@@ -11,33 +27,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import net.minecraft.class_1074;
-import net.minecraft.class_11905;
-import net.minecraft.class_11908;
-import net.minecraft.class_11909;
-import net.minecraft.class_156;
-import net.minecraft.class_2561;
-import net.minecraft.class_304;
-import net.minecraft.class_310;
-import net.minecraft.class_327;
-import net.minecraft.class_332;
-import net.minecraft.class_342;
-import net.minecraft.class_3675;
-import net.minecraft.class_4185;
-import net.minecraft.class_437;
-import net.minecraft.class_5481;
 
 /**
  * The list view: every keybinding grouped by owning mod, with search, filters,
  * press-to-find, rebind capture, undo, snapshot export/import and named presets.
  */
-public class KeybindOverviewScreen extends class_437 {
+public class KeybindOverviewScreen extends Screen {
 
     private static final int INDEX_BAR_WIDTH = 56;
     private static final int ITEM_HEIGHT = 18;
-    private static final int TRANSITION_MS = 220;
     /** Ignores the click that opened a capture, so a double click cannot rebind. */
     private static final long CAPTURE_CLICK_GUARD_MS = 350;
+    /** Clicks and the wheel are ignored while the entrance is still moving. */
+    private static final long INPUT_LOCK_MS = 220;
     /** How long a pending key waits for a second key before it is committed alone. */
     private static final long PENDING_GRACE_MS = 700;
     /** Esc / Backspace / Delete must be pressed twice to be bound; otherwise they act. */
@@ -50,12 +52,14 @@ public class KeybindOverviewScreen extends class_437 {
     private static final int TOAST_WARN = 0xFFFFD97A;
     private static final int TOAST_FAIL = 0xFFFF7777;
 
-    private final class_437 parent;
-    private class_342 searchBox;
-    private class_4185 findButton;
-    private class_4185 hideUnboundButton;
-    private class_4185 undoButton;
-    private class_4185 colorblindButton;
+    private final Screen parent;
+    private EditBox searchBox;
+    private Button findButton;
+    private Button hideUnboundButton;
+    private Button undoButton;
+    private Button colorblindButton;
+    private Button smartFilterButton;
+    private Button hiddenCoexistenceButton;
     private KeybindListWidget list;
     private int rowWidth = 100;
     private int barX;
@@ -67,7 +71,8 @@ public class KeybindOverviewScreen extends class_437 {
     private final List<int[]> barArrowRects = new ArrayList<>();
     private int hoveredBarIndex = -1;
     private long openMs;
-    private boolean entryAnimStarted = false;
+    /** Set in added() so the row stagger plays on every open, but not again on a resize. */
+    private boolean freshOpen = true;
     private final Anim.Transition transition = new Anim.Transition(180, 100);
 
     private boolean findMode = false;
@@ -89,8 +94,9 @@ public class KeybindOverviewScreen extends class_437 {
     private String toastText = null;
     private int toastColor = TOAST_OK;
     private long toastUntil = 0;
+    private long toastStartMs = 0;
 
-    private record UndoAction(class_304 vanilla, String oldVanillaKey, Object malilib, String oldMalilibStr) {}
+    private record UndoAction(KeyMapping vanilla, String oldVanillaKey, Object malilib, String oldMalilibStr) {}
     private static final Deque<List<UndoAction>> UNDO_STACK = new ArrayDeque<>();
     private static List<UndoAction> openBatch = null;
 
@@ -102,10 +108,16 @@ public class KeybindOverviewScreen extends class_437 {
     private String flashId = null;
     private long flashUntil = 0;
     private Double scrollTarget = null;
+    private long lastScrollFrameMs = 0L;
+    private long captureFeedbackUntil = 0L;
+    private int captureFeedbackColor = TOAST_OK;
     private int hiddenUnbound = 0;
     private int hiddenByFilter = 0;
+    /** Matches that were dropped only because "Hide unbound" is on. */
+    private int hiddenMatched = 0;
     private List<String> internalKeyMods = List.of();
     private int hardConflicts = 0;
+    private int hardConflictEntries = 0;
     private boolean rtl = false;
     private String lastRebuildKey = null;
 
@@ -113,6 +125,11 @@ public class KeybindOverviewScreen extends class_437 {
     private int ovH;
     private int ovX;
     private int ovY;
+    /** Real vanilla button for "Unbind" - positioned every frame while a capture is open. */
+    private Button unbindButton;
+    private float renderDelta = 0f;
+    private int lastMouseX;
+    private int lastMouseY;
 
     private final KeybindSnapshots.UndoSink undoSink = new KeybindSnapshots.UndoSink() {
         @Override
@@ -131,12 +148,12 @@ public class KeybindOverviewScreen extends class_437 {
         }
     };
 
-    public KeybindOverviewScreen(class_437 parent) {
+    public KeybindOverviewScreen(Screen parent) {
         this(parent, null);
     }
 
-    public KeybindOverviewScreen(class_437 parent, String initialFindKey) {
-        super(class_2561.method_43471("gui.keybindoverview.title"));
+    public KeybindOverviewScreen(Screen parent, String initialFindKey) {
+        super(Component.translatable("gui.keybindoverview.title"));
         this.parent = parent;
         this.initialFindKey = initialFindKey;
         if (initialFindKey != null && !initialFindKey.isBlank()) {
@@ -145,9 +162,21 @@ public class KeybindOverviewScreen extends class_437 {
         }
     }
 
+    private boolean inputLocked() {
+        return Util.getMillis() - openMs < INPUT_LOCK_MS;
+    }
+
+    /** Lets another screen hand a message over that survives the screen switch. */
+    public void showMessage(String text, int color) {
+        toastText = text;
+        toastColor = color;
+        toastStartMs = Util.getMillis();
+        toastUntil = toastStartMs + 5000;
+    }
+
     private static boolean isRtlLanguage() {
         try {
-            String lang = class_310.method_1551().method_1526().method_4669();
+            String lang = Minecraft.getInstance().getLanguageManager().getSelected();
             if (lang == null) return false;
             return lang.startsWith("ar") || lang.startsWith("he") || lang.startsWith("fa")
                     || lang.startsWith("ur") || lang.startsWith("yi");
@@ -157,69 +186,74 @@ public class KeybindOverviewScreen extends class_437 {
     }
 
     @Override
-    protected void method_25426() {
-        groups = KeybindGroups.collect(this.field_22787);
-        openMs = class_156.method_658();
-        if (!entryAnimStarted) {
-            // once per screen instance - a resize must not replay the row stagger
-            entryAnimStarted = true;
+    protected void init() {
+        groups = KeybindGroups.collect(this.minecraft);
+        SearchUtil.invalidateCaches(); // resource packs may have changed since last time
+        if (freshOpen) {
+            // added() runs just before init(), so this is a real open and not a resize
+            freshOpen = false;
+            openMs = Util.getMillis();
             KeybindListWidget.startEntryAnimation();
         }
         rtl = isRtlLanguage();
         internalKeyMods = KeybindGroups.loadedInternalKeyMods(KeybindGroups.modContainersById());
-        hardConflicts = countHardConflicts();
+        countHardConflicts();
 
-        int avail = Math.max(160, this.field_22789 - 16);
+        int contentW = Ui.wideW(this.width);
+        int contentX = Ui.wideX(this.width);
+
         int longestFilter = 0;
         for (String key : new String[]{"gui.keybindoverview.filter_all", "gui.keybindoverview.filter_default",
                 "gui.keybindoverview.filter_modified", "gui.keybindoverview.filter_conflicts",
                 "gui.keybindoverview.filter_potential"}) {
-            longestFilter = Math.max(longestFilter, this.field_22793.method_1727(class_1074.method_4662(key)));
+            longestFilter = Math.max(longestFilter, this.font.width(I18n.get(key)));
         }
-        int buttonW = Math.min(Math.max(54, longestFilter + 12), Math.max(54, avail / 3));
-        int searchW = Math.max(60, Math.min(280, avail - buttonW * 2 - 16));
-        int groupW = searchW + buttonW * 2 + 16;
-        int startX = Math.max(8, (this.field_22789 - groupW) / 2);
-        searchBox = new class_342(this.field_22793, startX, 24, searchW, 18, class_2561.method_43473());
-        searchBox.method_47404(class_2561.method_43471("gui.keybindoverview.search_hint"));
-        searchBox.method_1880(80);
-        searchBox.method_1852(initialFindKey != null ? "" : SessionState.searchQuery);
-        searchBox.method_1863(s -> {
+        int buttonW = Math.min(Math.max(54, longestFilter + Ui.S12), Math.max(54, contentW / 3));
+        int searchW = Math.max(60, contentW - buttonW * 2 - 2 * Ui.S8);
+        int startX = contentX;
+        searchBox = new EditBox(this.font, startX, 24, searchW, Ui.BTN_H, Component.empty());
+        searchBox.setHint(Component.translatable("gui.keybindoverview.search_hint"));
+        searchBox.setMaxLength(80);
+        searchBox.setValue(initialFindKey != null ? "" : SessionState.searchQuery);
+        searchBox.setResponder(s -> {
             if (initialFindKey == null || !s.isEmpty()) {
                 SessionState.searchQuery = s;
             }
             SessionState.pinned.clear(); // a regroup pin only belongs to the search it was made in
             rebuild(false);
         });
-        method_37063(searchBox);
+        addRenderableWidget(searchBox);
 
-        method_37063(class_4185.method_46430(filterLabel(), b -> {
+        addRenderableWidget(Button.builder(filterLabel(), b -> {
             SessionState.filterMode = (SessionState.filterMode + 1) % 5;
             SessionState.pinned.clear();
-            b.method_25355(filterLabel());
+            b.setMessage(filterLabel());
             rebuild(false);
-        }).method_46434(startX + searchW + 8, 24, buttonW, 18).method_46431());
+        }).bounds(startX + searchW + Ui.S8, 24, buttonW, Ui.BTN_H).build());
 
-        method_37063(class_4185.method_46430(class_2561.method_43471("gui.keybindoverview.view_keyboard"),
+        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.view_keyboard"),
                 b -> closeTo(new KeybindKeyboardScreen(this)))
-                .method_46434(startX + searchW + buttonW + 16, 24, buttonW, 18).method_46431());
+                .bounds(startX + searchW + buttonW + 2 * Ui.S8, 24, buttonW, Ui.BTN_H).build());
 
-        // Row 2: labels are short on purpose - a long label was truncated at guiScale 2.
         String[] labels = {
-                class_1074.method_4662("gui.keybindoverview.find_key"),
-                class_1074.method_4662("gui.keybindoverview.hide_unbound"),
-                class_1074.method_4662("gui.keybindoverview.undo"),
-                class_1074.method_4662("gui.keybindoverview.export_short"),
-                class_1074.method_4662("gui.keybindoverview.presets_short"),
-                class_1074.method_4662("gui.keybindoverview.colorblind_short")
+                I18n.get("gui.keybindoverview.find_key"),
+                I18n.get("gui.keybindoverview.hide_unbound"),
+                I18n.get("gui.keybindoverview.undo"),
+                I18n.get("gui.keybindoverview.export_short"),
+                I18n.get("gui.keybindoverview.presets_short"),
+                I18n.get("gui.keybindoverview.colorblind_short")
         };
-        int gap = 4;
+        int gap = Ui.S4;
         int count = labels.length;
-        int maxRow2 = Math.max(180, this.field_22789 - 16);
+        int maxRow2 = contentW;
+        // find / hide-unbound / colour-blind render with a toggle marker in front of the text,
+        // so their width has to be measured with the marker on or the last letter gets cut.
+        boolean[] hasToggle = {true, true, false, false, false, true};
         int[] w = new int[count];
         int sum = gap * (count - 1);
         for (int i = 0; i < count; i++) {
-            w[i] = Math.max(28, this.field_22793.method_1727(labels[i]) + 10);
+            String measured = hasToggle[i] ? Ui.toggle(true) + labels[i] : labels[i];
+            w[i] = Math.max(28, this.font.width(measured) + Ui.S12);
             sum += w[i];
         }
         if (sum > maxRow2) {
@@ -227,77 +261,125 @@ public class KeybindOverviewScreen extends class_437 {
             for (int i = 0; i < count; i++) w[i] = Math.max(24, (int) (w[i] * scale));
         }
         int x2 = startX;
-        findButton = class_4185.method_46430(findLabel(), b -> {
+        findButton = Button.builder(findLabel(), b -> {
             findMode = !findMode;
             if (!findMode) {
                 findKeys = null;
                 pendingFindCodes.clear();
                 pendingFindAt = 0;
             }
-            b.method_25355(findLabel());
+            b.setMessage(findLabel());
             rebuild(false);
-        }).method_46434(x2, 46, w[0], 16).method_46431();
-        method_37063(findButton);
+        }).bounds(x2, 46, w[0], Ui.BTN_H).build();
+        addRenderableWidget(findButton);
         x2 += w[0] + gap;
-        hideUnboundButton = class_4185.method_46430(hideUnboundLabel(), b -> {
+        hideUnboundButton = Button.builder(hideUnboundLabel(), b -> {
             SessionState.hideUnbound = !SessionState.hideUnbound;
             SessionState.forceShow.clear();
             SessionState.pinned.clear();
-            b.method_25355(hideUnboundLabel());
+            b.setMessage(hideUnboundLabel());
             rebuild(false);
-        }).method_46434(x2, 46, w[1], 16).method_46431();
-        method_37063(hideUnboundButton);
+        }).bounds(x2, 46, w[1], Ui.BTN_H).build();
+        addRenderableWidget(hideUnboundButton);
         x2 += w[1] + gap;
-        undoButton = class_4185.method_46430(undoLabel(), b -> performUndo())
-                .method_46434(x2, 46, w[2], 16).method_46431();
-        undoButton.field_22763 = !UNDO_STACK.isEmpty();
-        method_37063(undoButton);
+        undoButton = Button.builder(undoLabel(), b -> performUndo())
+                .bounds(x2, 46, w[2], Ui.BTN_H).build();
+        undoButton.active = !UNDO_STACK.isEmpty();
+        addRenderableWidget(undoButton);
         x2 += w[2] + gap;
-        method_37063(class_4185.method_46430(class_2561.method_43471("gui.keybindoverview.export_short"),
-                b -> exportSnapshot()).method_46434(x2, 46, w[3], 16).method_46431());
+        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.export_short"),
+                b -> exportSnapshot()).bounds(x2, 46, w[3], Ui.BTN_H).build());
         x2 += w[3] + gap;
-        method_37063(class_4185.method_46430(class_2561.method_43471("gui.keybindoverview.presets_short"),
-                b -> closeTo(new ProfileScreen(this))).method_46434(x2, 46, w[4], 16).method_46431());
+        addRenderableWidget(Button.builder(Component.translatable("gui.keybindoverview.presets_short"),
+                b -> closeTo(new ProfileScreen(this))).bounds(x2, 46, w[4], Ui.BTN_H).build());
         x2 += w[4] + gap;
-        colorblindButton = class_4185.method_46430(colorblindLabel(), b -> {
+        colorblindButton = Button.builder(colorblindLabel(), b -> {
             KeybindColors.setColorblind(!KeybindColors.isColorblind());
-            b.method_25355(colorblindLabel());
+            b.setMessage(colorblindLabel());
             rebuild(false);
-        }).method_46434(x2, 46, w[5], 16).method_46431();
-        method_37063(colorblindButton);
+        }).bounds(x2, 46, w[5], Ui.BTN_H).build();
+        addRenderableWidget(colorblindButton);
 
-        int listTop = 68;
-        int listWidth = Math.max(120, this.field_22789 - INDEX_BAR_WIDTH);
-        int listHeight = Math.max(20, this.field_22790 - listTop - 30);
-        list = new KeybindListWidget(this.field_22787, listWidth, listHeight, listTop, ITEM_HEIGHT);
+        int smartW = Math.max(70, (contentW - Ui.S4) / 2);
+        smartFilterButton = Button.builder(smartFilterLabel(), b -> {
+            if (CoexistenceStore.setEnabled(!CoexistenceStore.isEnabled())) {
+                refreshCoexistence();
+            } else {
+                fail("gui.keybindoverview.coexistence_error."
+                        + safeCoexistenceError());
+            }
+        }).bounds(startX, 68, smartW, Ui.BTN_H).build();
+        smartFilterButton.setTooltip(Tooltip.create(
+                Component.translatable("gui.keybindoverview.smart_filter_desc")));
+        addRenderableWidget(smartFilterButton);
+        hiddenCoexistenceButton = Button.builder(hiddenCoexistenceLabel(),
+                b -> closeTo(new CoexistenceScreen(this, null)))
+                .bounds(startX + smartW + Ui.S4, 68, contentW - smartW - Ui.S4, Ui.BTN_H).build();
+        hiddenCoexistenceButton.setTooltip(Tooltip.create(
+                Component.translatable("gui.keybindoverview.coexistence_manage_hint")));
+        addRenderableWidget(hiddenCoexistenceButton);
+
+        // Real button, rendered by hand on top of the capture overlay (see renderCaptureOverlay).
+        unbindButton = Button.builder(Component.translatable("gui.keybindoverview.unbind"), b -> {
+            if (capturing != null && capturing.canRebind()) {
+                KeybindGroups.BindEntry e = capturing;
+                cancelCapture();
+                unbind(e);
+            }
+        }).bounds(0, 0, 72, Ui.BTN_H).build();
+        // Deliberately not added as a renderable widget: it has to draw above the capture
+        // overlay, which is painted after super.render(). Clicks go through unbindRect().
+
+        int listTop = 90;
+        int listWidth = Math.max(120, contentW - INDEX_BAR_WIDTH);
+        int listHeight = Math.max(20, this.height - listTop - 52);
+        list = new KeybindListWidget(this.minecraft, listWidth, listHeight, listTop, ITEM_HEIGHT);
+        list.setX(contentX);
         list.setRtl(rtl);
-        method_37063(list);
-        rowWidth = list.method_25322();
-        barX = rtl ? 6 : this.field_22789 - INDEX_BAR_WIDTH + 6;
+        addRenderableWidget(list);
+        rowWidth = list.getRowWidth();
+        barX = rtl ? contentX + 6 : contentX + contentW - INDEX_BAR_WIDTH + 6;
         // A brand-new widget has no rows - never let the rebuild cache skip filling it.
         lastRebuildKey = null;
+        SessionState.pinned.clear(); // a pin belongs to the search it was made in
         rebuild(false);
     }
 
     @Override
-    public void method_25410(int width, int height) {
-        String q = searchBox != null ? searchBox.method_1882() : "";
-        super.method_25410(width, height);
-        searchBox.method_1852(q);
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        // The framework calls this exactly once per frame, before render() - so this stays a
+        // single blur pass (SmoothGUI/Blur safe) while still sitting behind the widgets.
+        super.renderBackground(g, mouseX, mouseY, delta);
+        int x = Math.max(0, Ui.wideX(this.width) - Ui.S8);
+        int w = Math.min(this.width - x, Ui.wideW(this.width) + 2 * Ui.S8);
+        Ui.panel(g, x, Ui.S4, w, this.height - 2 * Ui.S4, transition.visibility());
+    }
+
+    @Override
+    public void added() {
+        super.added();
+        freshOpen = true;
+    }
+
+    @Override
+    public void resize(int width, int height) {
+        String q = searchBox != null ? searchBox.getValue() : "";
+        super.resize(width, height);
+        searchBox.setValue(q);
     }
 
     /** Plays the exit animation, then swaps - only if this screen is still the active one. */
-    private void closeTo(class_437 target) {
+    private void closeTo(Screen target) {
         if (transition.closing()) return;
         transition.startClose(() -> {
-            if (this.field_22787 != null && this.field_22787.field_1755 == this) {
-                this.field_22787.method_1507(target);
+            if (this.minecraft != null && this.minecraft.screen == this) {
+                this.minecraft.setScreen(target);
             }
         });
     }
 
     @Override
-    public void method_25419() {
+    public void onClose() {
         closeTo(parent);
     }
 
@@ -316,40 +398,59 @@ public class KeybindOverviewScreen extends class_437 {
         if (changedEntryId != null) {
             SessionState.pinned.add(changedEntryId);
             flashId = changedEntryId;
-            flashUntil = class_156.method_658() + 2500;
+            flashUntil = Util.getMillis() + 2500;
         }
-        groups = KeybindGroups.collect(this.field_22787);
-        hardConflicts = countHardConflicts();
+        groups = KeybindGroups.collect(this.minecraft);
+        countHardConflicts();
         rebuild(true);
     }
 
-    private int countHardConflicts() {
-        // count colliding key signatures, not entries - one pair must not read as two
-        return KeybindGroups.countHardConflictSignatures(groups);
+    private void countHardConflicts() {
+        // The title counts colliding key signatures (a pair counts once); the filter lists the
+        // affected entries - both numbers are shown so the two never look contradictory.
+        hardConflicts = KeybindGroups.countHardConflictSignatures(groups);
+        int entries = 0;
+        for (KeybindGroups.Group g : groups) {
+            for (KeybindGroups.BindEntry e : g.entries()) {
+                if (e.conflict() == KeybindGroups.ConflictLevel.HARD) entries++;
+            }
+        }
+        hardConflictEntries = entries;
     }
 
     // ------------------------------------------------------------------ toasts
 
     private static String tr(String key, Object... args) {
-        return args.length == 0 ? class_1074.method_4662(key) : class_2561.method_43469(key, args).getString();
+        return args.length == 0 ? I18n.get(key) : Component.translatable(key, args).getString();
     }
 
     private void toast(String key, Object... args) {
         toastText = tr(key, args);
         toastColor = TOAST_OK;
-        toastUntil = class_156.method_658() + 3500;
+        toastStartMs = Util.getMillis();
+        toastUntil = toastStartMs + 3500;
     }
 
     private void warn(String key, Object... args) {
         toastText = tr(key, args);
         toastColor = TOAST_WARN;
-        toastUntil = class_156.method_658() + 4500;
+        if (capturing != null) {
+            captureFeedbackColor = TOAST_WARN;
+            captureFeedbackUntil = Util.getMillis() + 360L;
+        }
+        toastStartMs = Util.getMillis();
+        toastUntil = toastStartMs + 4500;
     }
 
     private void fail(String key, Object... args) {
         toastText = tr(key, args);
         toastColor = TOAST_FAIL;
-        toastUntil = class_156.method_658() + 5000;
+        if (capturing != null) {
+            captureFeedbackColor = TOAST_FAIL;
+            captureFeedbackUntil = Util.getMillis() + 360L;
+        }
+        toastStartMs = Util.getMillis();
+        toastUntil = toastStartMs + 5000;
     }
 
     // ------------------------------------------------------------------ model
@@ -359,7 +460,7 @@ public class KeybindOverviewScreen extends class_437 {
                         int quality, boolean groupMatches) {}
 
     private void rebuild(boolean keepScroll) {
-        String q = searchBox.method_1882();
+        String q = searchBox.getValue();
         boolean queryActive = !q.trim().isEmpty();
         boolean findActive = findMode && findKeys != null && !findKeys.isEmpty();
         String rebuildKey = q + "|" + findActive + "|" + findKeys + "|" + SessionState.filterMode
@@ -369,12 +470,13 @@ public class KeybindOverviewScreen extends class_437 {
         if (!keepScroll && rebuildKey.equals(lastRebuildKey)) return;
         lastRebuildKey = rebuildKey;
 
-        double oldScroll = list.method_44387();
+        double oldScroll = list.scrollAmount();
         scrollTarget = null;
         headerRowByGroup.clear();
         visibleGroupNames.clear();
         hiddenUnbound = 0;
         hiddenByFilter = 0;
+        hiddenMatched = 0;
 
         boolean narrowing = findActive || queryActive || SessionState.filterMode != 0;
 
@@ -395,12 +497,14 @@ public class KeybindOverviewScreen extends class_437 {
                     hiddenByFilter++;
                     continue;
                 }
-                // "Hide unbound" must not swallow an entry the query actually asked for.
+                // "Hide unbound" is an explicit toggle and always wins - no query and no filter
+                // may quietly bring unbound entries back. Matches it swallows are counted so the
+                // UI can say so instead of leaving the player wondering.
                 boolean hide = SessionState.hideUnbound && e.unbound() && !findActive && !pinned
-                        && !groupMatches && !(queryActive && quality > 0)
                         && !SessionState.forceShow.contains(e.id());
                 if (hide) {
                     hiddenUnbound++;
+                    if (queryActive || SessionState.filterMode != 0 || groupMatches) hiddenMatched++;
                     continue;
                 }
                 if (quality == 2) anyStrong = true;
@@ -420,7 +524,7 @@ public class KeybindOverviewScreen extends class_437 {
             List<Cand> list = byGroup.get(g);
             String dn = g.displayName();
             boolean groupMatches = !findActive && SearchUtil.matchesGroup(q, g);
-            if ((list == null || list.isEmpty()) && !groupMatches) continue;
+            if (list == null || list.isEmpty()) continue;
 
             int totalBound = 0;
             for (KeybindGroups.BindEntry e : g.entries()) {
@@ -447,13 +551,19 @@ public class KeybindOverviewScreen extends class_437 {
             } else {
                 countText = " (" + g.entries().size() + ")";
             }
-            addGroup(rows, dn + countText, dn, 0xFFFFFFA0, groupRows, g.groupKey(), isCollapsed);
+            addGroup(rows, dn, countText, groupRows, g.groupKey(), isCollapsed);
         }
 
+        // drop pins that no longer resolve to a row
+        if (!SessionState.pinned.isEmpty()) {
+            Set<String> live = new HashSet<>();
+            for (KeybindListWidget.Row r : rows) live.add(r.rowId());
+            SessionState.pinned.retainAll(live);
+        }
         rowModel = rows;
         this.list.setRows(rows);
         restoreFocus();
-        if (keepScroll) this.list.method_44382(oldScroll);
+        if (keepScroll) this.list.setScrollAmount(oldScroll);
     }
 
     private static int score(Cand c, String lq) {
@@ -465,12 +575,13 @@ public class KeybindOverviewScreen extends class_437 {
         return s;
     }
 
-    private void addGroup(List<KeybindListWidget.Row> rows, String headerText, String groupDisplayName,
-                          int headerColor, List<KeybindListWidget.Row> groupRows,
+    private void addGroup(List<KeybindListWidget.Row> rows, String groupDisplayName, String countText,
+                          List<KeybindListWidget.Row> groupRows,
                           String groupKey, boolean collapsedHere) {
         headerRowByGroup.add(rows.size());
         visibleGroupNames.add(groupDisplayName);
-        rows.add(new KeybindListWidget.HeaderRow(headerText, headerColor, rowWidth, groupKey,
+        rows.add(new KeybindListWidget.HeaderRow(groupDisplayName, countText,
+                KeybindColors.colorFor(groupKey, 0), rowWidth, groupKey,
                 collapsedHere, this::toggleCollapse));
         rows.addAll(groupRows);
     }
@@ -481,39 +592,44 @@ public class KeybindOverviewScreen extends class_437 {
     }
 
     private KeybindListWidget.BindRow makeBindRow(KeybindGroups.BindEntry e) {
-        int keyColor;
+        // Only the chip outline and the badge carry state; the text itself stays neutral so a
+        // long list does not turn into a wall of coloured words.
+        int keyColor = Ui.TEXT;
+        int chipEdge = Ui.CHIP_EDGE;
         String badge = null;
         int badgeColor = 0;
         if (e.unbound()) {
-            keyColor = 0xFF5A5A5A;
+            keyColor = Ui.TEXT_FAINT;
         } else if (e.conflict() == KeybindGroups.ConflictLevel.HARD) {
-            keyColor = 0xFFFF5555;
+            chipEdge = Ui.HARD;
             badge = "!";
-            badgeColor = 0xFFFF5555;
+            badgeColor = Ui.HARD;
         } else if (e.conflict() == KeybindGroups.ConflictLevel.POTENTIAL) {
-            keyColor = 0xFFFFA94D;
+            keyColor = Ui.TEXT_DIM;
+            chipEdge = Ui.POTENTIAL;
             badge = "?";
-            badgeColor = 0xFFFFA94D;
+            badgeColor = Ui.POTENTIAL;
         } else if (e.conflict() == KeybindGroups.ConflictLevel.SOFT) {
-            keyColor = 0xFFB0B0B0;
+            keyColor = Ui.TEXT_DIM;
+            chipEdge = Ui.SOFT;
             badge = "~";
-            badgeColor = 0xFFB0B0B0;
+            badgeColor = Ui.SOFT;
         } else if (Boolean.FALSE.equals(e.isDefault())) {
-            keyColor = 0xFFFFD97A;
-            badge = "*"; // not colour-only: modified entries get a marker too
-            badgeColor = 0xFFFFD97A;
-        } else {
-            keyColor = 0xFFE0E0E0;
+            chipEdge = Ui.MODIFIED;
+            badge = "*";
+            badgeColor = Ui.MODIFIED;
         }
-        int nameColor = 0xFFE8E8E8;
-        if (e.id().equals(flashId) && class_156.method_658() < flashUntil) {
+        int nameColor = Ui.TEXT;
+        if (e.id().equals(flashId) && Util.getMillis() < flashUntil) {
             nameColor = 0xFFFFFF66; // freshly regrouped entry
         }
         KeybindListWidget.BindRow row = new KeybindListWidget.BindRow(
                 e.display(), e.keyText(), nameColor, keyColor, rowWidth,
                 e.canRebind() ? v -> startCapture(e) : v -> showReadOnlyHint(), badge, badgeColor);
+        row.setChipEdge(chipEdge);
         row.setRowId(e.id());
         row.setRawName(e.rawName());
+        row.setRuleId(e.ruleId());
         return row;
     }
 
@@ -532,28 +648,55 @@ public class KeybindOverviewScreen extends class_437 {
         };
     }
 
-    private class_2561 filterLabel() {
+    private Component filterLabel() {
         return switch (SessionState.filterMode) {
-            case 1 -> class_2561.method_43471("gui.keybindoverview.filter_default");
-            case 2 -> class_2561.method_43471("gui.keybindoverview.filter_modified");
-            case 3 -> class_2561.method_43471("gui.keybindoverview.filter_conflicts");
-            case 4 -> class_2561.method_43471("gui.keybindoverview.filter_potential");
-            default -> class_2561.method_43471("gui.keybindoverview.filter_all");
+            case 1 -> Component.translatable("gui.keybindoverview.filter_default");
+            case 2 -> Component.translatable("gui.keybindoverview.filter_modified");
+            case 3 -> Component.translatable("gui.keybindoverview.filter_conflicts");
+            case 4 -> Component.translatable("gui.keybindoverview.filter_potential");
+            default -> Component.translatable("gui.keybindoverview.filter_all");
         };
     }
 
-    private class_2561 hideUnboundLabel() {
-        return class_2561.method_43470((SessionState.hideUnbound ? "\u25CF " : "")
-                + class_1074.method_4662("gui.keybindoverview.hide_unbound"));
+    private Component smartFilterLabel() {
+        return Component.literal(Ui.toggle(CoexistenceStore.isEnabled())
+                + I18n.get("gui.keybindoverview.smart_filter"));
     }
 
-    private class_2561 undoLabel() {
-        return class_2561.method_43471("gui.keybindoverview.undo");
+    private Component hiddenCoexistenceLabel() {
+        return Component.translatable("gui.keybindoverview.coexistence_hidden",
+                KeybindGroups.hiddenCoexistencePairs());
     }
 
-    private class_2561 colorblindLabel() {
-        return class_2561.method_43470(class_1074.method_4662("gui.keybindoverview.colorblind_short")
-                + (KeybindColors.isColorblind() ? " \u2713" : ""));
+    private static String safeCoexistenceError() {
+        String code = CoexistenceStore.lastError();
+        return code != null && List.of("parse", "type", "version", "io", "missing").contains(code)
+                ? code : "io";
+    }
+
+    /** Rebuild immediately after a mark/restore/toggle, even when the new count is zero. */
+    void refreshCoexistence() {
+        KeybindGroups.invalidate();
+        groups = KeybindGroups.collect(this.minecraft);
+        countHardConflicts();
+        lastRebuildKey = null;
+        if (smartFilterButton != null) smartFilterButton.setMessage(smartFilterLabel());
+        if (hiddenCoexistenceButton != null) hiddenCoexistenceButton.setMessage(hiddenCoexistenceLabel());
+        rebuild(true);
+    }
+
+    private Component hideUnboundLabel() {
+        return Component.literal(Ui.toggle(SessionState.hideUnbound)
+                + I18n.get("gui.keybindoverview.hide_unbound"));
+    }
+
+    private Component undoLabel() {
+        return Component.translatable("gui.keybindoverview.undo");
+    }
+
+    private Component colorblindLabel() {
+        return Component.literal(Ui.toggle(KeybindColors.isColorblind())
+                + I18n.get("gui.keybindoverview.colorblind_short"));
     }
 
     // ------------------------------------------------------------------ undo
@@ -561,7 +704,7 @@ public class KeybindOverviewScreen extends class_437 {
     void recordUndo(KeybindGroups.BindEntry e) {
         UndoAction action;
         if (e.source() != null) {
-            action = new UndoAction(e.source(), e.source().method_1428(), null, null);
+            action = new UndoAction(e.source(), e.source().saveString(), null, null);
         } else if (e.liveHotkey() != null) {
             action = new UndoAction(null, null, e.liveHotkey(),
                     MalilibCompat.getHotkeyStringValue(e.liveHotkey()));
@@ -598,7 +741,7 @@ public class KeybindOverviewScreen extends class_437 {
             UndoAction act = batch.get(i);
             try {
                 if (act.vanilla() != null) {
-                    act.vanilla().method_1422(class_3675.method_15981(act.oldVanillaKey()));
+                    act.vanilla().setKey(InputConstants.getKey(act.oldVanillaKey()));
                     vanillaTouched = true;
                 } else if (act.malilib() != null) {
                     if (!MalilibCompat.setHotkeyStringValue(act.malilib(), act.oldMalilibStr())) failed = true;
@@ -609,13 +752,13 @@ public class KeybindOverviewScreen extends class_437 {
         }
         if (vanillaTouched) {
             try {
-                class_304.method_1426();
-                this.field_22787.field_1690.method_1640();
+                KeyMapping.resetMapping();
+                this.minecraft.options.save();
             } catch (Throwable ignored) {
                 // best effort
             }
         }
-        if (undoButton != null) undoButton.field_22763 = !UNDO_STACK.isEmpty();
+        if (undoButton != null) undoButton.active = !UNDO_STACK.isEmpty();
         refreshModel();
         if (failed) fail("gui.keybindoverview.undo_failed");
         else toast("gui.keybindoverview.undo_done", batch.size());
@@ -631,15 +774,16 @@ public class KeybindOverviewScreen extends class_437 {
         return true;
     }
 
-    private class_2561 findLabel() {
-        return class_2561.method_43470((findMode ? "\u25CF " : "") + class_1074.method_4662("gui.keybindoverview.find_key"));
+    private Component findLabel() {
+        return Component.literal(Ui.toggle(findMode) + I18n.get("gui.keybindoverview.find_key"));
     }
 
     // ------------------------------------------------------------------ rebind
 
     private void startCapture(KeybindGroups.BindEntry e) {
         capturing = e;
-        captureStartMs = class_156.method_658();
+        captureStartMs = Util.getMillis();
+        captureFeedbackUntil = 0L;
         pendingCodes.clear();
         pendingAt = 0;
         specialKey = -1;
@@ -680,7 +824,7 @@ public class KeybindOverviewScreen extends class_437 {
     }
 
     private void rebind(KeybindGroups.BindEntry e, String newSaveKey, int rawCode) {
-        if (e.source() != null && newSaveKey.equals(e.source().method_1428())) {
+        if (e.source() != null && newSaveKey.equals(e.source().saveString())) {
             cancelCapture();
             return;
         }
@@ -691,11 +835,11 @@ public class KeybindOverviewScreen extends class_437 {
         recordUndo(e);
         boolean ok = true;
         if (e.source() != null) {
-            class_304 km = e.source();
-            class_3675.class_306 key = class_3675.method_15981(newSaveKey);
-            km.method_1422(key.equals(class_3675.field_16237) ? km.method_1429() : key);
-            class_304.method_1426();
-            this.field_22787.field_1690.method_1640();
+            KeyMapping km = e.source();
+            InputConstants.Key key = InputConstants.getKey(newSaveKey);
+            km.setKey(key.equals(InputConstants.UNKNOWN) ? km.getDefaultKey() : key);
+            KeyMapping.resetMapping();
+            this.minecraft.options.save();
         } else if (e.liveHotkey() != null && rawCode >= 0) {
             ok = MalilibCompat.rebindLive(e.liveHotkey(), rawCode);
         }
@@ -714,7 +858,7 @@ public class KeybindOverviewScreen extends class_437 {
     private void rebindMalilibCombo(KeybindGroups.BindEntry e, List<Integer> codes) {
         if (e.liveHotkey() == null || codes.isEmpty()) return;
         if (codes.size() == 1 && e.extraKeys().isEmpty()
-                && class_3675.class_307.field_1668.method_1447(codes.get(0)).method_1441().equals(e.saveKey())) {
+                && InputConstants.Type.KEYSYM.getOrCreate(codes.get(0)).getName().equals(e.saveKey())) {
             return; // same single key - nothing to undo
         }
         recordUndo(e);
@@ -738,7 +882,7 @@ public class KeybindOverviewScreen extends class_437 {
                 return;
             }
             int code = codes.get(0);
-            rebind(e, class_3675.class_307.field_1668.method_1447(code).method_1441(), code);
+            rebind(e, InputConstants.Type.KEYSYM.getOrCreate(code).getName(), code);
         } else {
             rebindMalilibCombo(e, codes);
         }
@@ -761,9 +905,9 @@ public class KeybindOverviewScreen extends class_437 {
         recordUndo(e);
         boolean ok = true;
         if (e.source() != null) {
-            e.source().method_1422(e.source().method_1429());
-            class_304.method_1426();
-            this.field_22787.field_1690.method_1640();
+            e.source().setKey(e.source().getDefaultKey());
+            KeyMapping.resetMapping();
+            this.minecraft.options.save();
         } else if (e.liveHotkey() != null) {
             ok = MalilibCompat.restoreDefaultLive(e.liveHotkey());
         }
@@ -776,9 +920,9 @@ public class KeybindOverviewScreen extends class_437 {
         recordUndo(e);
         boolean ok = true;
         if (e.source() != null) {
-            e.source().method_1422(class_3675.field_16237);
-            class_304.method_1426();
-            this.field_22787.field_1690.method_1640();
+            e.source().setKey(InputConstants.UNKNOWN);
+            KeyMapping.resetMapping();
+            this.minecraft.options.save();
         } else if (e.liveHotkey() != null) {
             ok = MalilibCompat.unbindLive(e.liveHotkey());
         }
@@ -791,30 +935,38 @@ public class KeybindOverviewScreen extends class_437 {
 
     private void refreshModel() {
         KeybindGroups.invalidate();
-        groups = KeybindGroups.collect(this.field_22787);
-        hardConflicts = countHardConflicts();
+        groups = KeybindGroups.collect(this.minecraft);
+        countHardConflicts();
         rebuild(true);
     }
 
     // ------------------------------------------------------------------ snapshots / presets
 
-    void exportSnapshot() {
+    /** @return true when the snapshot really landed on disk. */
+    boolean exportSnapshot() {
         try {
-            var f = KeybindSnapshots.exportSnapshot(this.field_22787, groups);
+            var f = KeybindSnapshots.exportSnapshot(this.minecraft, groups);
+            if (f == null || !java.nio.file.Files.isRegularFile(f)) {
+                fail("gui.keybindoverview.export_failed", "not written");
+                return false;
+            }
             toast("gui.keybindoverview.exported", KeybindSnapshots.displayName(f));
+            return true;
         } catch (Throwable t) {
             // Never surface the raw exception: it contains absolute paths.
             fail("gui.keybindoverview.export_failed", t.getClass().getSimpleName());
+            return false;
         }
     }
 
     KeybindSnapshots.ApplyResult importSnapshot() {
-        var res = KeybindSnapshots.applyBest(this.field_22787, groups,
+        var res = KeybindSnapshots.applyBest(this.minecraft, groups,
                 KeybindSnapshots.importCandidates(), undoSink);
         refreshModel();
         if (!res.ok()) {
             fail("gui.keybindoverview.import_failed." + res.errorCode());
-        } else if (res.applied() == 0 || res.failed() > 0) {
+        } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
+                || res.missing() > 0 || res.backup() == null) {
             // partially useful, partially broken - must not read as a clean success
             warn("gui.keybindoverview.import_done", res.source(), res.applied(),
                     res.skipped(), res.missing(), res.failed(), res.backup() == null ? "-" : res.backup());
@@ -828,7 +980,7 @@ public class KeybindOverviewScreen extends class_437 {
     /** @return the sanitized name, or null when it cannot be used. */
     String saveProfile(String name) {
         try {
-            String safe = KeybindSnapshots.saveProfile(this.field_22787, groups, name);
+            String safe = KeybindSnapshots.saveProfile(this.minecraft, groups, name);
             toast("gui.keybindoverview.preset_saved", safe);
             return safe;
         } catch (Throwable t) {
@@ -838,8 +990,12 @@ public class KeybindOverviewScreen extends class_437 {
     }
 
     KeybindSnapshots.ApplyResult loadProfile(String name) {
-        var f = KeybindSnapshots.profileDir().resolve(name + ".json");
-        var res = KeybindSnapshots.apply(this.field_22787, groups, f, undoSink);
+        var f = KeybindSnapshots.resolveProfile(name);
+        if (f == null) {
+            fail("gui.keybindoverview.import_failed.missing");
+            return new KeybindSnapshots.ApplyResult(0, 0, 0, 0, "missing", name, null);
+        }
+        var res = KeybindSnapshots.apply(this.minecraft, groups, f, undoSink);
         refreshModel();
         if (!res.ok()) {
             fail("gui.keybindoverview.import_failed." + res.errorCode());
@@ -860,7 +1016,7 @@ public class KeybindOverviewScreen extends class_437 {
     // ------------------------------------------------------------------ navigation
 
     private int currentVisibleGroup() {
-        double scroll = list.method_44387();
+        double scroll = list.scrollAmount();
         int current = 0;
         for (int i = 0; i < headerRowByGroup.size(); i++) {
             if (headerRowByGroup.get(i) * ITEM_HEIGHT <= scroll + 1) current = i;
@@ -872,7 +1028,7 @@ public class KeybindOverviewScreen extends class_437 {
         if (visibleIndex < 0 || visibleIndex >= headerRowByGroup.size()) return;
         scrollTarget = null;
         double target = headerRowByGroup.get(visibleIndex) * (double) ITEM_HEIGHT;
-        list.method_44382(Math.min(target, Math.max(0, list.method_44390())));
+        list.setScrollAmount(Math.min(target, Math.max(0, list.maxScrollAmount())));
     }
 
     private void moveFocus(int delta) {
@@ -917,13 +1073,14 @@ public class KeybindOverviewScreen extends class_437 {
     }
 
     private void ensureRowVisible(int index) {
+        scrollTarget = null;
         double target = index * (double) ITEM_HEIGHT;
-        double scroll = list.method_44387();
-        int viewH = list.method_25364();
+        double scroll = list.scrollAmount();
+        int viewH = list.getHeight();
         if (target < scroll) {
-            list.method_44382(target);
+            list.setScrollAmount(target);
         } else if (target + ITEM_HEIGHT > scroll + viewH) {
-            list.method_44382(Math.min(target + ITEM_HEIGHT - viewH, list.method_44390()));
+            list.setScrollAmount(Math.min(target + ITEM_HEIGHT - viewH, list.maxScrollAmount()));
         }
     }
 
@@ -947,21 +1104,21 @@ public class KeybindOverviewScreen extends class_437 {
     // ------------------------------------------------------------------ events
 
     @Override
-    public boolean method_25402(class_11909 event, boolean doubled) {
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (transition.tick()) return true;
         if (transition.closing()) return true;
         // Rows and the index bar are still moving during the entrance - ignore clicks so a
         // hit never lands on a position the player cannot see yet.
-        if (Anim.enabled() && transition.visibility() < 0.999f) return true;
-        double mx = event.comp_4798();
-        double my = event.comp_4799();
+        if (inputLocked()) return true;
+        double mx = event.x();
+        double my = event.y();
         if (capturing != null) {
             return handleCaptureClick(event, doubled, mx, my);
         }
-        if (findMode && !searchBox.method_25370()) {
+        if (findMode && !searchBox.isFocused()) {
             boolean overToolbar = false;
-            for (var child : this.method_25396()) {
-                if (child != list && child.method_25405(mx, my)) {
+            for (var child : this.children()) {
+                if (child != list && child.isMouseOver(mx, my)) {
                     overToolbar = true;
                     if (child != findButton) {
                         exitFindMode();
@@ -970,14 +1127,23 @@ public class KeybindOverviewScreen extends class_437 {
                 }
             }
             if (!overToolbar && !overIndexBar(mx, my)) {
-                findKeys = List.of(class_3675.class_307.field_1672.method_1447(event.method_74245()).method_1441());
+                findKeys = List.of(InputConstants.Type.MOUSE.getOrCreate(event.button()).getName());
                 pendingFindCodes.clear();
                 pendingFindAt = 0;
                 rebuild(true);
                 return true;
             }
         }
-        if (event.method_74245() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            // Right click opens pair management; left click remains the existing rebind path.
+            for (KeybindListWidget.Row r : rowModel) {
+                if (r instanceof KeybindListWidget.BindRow br && br.isMouseOver(mx, my)) {
+                    closeTo(new CoexistenceScreen(this, br.ruleId()));
+                    return true;
+                }
+            }
+        }
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
             // Middle click a bind row to move it to another group.
             for (KeybindListWidget.Row r : rowModel) {
                 if (r instanceof KeybindListWidget.BindRow br && br.isMouseOver(mx, my)) {
@@ -986,7 +1152,7 @@ public class KeybindOverviewScreen extends class_437 {
                 }
             }
         }
-        if (event.method_74245() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int[] r : barArrowRects) {
                 if (mx >= r[0] && mx <= r[2] && my >= r[1] && my <= r[3]) {
                     barScroll += r[4];
@@ -1001,12 +1167,12 @@ public class KeybindOverviewScreen extends class_437 {
                 }
             }
         }
-        return super.method_25402(event, doubled);
+        return super.mouseClicked(event, doubled);
     }
 
-    private boolean handleCaptureClick(class_11909 event, boolean doubled, double mx, double my) {
-        int b = event.method_74245();
-        if (doubled || class_156.method_658() - captureStartMs < CAPTURE_CLICK_GUARD_MS) {
+    private boolean handleCaptureClick(MouseButtonEvent event, boolean doubled, double mx, double my) {
+        int b = event.button();
+        if (doubled || Util.getMillis() - captureStartMs < CAPTURE_CLICK_GUARD_MS) {
             return true;
         }
         computeOverlay();
@@ -1026,7 +1192,7 @@ public class KeybindOverviewScreen extends class_437 {
         }
         if (capturing.source() != null) {
             List<Integer> held = new ArrayList<>(pendingCodes);
-            addHeldModifiers(event.comp_4797(), held);
+            addHeldModifiers(event.modifiers(), held);
             if (!held.isEmpty()) {
                 pendingCodes.clear();
                 pendingAt = 0;
@@ -1035,7 +1201,7 @@ public class KeybindOverviewScreen extends class_437 {
             }
             KeybindGroups.BindEntry e = capturing;
             cancelCapture();
-            rebind(e, class_3675.class_307.field_1672.method_1447(b).method_1441(), 100 + b);
+            rebind(e, InputConstants.Type.MOUSE.getOrCreate(b).getName(), 100 + b);
             return true;
         }
         warn("gui.keybindoverview.malilib_no_mouse");
@@ -1047,39 +1213,38 @@ public class KeybindOverviewScreen extends class_437 {
         findKeys = null;
         pendingFindCodes.clear();
         pendingFindAt = 0;
-        if (findButton != null) findButton.method_25355(findLabel());
+        if (findButton != null) findButton.setMessage(findLabel());
     }
 
     @Override
-    public boolean method_25404(class_11908 event) {
+    public boolean keyPressed(KeyEvent event) {
         if (transition.tick()) return true;
         if (transition.closing()) return true;
-        if (Anim.enabled() && transition.visibility() < 0.999f) return true;
-        int key = event.comp_4795();
+        int key = event.key();
         if (capturing != null) {
             return handleCaptureKey(event);
         }
-        if (findMode && !searchBox.method_25370()) {
+        if (findMode && !searchBox.isFocused()) {
             if (key == GLFW.GLFW_KEY_ESCAPE) {
                 exitFindMode();
                 rebuild(false);
                 return true;
             }
             if (key != GLFW.GLFW_KEY_TAB && key != GLFW.GLFW_KEY_UNKNOWN) {
-                String saveKey = class_3675.class_307.field_1668.method_1447(key).method_1441();
+                String saveKey = InputConstants.Type.KEYSYM.getOrCreate(key).getName();
                 if (KeybindGroups.isModifierKey(saveKey)) {
                     addOnce(pendingFindCodes, key);
-                    pendingFindAt = class_156.method_658() + PENDING_GRACE_MS;
+                    pendingFindAt = Util.getMillis() + PENDING_GRACE_MS;
                     return true;
                 }
                 List<Integer> codes = new ArrayList<>(pendingFindCodes);
-                addHeldModifiers(event.comp_4797(), codes);
+                addHeldModifiers(event.modifiers(), codes);
                 addOnce(codes, key);
                 commitFind(codes);
                 return true;
             }
         }
-        if (!searchBox.method_25370()) {
+        if (!searchBox.isFocused()) {
             boolean rowFocused = list.focusedIndex() >= 0;
             if (key == GLFW.GLFW_KEY_UP) {
                 moveFocus(-1);
@@ -1090,11 +1255,11 @@ public class KeybindOverviewScreen extends class_437 {
                 return true;
             }
             if (key == GLFW.GLFW_KEY_PAGE_UP) {
-                moveFocus(-Math.max(1, list.method_25364() / ITEM_HEIGHT));
+                moveFocus(-Math.max(1, list.getHeight() / ITEM_HEIGHT));
                 return true;
             }
             if (key == GLFW.GLFW_KEY_PAGE_DOWN) {
-                moveFocus(Math.max(1, list.method_25364() / ITEM_HEIGHT));
+                moveFocus(Math.max(1, list.getHeight() / ITEM_HEIGHT));
                 return true;
             }
             if (key == GLFW.GLFW_KEY_HOME) {
@@ -1114,19 +1279,19 @@ public class KeybindOverviewScreen extends class_437 {
             // Tab only steals group jumping while a row is focused; otherwise it keeps
             // moving focus across the toolbar so the whole screen is keyboard reachable.
             if (key == GLFW.GLFW_KEY_TAB && rowFocused && !visibleGroupNames.isEmpty()) {
-                int dir = (event.comp_4797() & GLFW.GLFW_MOD_SHIFT) != 0 ? -1 : 1;
+                int dir = (event.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 ? -1 : 1;
                 int n = visibleGroupNames.size();
                 jumpToVisible(Math.floorMod(currentVisibleGroup() + dir, n));
                 return true;
             }
         }
-        return super.method_25404(event);
+        return super.keyPressed(event);
     }
 
     private void commitFind(List<Integer> codes) {
         List<String> keys = new ArrayList<>(codes.size());
         for (int code : codes) {
-            String name = class_3675.class_307.field_1668.method_1447(code).method_1441();
+            String name = InputConstants.Type.KEYSYM.getOrCreate(code).getName();
             if (!keys.contains(name)) keys.add(name);
         }
         findKeys = keys;
@@ -1135,11 +1300,11 @@ public class KeybindOverviewScreen extends class_437 {
         rebuild(true);
     }
 
-    private boolean handleCaptureKey(class_11908 event) {
-        int key = event.comp_4795();
+    private boolean handleCaptureKey(KeyEvent event) {
+        int key = event.key();
         if (key == GLFW.GLFW_KEY_UNKNOWN) return true;
-        long now = class_156.method_658();
-        String saveKey = class_3675.class_307.field_1668.method_1447(key).method_1441();
+        long now = Util.getMillis();
+        String saveKey = InputConstants.Type.KEYSYM.getOrCreate(key).getName();
         boolean isModifier = KeybindGroups.isModifierKey(saveKey);
         boolean isSpecial = key == GLFW.GLFW_KEY_ESCAPE
                 || key == GLFW.GLFW_KEY_BACKSPACE
@@ -1171,7 +1336,7 @@ public class KeybindOverviewScreen extends class_437 {
 
         boolean vanilla = capturing.source() != null;
         List<Integer> codes = new ArrayList<>(pendingCodes);
-        addHeldModifiers(event.comp_4797(), codes);
+        addHeldModifiers(event.modifiers(), codes);
         if (vanilla) {
             if (!codes.isEmpty()) {
                 pendingCodes.clear();
@@ -1210,7 +1375,7 @@ public class KeybindOverviewScreen extends class_437 {
         // deliberate double press, otherwise a casual tap silently rewrites a keybind.
         boolean onlyModifiers = true;
         for (int c : codes) {
-            if (!KeybindGroups.isModifierKey(class_3675.class_307.field_1668.method_1447(c).method_1441())) {
+            if (!KeybindGroups.isModifierKey(InputConstants.Type.KEYSYM.getOrCreate(c).getName())) {
                 onlyModifiers = false;
                 break;
             }
@@ -1237,40 +1402,50 @@ public class KeybindOverviewScreen extends class_437 {
     }
 
     @Override
-    public boolean method_25401(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (transition.closing() || (Anim.enabled() && transition.visibility() < 0.999f)) return true;
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (transition.tick() || transition.closing() || inputLocked()) return true;
+        // Capture owns the wheel: even a zero-delta event must not reach the list or index.
+        if (capturing != null) return true;
         if (overIndexBar(mouseX, mouseY) && !visibleGroupNames.isEmpty()) {
             barScroll += scrollY > 0 ? -1 : 1;
             return true;
         }
-        if (list.method_25405(mouseX, mouseY) && Anim.enabled()) {
-            double cur = scrollTarget != null ? scrollTarget : list.method_44387();
-            double next = Math.max(0, Math.min(list.method_44390(), cur - scrollY * 24));
+        if (list.isMouseOver(mouseX, mouseY) && Anim.enabled()) {
+            double cur = scrollTarget != null ? scrollTarget : list.scrollAmount();
+            double next = Math.max(0, Math.min(list.maxScrollAmount(), cur - scrollY * 24));
             scrollTarget = next;
             return true;
         }
         scrollTarget = null;
-        return super.method_25401(mouseX, mouseY, scrollX, scrollY);
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
+    /** Time-based smoothing: equal elapsed time produces equal motion at any frame rate. */
     private void tickSmoothScroll() {
-        if (scrollTarget == null) return;
-        double cur = list.method_44387();
-        double diff = scrollTarget - cur;
-        if (Math.abs(diff) < 0.75) {
-            list.method_44382(scrollTarget);
+        long now = Util.getMillis();
+        if (lastScrollFrameMs == 0L) lastScrollFrameMs = now - 16L;
+        float dt = (now - lastScrollFrameMs) / 1000f;
+        lastScrollFrameMs = now;
+        if (dt <= 0f) return;
+        if (list == null || scrollTarget == null) return;
+        double current = list.scrollAmount();
+        double target = scrollTarget;
+        double next = Anim.damp((float) current, (float) target, 22f, dt);
+        if (Math.abs(next - target) < 0.2) {
+            list.setScrollAmount(target);
             scrollTarget = null;
         } else {
-            list.method_44382(cur + diff * 0.35);
+            list.setScrollAmount(next);
         }
     }
 
     @Override
-    public boolean method_25400(class_11905 event) {
-        if (transition.closing() || (Anim.enabled() && transition.visibility() < 0.999f)) return true;
-        if (capturing != null || (findMode && !searchBox.method_25370())) return true;
-        if (!searchBox.method_25370() && !visibleGroupNames.isEmpty()) {
-            String s = event.method_74226().toLowerCase(Locale.ROOT);
+    public boolean charTyped(CharacterEvent event) {
+        // typing is never locked: it must keep reaching the search box during the entrance
+        if (transition.closing()) return true;
+        if (capturing != null || (findMode && !searchBox.isFocused())) return true;
+        if (!searchBox.isFocused() && !visibleGroupNames.isEmpty()) {
+            String s = event.codepointAsString().toLowerCase(Locale.ROOT);
             if (!s.isBlank()) {
                 char c = s.charAt(0);
                 for (int i = 0; i < visibleGroupNames.size(); i++) {
@@ -1282,28 +1457,92 @@ public class KeybindOverviewScreen extends class_437 {
                 }
             }
         }
-        return super.method_25400(event);
+        return super.charTyped(event);
     }
 
     // ------------------------------------------------------------------ render
 
+    /** One logical overlay line with its colour. */
+    private record OvLine(String text, int color) {}
+
+    private List<OvLine> overlayLines() {
+        boolean isVanilla = capturing.source() != null;
+        List<OvLine> lines = new ArrayList<>();
+        lines.add(new OvLine(I18n.get("gui.keybindoverview.capturing_title", capturing.display()), 0xFFFFFFA0));
+        lines.add(new OvLine(capturing.keyText(), 0xFF66CCFF));
+        lines.add(new OvLine(I18n.get(isVanilla
+                ? "gui.keybindoverview.capturing_hint"
+                : "gui.keybindoverview.capturing_hint_kb_only"), 0xFFC8C8C8));
+
+        List<String> conflictNames = collectConflictNames(capturing, 3);
+        if (!conflictNames.isEmpty()) {
+            lines.add(new OvLine(I18n.get("gui.keybindoverview.conflict_with",
+                    String.join(", ", conflictNames)), 0xFFFF7777));
+            String free = findOneFreeKey();
+            if (free != null) {
+                lines.add(new OvLine(I18n.get("gui.keybindoverview.suggest_free",
+                        KeybindGroups.keyDisplay(free)), 0xFFA0E8A0));
+            }
+        } else if (isVanilla) {
+            lines.add(new OvLine(I18n.get("gui.keybindoverview.combo_unsupported_short"), 0xFF8A8A8A));
+        }
+        if (!pendingCodes.isEmpty()) {
+            lines.add(new OvLine(I18n.get("gui.keybindoverview.pending_keys"), 0xFFFFE066));
+        }
+        return lines;
+    }
+
+    private final List<FormattedCharSequence> ovWrapped = new ArrayList<>();
+    private final List<Integer> ovColors = new ArrayList<>();
+    private boolean ovTruncated = false;
+
     private void computeOverlay() {
-        ovW = Math.min(390, Math.max(150, this.field_22789 - 16));
-        ovH = Math.min(140, Math.max(96, this.field_22790 - 8));
-        ovX = (this.field_22789 - ovW) / 2;
-        ovY = Math.max(2, Math.min(this.field_22790 - ovH - 2, this.field_22790 / 2 - 60));
+        ovW = Math.min(390, Math.max(150, this.width - 16));
+        int innerW = Math.max(60, ovW - 16);
+        ovWrapped.clear();
+        ovColors.clear();
+        for (OvLine l : overlayLines()) {
+            for (FormattedCharSequence part : this.font.split(Component.literal(l.text()), innerW)) {
+                ovWrapped.add(part);
+                ovColors.add(l.color());
+            }
+        }
+        int lineH = this.font.lineHeight + 3;
+        boolean unbind = capturing != null && capturing.canRebind();
+        // In a very small window the content can be taller than the screen: keep only the
+        // lines that fit instead of pushing the Unbind button off the bottom.
+        int reserved = (unbind ? Ui.BTN_H + Ui.S8 : 0) + 2 * Ui.S8;
+        int maxLines = Math.max(1, (Math.max(40, this.height - 2 * Ui.S8) - reserved) / lineH);
+        ovTruncated = ovWrapped.size() > maxLines;
+        while (ovWrapped.size() > maxLines) {
+            ovWrapped.remove(ovWrapped.size() - 1);
+            ovColors.remove(ovColors.size() - 1);
+        }
+        int wanted = Ui.S8 + ovWrapped.size() * lineH + (unbind ? Ui.BTN_H + Ui.S8 : 0) + Ui.S8;
+        // grow with the content so wrapped lines never push into the Unbind button
+        ovH = Math.min(wanted, Math.max(60, this.height - Ui.S8));
+        ovX = (this.width - ovW) / 2;
+        ovY = Math.max(2, Math.min(this.height - ovH - 2, this.height / 2 - ovH / 2));
+        if (unbind) {
+            int bw = Math.min(72, ovW - 2 * Ui.S8);
+            unbindButton.setX(ovX + (ovW - bw) / 2);
+            unbindButton.setY(ovY + ovH - Ui.BTN_H - Ui.S8);
+            unbindButton.setWidth(bw);
+        }
     }
 
     private int[] unbindRect() {
-        int cx = ovX + ovW / 2;
-        int y = ovY + ovH - 22;
-        return new int[]{cx - 36, y, cx + 36, y + 16};
+        return new int[]{unbindButton.getX(), unbindButton.getY(),
+                unbindButton.getX() + unbindButton.getWidth(),
+                unbindButton.getY() + unbindButton.getHeight()};
     }
 
     @Override
-    public void method_25394(class_332 g, int mouseX, int mouseY, float delta) {
-        if (transition.tick()) return;
-        long now = class_156.method_658();
+    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        // Do not return early when the switch fires: renderBackground() has already drawn the
+        // panel this frame, so bailing out leaves a blank panel for one frame.
+        transition.tick();
+        long now = Util.getMillis();
         if (capturing != null && pendingAt > 0 && now >= pendingAt) {
             commitPending();
         }
@@ -1314,136 +1553,140 @@ public class KeybindOverviewScreen extends class_437 {
             commitFind(new ArrayList<>(pendingFindCodes));
         }
 
-        super.method_25394(g, mouseX, mouseY, delta);
+        renderDelta = delta;
+        lastMouseX = mouseX;
+        lastMouseY = mouseY;
+        super.render(g, mouseX, mouseY, delta);
         tickSmoothScroll();
+        renderTitle(g);
 
-        String title = class_1074.method_4662("gui.keybindoverview.title")
-                + (hardConflicts > 0 ? "  \u00B7  " + class_1074.method_4662("gui.keybindoverview.conflict_summary", hardConflicts) : "");
-        g.method_25300(this.field_22793, clip(this.field_22793, title, this.field_22789 - 16), this.field_22789 / 2, 8,
-                Anim.alpha(0xFFFFFFFF, transition.visibility()));
-
-        int listCenterX = (this.field_22789 - INDEX_BAR_WIDTH) / 2;
+        int listCenterX = (this.width - INDEX_BAR_WIDTH) / 2;
         if (visibleGroupNames.isEmpty()) {
-            String msg = class_1074.method_4662("gui.keybindoverview.no_results")
+            String msg = I18n.get("gui.keybindoverview.no_results")
                     + (hiddenByFilter > 0
-                    ? "  (" + class_1074.method_4662("gui.keybindoverview.no_results_filtered", hiddenByFilter) + ")"
+                    ? "  (" + I18n.get("gui.keybindoverview.no_results_filtered", hiddenByFilter) + ")"
                     : "");
-            g.method_25300(this.field_22793, clip(this.field_22793, msg, this.field_22789 - 16),
-                    listCenterX, list.method_46427() + Math.max(16, list.method_25364() / 2 - 4), 0xFF9A9A9A);
+            g.drawCenteredString(this.font, clip(this.font, msg, this.width - 16),
+                    listCenterX, list.getY() + Math.max(16, list.getHeight() / 2 - 4), 0xFF9A9A9A);
         }
-        if (hiddenUnbound > 0) {
-            g.method_25300(this.field_22793,
-                    clip(this.field_22793, class_1074.method_4662("gui.keybindoverview.filtered_hint", hiddenUnbound), this.field_22789 - 16),
-                    listCenterX, list.method_46427() - 2, TOAST_WARN);
+        if (hiddenMatched > 0) {
+            g.drawCenteredString(this.font,
+                    clip(this.font, I18n.get("gui.keybindoverview.hidden_matched_hint", hiddenMatched),
+                            this.width - Ui.S16),
+                    listCenterX, list.getY() - 2, TOAST_WARN);
+        } else if (hiddenUnbound > 0) {
+            g.drawCenteredString(this.font,
+                    clip(this.font, I18n.get("gui.keybindoverview.filtered_hint", hiddenUnbound),
+                            this.width - Ui.S16),
+                    listCenterX, list.getY() - 2, TOAST_WARN);
         }
         renderIndexBar(g, mouseX, mouseY);
         renderFooter(g);
 
         int overlay = transition.overlayArgb();
         if (overlay != 0) {
-            g.method_25294(0, 0, this.field_22789, this.field_22790, overlay);
+            g.fill(0, 0, this.width, this.height, overlay);
         }
         renderCaptureOverlay(g);
     }
 
-    private void renderFooter(class_332 g) {
-        String line;
-        int color;
-        if (toastText != null && class_156.method_658() < toastUntil) {
-            line = toastText;
-            color = toastColor;
-        } else if (findMode && (findKeys == null || findKeys.isEmpty())) {
-            line = class_1074.method_4662("gui.keybindoverview.find_active");
-            color = 0xFFFFFFA0;
-        } else {
-            line = class_1074.method_4662("gui.keybindoverview.footer");
-            color = 0xFF8A8A8A;
+    private void renderTitle(GuiGraphics g) {
+        float v = transition.visibility();
+        String title = I18n.get("gui.keybindoverview.title");
+        String conf = hardConflicts > 0
+                ? I18n.get("gui.keybindoverview.conflict_summary", hardConflicts, hardConflictEntries)
+                : "";
+        int tw = this.font.width(title);
+        int cw = conf.isEmpty() ? 0 : this.font.width(conf);
+        int total = tw + (cw > 0 ? Ui.S12 + cw : 0);
+        int x = Math.max(Ui.S4, (this.width - total) / 2);
+        g.drawString(this.font, title, x, Ui.S8, Anim.alpha(Ui.TEXT, v), true);
+        if (cw > 0) {
+            // the conflict counter gets its own colour so it never reads as part of the title
+            g.drawString(this.font, conf, x + tw + Ui.S12, Ui.S8, Anim.alpha(Ui.HARD, v), true);
         }
-        // Long messages wrap instead of being cut off.
-        List<class_5481> lines = this.field_22793.method_1728(class_2561.method_43470(line), Math.max(60, this.field_22789 - 16));
-        int y = this.field_22790 - 12 - (lines.size() - 1) * (this.field_22793.field_2000 + 1);
-        for (class_5481 l : lines) {
-            g.method_35719(this.field_22793, l, this.field_22789 / 2, y, color);
-            y += this.field_22793.field_2000 + 1;
-        }
-        // Notices get their own line so they never replace the navigation help.
+        Ui.accentRule(g, this.width / 2, Ui.S8 + this.font.lineHeight + 2, Anim.alpha(Ui.ACCENT, v));
+    }
+
+    private void renderFooter(GuiGraphics g) {
+        int lineStep = this.font.lineHeight + 2;
+        int baseY = this.height - Ui.S12;
+
+        // The navigation help is permanent - a toast must never push it off screen.
+        boolean finding = findMode && (findKeys == null || findKeys.isEmpty());
+        String help = I18n.get(finding ? "gui.keybindoverview.find_active" : "gui.keybindoverview.footer");
+        g.drawCenteredString(this.font, clip(this.font, help, this.width - Ui.S16),
+                this.width / 2, baseY, finding ? 0xFFFFFFA0 : Ui.TEXT_DIM);
+
+        // Micro legend for the badges, so ! ? ~ * never have to be guessed.
+        g.drawCenteredString(this.font,
+                clip(this.font, I18n.get("gui.keybindoverview.legend_badges"), this.width - Ui.S16),
+                this.width / 2, baseY - lineStep, Ui.TEXT_FAINT);
+
+        int y = baseY - 2 * lineStep;
         String notice = null;
-        int noticeColor = 0xFF8A8A8A;
+        int noticeColor = Ui.TEXT_DIM;
         if (KeybindColors.lastErrorCode() != null) {
-            notice = class_1074.method_4662("gui.keybindoverview.config_error." + KeybindColors.lastErrorCode())
+            notice = I18n.get("gui.keybindoverview.config_error." + KeybindColors.lastErrorCode())
                     + (KeybindColors.lastErrorDetail() == null ? "" : " (" + KeybindColors.lastErrorDetail() + ")");
-            noticeColor = TOAST_WARN;
+            noticeColor = Ui.WARN;
         } else if (!internalKeyMods.isEmpty()) {
-            notice = class_1074.method_4662("gui.keybindoverview.internal_keys", String.join(", ", internalKeyMods));
+            notice = I18n.get("gui.keybindoverview.internal_keys", String.join(", ", internalKeyMods));
         }
-        if (notice != null && (toastText == null || class_156.method_658() >= toastUntil)) {
-            g.method_25300(this.field_22793, clip(this.field_22793, notice, this.field_22789 - 16),
-                    this.field_22789 / 2, this.field_22790 - 12 - lines.size() * (this.field_22793.field_2000 + 1) - 2, noticeColor);
+        if (notice != null) {
+            g.drawCenteredString(this.font, clip(this.font, notice, this.width - Ui.S16),
+                    this.width / 2, y, noticeColor);
+            y -= lineStep;
+        }
+        long now = Util.getMillis();
+        if (toastText != null && now < toastUntil) {
+            String text = clip(this.font, toastText, Math.max(60, this.width - 2 * Ui.S16 - Ui.S16));
+            float toastVisibility = Anim.window(now, toastStartMs, toastUntil, 100L, 180L);
+            Ui.pill(g, this.font, this.width / 2, y - this.font.lineHeight - Ui.S4, text, toastColor,
+                    toastVisibility);
         }
     }
 
-    private void renderCaptureOverlay(class_332 g) {
+    private void renderCaptureOverlay(GuiGraphics g) {
         if (capturing == null) return;
         computeOverlay();
         int cx = ovX + ovW / 2;
-        boolean isVanilla = capturing.source() != null;
+        long captureNow = Util.getMillis();
+        float fa = Anim.easeOutCubic(Anim.progress(captureStartMs, captureNow, 140L));
+        float feedback = Anim.progress(captureFeedbackUntil - 180L, captureNow, 180L);
+        float shake = captureNow < captureFeedbackUntil
+                ? (float) Math.sin(feedback * Math.PI * 4.0) * (1f - feedback) * 1.5f : 0f;
+        float scale = 0.985f + 0.015f * fa;
+        g.pose().pushMatrix();
+        g.pose().translate(ovX + ovW / 2f, ovY + ovH / 2f);
+        g.pose().scale(scale, scale);
+        g.pose().translate(-(ovX + ovW / 2f) + shake,
+                -(ovY + ovH / 2f) + (1f - fa) * 4f);
 
-        List<String> conflictNames = collectConflictNames(capturing, 3);
-        String freeSuggestion = !conflictNames.isEmpty() ? findOneFreeKey() : null;
-
-        float fa = Anim.enabled()
-                ? Anim.easeOutCubic(Anim.progress(captureStartMs, class_156.method_658(), 140))
-                : 1f;
-        g.method_25294(ovX, ovY, ovX + ovW, ovY + ovH, Anim.alpha(0xE8101018, fa));
-        g.method_73198(ovX, ovY, ovW, ovH, Anim.alpha(0xFF3B3F52, fa));
+        g.fill(ovX, ovY, ovX + ovW, ovY + ovH, Anim.alpha(0xE8101018, fa));
+        g.renderOutline(ovX, ovY, ovW, ovH,
+                Anim.alpha(Ui.mix(0xFF3B3F52, captureFeedbackColor, feedback), fa));
 
         int y = ovY + 8;
-        int lineH = this.field_22793.field_2000 + 3;
-        g.method_25300(this.field_22793,
-                clip(this.field_22793, class_1074.method_4662("gui.keybindoverview.capturing_title", capturing.display()), ovW - 16),
-                cx, y, Anim.alpha(0xFFFFFFA0, fa));
-        y += lineH;
-        g.method_25300(this.field_22793, clip(this.field_22793, capturing.keyText(), ovW - 16), cx, y,
-                Anim.alpha(0xFF66CCFF, fa));
-        y += lineH;
-
-        String hintKey = isVanilla
-                ? "gui.keybindoverview.capturing_hint"
-                : "gui.keybindoverview.capturing_hint_kb_only";
-        g.method_25300(this.field_22793, clip(this.field_22793, class_1074.method_4662(hintKey), ovW - 16), cx, y, 0xFFC8C8C8);
-        y += lineH;
-
-        if (!conflictNames.isEmpty()) {
-            y = drawWrapped(g, class_1074.method_4662("gui.keybindoverview.conflict_with", String.join(", ", conflictNames)),
-                    cx, y, ovW - 16, Anim.alpha(0xFFFF7777, fa), lineH);
-            if (freeSuggestion != null) {
-                y = drawWrapped(g, class_1074.method_4662("gui.keybindoverview.suggest_free",
-                                KeybindGroups.keyDisplay(freeSuggestion)),
-                        cx, y, ovW - 16, Anim.alpha(0xFFA0E8A0, fa), lineH);
-            }
-        } else if (isVanilla) {
-            y = drawWrapped(g, class_1074.method_4662("gui.keybindoverview.combo_unsupported_short"),
-                    cx, y, ovW - 16, Anim.alpha(0xFF8A8A8A, fa), lineH);
+        int lineH = this.font.lineHeight + 3;
+        for (int i = 0; i < ovWrapped.size(); i++) {
+            g.drawCenteredString(this.font, ovWrapped.get(i), cx, y, Anim.alpha(ovColors.get(i), fa));
+            y += lineH;
         }
 
-        if (!pendingCodes.isEmpty()) {
-            drawWrapped(g, class_1074.method_4662("gui.keybindoverview.pending_keys"),
-                    cx, y, ovW - 16, Anim.alpha(0xFFFFE066, fa), lineH);
+        if (ovTruncated) {
+            g.drawString(this.font, "...", ovX + ovW - 12, ovY + 2, Anim.alpha(Ui.TEXT_FAINT, fa), false);
         }
-
         if (capturing.canRebind()) {
-            int[] ub = unbindRect();
-            g.method_25294(ub[0], ub[1], ub[2], ub[3], 0xFF2B2F3E);
-            g.method_73198(ub[0], ub[1], ub[2] - ub[0], ub[3] - ub[1], 0xFF5A627A);
-            g.method_25300(this.field_22793, class_1074.method_4662("gui.keybindoverview.unbind"),
-                    (ub[0] + ub[2]) / 2, ub[1] + 4, 0xFFE8E8E8);
+            unbindButton.render(g, lastMouseX, lastMouseY, renderDelta);
         }
+        g.pose().popMatrix();
     }
 
     /** Draws wrapped, centred text and returns the y for the next line. */
-    private int drawWrapped(class_332 g, String text, int cx, int y, int maxWidth, int color, int lineH) {
-        for (class_5481 line : this.field_22793.method_1728(class_2561.method_43470(text), Math.max(40, maxWidth))) {
-            g.method_35719(this.field_22793, line, cx, y, color);
+    private int drawWrapped(GuiGraphics g, String text, int cx, int y, int maxWidth, int color, int lineH) {
+        for (FormattedCharSequence line : this.font.split(Component.literal(text), Math.max(40, maxWidth))) {
+            g.drawCenteredString(this.font, line, cx, y, color);
             y += lineH;
         }
         return y;
@@ -1506,7 +1749,7 @@ public class KeybindOverviewScreen extends class_437 {
         return null;
     }
 
-    private void renderIndexBar(class_332 g, int mouseX, int mouseY) {
+    private void renderIndexBar(GuiGraphics g, int mouseX, int mouseY) {
         int n = visibleGroupNames.size();
         barArrowRects.clear();
         if (n == 0) {
@@ -1514,12 +1757,12 @@ public class KeybindOverviewScreen extends class_437 {
             lastCurrentGroup = -1;
             return;
         }
-        int top = list.method_46427();
-        int bottom = list.method_46427() + list.method_25364();
+        int top = list.getY();
+        int bottom = list.getY() + list.getHeight();
         int arrowH = 10;
         int area = Math.max(8, bottom - top - arrowH * 2);
         // Never smaller than the font, otherwise the initials overlap.
-        barRowHeight = Math.min(18, Math.max(this.field_22793.field_2000, area / n));
+        barRowHeight = Math.min(18, Math.max(this.font.lineHeight, area / n));
         barVisibleRows = Math.max(1, area / barRowHeight);
         int maxScroll = Math.max(0, n - barVisibleRows);
 
@@ -1537,13 +1780,13 @@ public class KeybindOverviewScreen extends class_437 {
 
         hoveredBarIndex = overIndexBar(mouseX, mouseY) ? barIndexAt(mouseY) : -1;
 
-        g.method_25294(barX - 4, barY - 2, barX + barWidth + 4, barY + barRowHeight * barVisibleRows + 2, 0x40303440);
+        g.fill(barX - 4, barY - 2, barX + barWidth + 4, barY + barRowHeight * barVisibleRows + 2, 0x40303440);
 
         if (maxScroll > 0) {
             int cx = barX + barWidth / 2;
-            g.method_25300(this.field_22793, "\u25B2", cx, top, barScroll > 0 ? 0xFFFFFFFF : 0xFF505050);
-            g.method_25300(this.field_22793, "\u25BC", cx, bottom - arrowH + 1,
-                    barScroll < maxScroll ? 0xFFFFFFFF : 0xFF505050);
+            Ui.triangle(g, cx, top + 3, false, barScroll > 0 ? Ui.TEXT : Ui.TEXT_FAINT);
+            Ui.triangle(g, cx, bottom - arrowH + 4, true,
+                    barScroll < maxScroll ? Ui.TEXT : Ui.TEXT_FAINT);
             barArrowRects.add(new int[]{barX - 4, top, barX + barWidth + 4, top + arrowH, -1});
             barArrowRects.add(new int[]{barX - 4, bottom - arrowH, barX + barWidth + 4, bottom, 1});
         }
@@ -1553,22 +1796,22 @@ public class KeybindOverviewScreen extends class_437 {
             int idx = i + barScroll;
             if (idx >= n) break;
             String label = labels[idx];
-            int color = idx == current ? 0xFFFFFF00 : (idx == hoveredBarIndex ? 0xFFFFFFFF : 0xFFA0A0A0);
-            g.method_25300(this.field_22793, label, barX + barWidth / 2,
-                    barY + i * barRowHeight + (barRowHeight - this.field_22793.field_2000) / 2, color);
+            int color = idx == current ? Ui.ACCENT : (idx == hoveredBarIndex ? Ui.TEXT : Ui.TEXT_DIM);
+            g.drawCenteredString(this.font, label, barX + barWidth / 2,
+                    barY + i * barRowHeight + (barRowHeight - this.font.lineHeight) / 2, color);
         }
 
         // hovering shows the full group name, so an abbreviation never has to be guessed
         if (hoveredBarIndex >= 0 && hoveredBarIndex < n) {
-            String full = visibleGroupNames.get(hoveredBarIndex);
-            int tw = this.field_22793.method_1727(full);
+            String full = clip(this.font, visibleGroupNames.get(hoveredBarIndex), Math.max(40, this.width - 16));
+            int tw = this.font.width(full);
             int tx = rtl ? barX + barWidth + 8 : barX - tw - 10;
             // never off screen, whatever the group name length
-            tx = Math.max(4, Math.min(this.field_22789 - tw - 4, tx));
-            int ty = Math.max(4, Math.min(this.field_22790 - 14, barY + (hoveredBarIndex - barScroll) * barRowHeight));
-            g.method_25294(tx - 3, ty - 3, tx + tw + 3, ty + this.field_22793.field_2000 + 2, 0xF0101018);
-            g.method_73198(tx - 3, ty - 3, tw + 6, this.field_22793.field_2000 + 5, 0xFF3B3F52);
-            g.method_51433(this.field_22793, full, tx, ty, 0xFFE8E8E8, true);
+            tx = Math.max(4, Math.min(this.width - tw - 4, tx));
+            int ty = Math.max(4, Math.min(this.height - 14, barY + (hoveredBarIndex - barScroll) * barRowHeight));
+            g.fill(tx - 3, ty - 3, tx + tw + 3, ty + this.font.lineHeight + 2, 0xF0101018);
+            g.renderOutline(tx - 3, ty - 3, tw + 6, this.font.lineHeight + 5, 0xFF3B3F52);
+            g.drawString(this.font, full, tx, ty, 0xFFE8E8E8, true);
         }
     }
 
@@ -1579,20 +1822,18 @@ public class KeybindOverviewScreen extends class_437 {
     private String[] indexLabels() {
         int n = visibleGroupNames.size();
         String[] out = new String[n];
-        for (int i = 0; i < n; i++) out[i] = abbrev(visibleGroupNames.get(i), 1);
-        for (int width = 2; width <= 4; width++) {
-            Map<String, Integer> counts = new HashMap<>();
-            for (String s : out) counts.merge(s, 1, Integer::sum);
-            boolean dup = false;
-            for (String s : out) {
-                if (counts.get(s) > 1) {
-                    dup = true;
-                    break;
-                }
+        // always aim for four characters so CJK and Latin groups look consistent
+        for (int i = 0; i < n; i++) out[i] = abbrev(visibleGroupNames.get(i), 4);
+
+        int maxPx = INDEX_BAR_WIDTH - 14;
+        for (int i = 0; i < n; i++) {
+            String l = out[i];
+            while (l.length() > 1 && this.font.width(l) > maxPx) {
+                l = l.substring(0, l.length() - 1);
             }
-            if (!dup) return out;
-            for (int i = 0; i < n; i++) out[i] = abbrev(visibleGroupNames.get(i), width);
+            out[i] = l;
         }
+
         Map<String, Integer> counts = new HashMap<>();
         for (String s : out) counts.merge(s, 1, Integer::sum);
         Map<String, Integer> running = new HashMap<>();
@@ -1600,17 +1841,12 @@ public class KeybindOverviewScreen extends class_437 {
             String base = out[i];
             if (counts.get(base) > 1) {
                 int k = running.merge(base, 1, Integer::sum);
-                out[i] = base + k;
+                String withDigit = base + k;
+                if (this.font.width(withDigit) > maxPx && base.length() > 1) {
+                    withDigit = base.substring(0, base.length() - 1) + k;
+                }
+                out[i] = withDigit;
             }
-        }
-        // finally make sure every label actually fits the bar
-        int maxPx = INDEX_BAR_WIDTH - 14;
-        for (int i = 0; i < n; i++) {
-            String l = out[i];
-            while (l.length() > 1 && this.field_22793.method_1727(l) > maxPx) {
-                l = l.substring(0, l.length() - 1);
-            }
-            out[i] = l;
         }
         return out;
     }
@@ -1620,10 +1856,10 @@ public class KeybindOverviewScreen extends class_437 {
         return name.substring(0, Math.min(width, name.length())).toUpperCase(Locale.ROOT);
     }
 
-    static String clip(class_327 font, String s, int maxWidth) {
-        if (font.method_1727(s) <= maxWidth) return s;
+    static String clip(Font font, String s, int maxWidth) {
+        if (font.width(s) <= maxWidth) return s;
         String ell = "...";
-        int keep = Math.max(1, maxWidth - font.method_1727(ell));
-        return font.method_27523(s, keep) + ell;
+        int keep = Math.max(1, maxWidth - font.width(ell));
+        return font.plainSubstrByWidth(s, keep) + ell;
     }
 }

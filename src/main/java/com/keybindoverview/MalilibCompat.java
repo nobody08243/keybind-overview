@@ -26,8 +26,8 @@ public final class MalilibCompat {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("KeybindOverview");
 
-    public record MalilibHotkey(String modName, String categoryName, String configName,
-                                String primarySaveKey, List<String> extraSaveKeys,
+    public record MalilibHotkey(String modName, String categoryKey, String categoryName,
+                                String configName, String primarySaveKey, List<String> extraSaveKeys,
                                 boolean unbound, Boolean isDefault, Object hotkey) {}
 
     private MalilibCompat() {}
@@ -63,7 +63,7 @@ public final class MalilibCompat {
                             boolean unbound = (primary == null);
                             Boolean isDefault = readIsDefault(hotkey);
                             out.add(new MalilibHotkey(modName == null ? "?" : modName,
-                                    categoryName == null ? "?" : categoryName,
+                                    rawCategoryKey(category), categoryName == null ? "?" : categoryName,
                                     configName == null ? "?" : configName,
                                     primary == null ? "" : primary, List.copyOf(extras),
                                     unbound, isDefault, hotkey));
@@ -79,6 +79,23 @@ public final class MalilibCompat {
             LOGGER.warn("malilib compat failed; hotkeys will not be listed", t);
         }
         return out;
+    }
+
+    /**
+     * getCategory() returns a translated display string in current malilib. Its backing field
+     * still holds the stable translation key supplied at registration; rules use that key.
+     * Older builds without the field use an empty key rather than a localized identity.
+     */
+    private static String rawCategoryKey(Object category) {
+        if (category == null) return "";
+        try {
+            var field = category.getClass().getDeclaredField("categoryName");
+            field.setAccessible(true);
+            Object value = field.get(category);
+            return value instanceof String s ? s : "";
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /** malilib uses getCategory() in 0.27.x; keep getCategoryName() fallback for older builds. */
@@ -105,10 +122,10 @@ public final class MalilibCompat {
     /** Maps malilib key codes (positive = GLFW key, -100..-93 = mouse buttons) to InputConstants names. */
     private static String keyCodeToSaveKey(int code) {
         if (code >= -100 && code <= -90) {
-            return InputConstantsHolder.MOUSE.method_1447(code + 100).method_1441();
+            return InputConstantsHolder.MOUSE.getOrCreate(code + 100).getName();
         }
         if (code < 0) return null;
-        return InputConstantsHolder.KEYSYM.method_1447(code).method_1441();
+        return InputConstantsHolder.KEYSYM.getOrCreate(code).getName();
     }
 
     /** Checks the keybind itself (not boolean value on ConfigBooleanHotkeyed) for modification. */
@@ -284,9 +301,9 @@ public final class MalilibCompat {
 
     /** Cached vanilla enum access (avoids repeating InputConstants.Type lookups). */
     private static final class InputConstantsHolder {
-        static final net.minecraft.class_3675.class_307 KEYSYM =
-                net.minecraft.class_3675.class_307.field_1668;
-        static final net.minecraft.class_3675.class_307 MOUSE =
-                net.minecraft.class_3675.class_307.field_1672;
+        static final com.mojang.blaze3d.platform.InputConstants.Type KEYSYM =
+                com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM;
+        static final com.mojang.blaze3d.platform.InputConstants.Type MOUSE =
+                com.mojang.blaze3d.platform.InputConstants.Type.MOUSE;
     }
 }

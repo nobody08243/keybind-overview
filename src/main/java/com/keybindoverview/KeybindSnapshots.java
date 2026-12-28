@@ -5,10 +5,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.class_304;
-import net.minecraft.class_310;
-import net.minecraft.class_3675;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -80,13 +81,13 @@ public final class KeybindSnapshots {
 
     // ------------------------------------------------------------------ writing
 
-    public static JsonObject toJson(class_310 mc, List<KeybindGroups.Group> groups) {
+    public static JsonObject toJson(Minecraft mc, List<KeybindGroups.Group> groups) {
         ZonedDateTime now = ZonedDateTime.now(ZoneId.systemDefault());
         JsonObject root = new JsonObject();
         root.addProperty("schemaVersion", SCHEMA_VERSION);
         root.addProperty("generator", "Keybind Overview");
         root.addProperty("exportedAt", now.toOffsetDateTime().toString());
-        root.addProperty("minecraft", mc.method_1515());
+        root.addProperty("minecraft", mc.getLaunchedVersion());
 
         JsonArray arr = new JsonArray();
         for (KeybindGroups.Group g : groups) {
@@ -135,7 +136,7 @@ public final class KeybindSnapshots {
     }
 
     /** Writes a timestamped snapshot into {@code config/keybindoverview/exports}. */
-    public static Path exportSnapshot(class_310 mc, List<KeybindGroups.Group> groups) throws IOException {
+    public static Path exportSnapshot(Minecraft mc, List<KeybindGroups.Group> groups) throws IOException {
         ZonedDateTime now = ZonedDateTime.now(ZoneId.systemDefault());
         String ts = now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
         Path f = exportDir().resolve("keybinds-" + ts + ".json");
@@ -144,7 +145,7 @@ public final class KeybindSnapshots {
     }
 
     /** @return the sanitized file name actually used. */
-    public static String saveProfile(class_310 mc, List<KeybindGroups.Group> groups, String name)
+    public static String saveProfile(Minecraft mc, List<KeybindGroups.Group> groups, String name)
             throws IOException {
         String safe = sanitize(name);
         if (safe == null) throw new IOException("invalid profile name");
@@ -152,17 +153,28 @@ public final class KeybindSnapshots {
         return safe;
     }
 
-    /** @return true when the file is really gone afterwards. */
+    /**
+     * Deletes a preset by the exact name shown in the list.
+     *
+     * @return true only when the file existed and is gone afterwards
+     */
     public static boolean deleteProfile(String name) {
-        String safe = sanitize(name);
-        if (safe == null) return false;
-        Path f = profileDir().resolve(safe + ".json");
+        Path f = resolveProfile(name);
+        if (f == null) return false;
+        boolean existed = Files.isRegularFile(f);
         try {
             Files.deleteIfExists(f);
         } catch (IOException ignored) {
             // fall through to the verification below
         }
-        return !Files.exists(f);
+        return existed && !Files.exists(f);
+    }
+
+    /** Resolves a preset file safely, refusing anything that could escape the folder. */
+    public static Path resolveProfile(String name) {
+        if (name == null || name.isBlank()) return null;
+        if (name.contains("/") || name.contains("\\") || name.contains("..")) return null;
+        return profileDir().resolve(name + ".json");
     }
 
     public static List<String> listProfiles() {
@@ -280,8 +292,9 @@ public final class KeybindSnapshots {
             for (JsonElement b : bindsEl.getAsJsonArray()) {
                 if (!b.isJsonObject()) continue;
                 JsonObject bo = b.getAsJsonObject();
+                // Keep entries with a missing id so they are counted, not silently dropped -
+                // otherwise applied+skipped+missing+failed never added up to the file total.
                 String id = optString(bo, "id", null);
-                if (id == null || id.isBlank()) continue;
                 boolean unbound = bo.has("unbound") && bo.get("unbound").isJsonPrimitive()
                         && bo.get("unbound").getAsBoolean();
                 ops.add(new Op(id, unbound, optString(bo, "primary", ""), optString(bo, "raw", null)));
@@ -301,7 +314,7 @@ public final class KeybindSnapshots {
         }
     }
 
-    private static String writeBackup(class_310 mc, List<KeybindGroups.Group> groups) {
+    private static String writeBackup(Minecraft mc, List<KeybindGroups.Group> groups) {
         try {
             ZonedDateTime now = ZonedDateTime.now(ZoneId.systemDefault());
             String ts = now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
@@ -318,7 +331,7 @@ public final class KeybindSnapshots {
      * of the current state is taken first, and a single bad binding can no longer abort the
      * whole import or leave earlier changes unsaved.
      */
-    public static ApplyResult apply(class_310 mc, List<KeybindGroups.Group> groups, Path file, UndoSink undo) {
+    public static ApplyResult apply(Minecraft mc, List<KeybindGroups.Group> groups, Path file, UndoSink undo) {
         if (file == null || !Files.isRegularFile(file)) {
             return new ApplyResult(0, 0, 0, 0, "missing", displayName(file), null);
         }
@@ -347,6 +360,10 @@ public final class KeybindSnapshots {
         if (undo != null) undo.begin();
         try {
             for (Op op : ops) {
+                if (op.id() == null || op.id().isBlank()) {
+                    skipped++;
+                    continue;
+                }
                 KeybindGroups.BindEntry entry = live.get(op.id());
                 if (entry == null) {
                     missing++;
@@ -354,15 +371,15 @@ public final class KeybindSnapshots {
                 }
                 try {
                     if (entry.source() != null) {
-                        class_3675.class_306 key = op.unbound() || op.primary().isBlank()
-                                ? class_3675.field_16237
-                                : class_3675.method_15981(op.primary());
-                        if (!op.unbound() && key.equals(class_3675.field_16237)) {
+                        InputConstants.Key key = op.unbound() || op.primary().isBlank()
+                                ? InputConstants.UNKNOWN
+                                : InputConstants.getKey(op.primary());
+                        if (!op.unbound() && key.equals(InputConstants.UNKNOWN)) {
                             skipped++; // unknown key name in the snapshot
                             continue;
                         }
                         if (undo != null) undo.record(entry);
-                        entry.source().method_1422(key);
+                        entry.source().setKey(key);
                         vanillaTouched = true;
                         applied++;
                     } else if (entry.liveHotkey() != null) {
@@ -384,8 +401,8 @@ public final class KeybindSnapshots {
         } finally {
             if (vanillaTouched) {
                 try {
-                    class_304.method_1426();
-                    mc.field_1690.method_1640();
+                    KeyMapping.resetMapping();
+                    mc.options.save();
                 } catch (Throwable ignored) {
                     // best effort - memory state still matches what the UI shows
                 }
@@ -396,7 +413,7 @@ public final class KeybindSnapshots {
     }
 
     /** Applies the first candidate that validates; reports "none" when every one is unusable. */
-    public static ApplyResult applyBest(class_310 mc, List<KeybindGroups.Group> groups,
+    public static ApplyResult applyBest(Minecraft mc, List<KeybindGroups.Group> groups,
                                         List<Path> candidates, UndoSink undo) {
         if (candidates == null || candidates.isEmpty()) {
             return new ApplyResult(0, 0, 0, 0, "none", null, null);

@@ -5,7 +5,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.class_310;
+import net.minecraft.client.Minecraft;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -32,7 +33,7 @@ public final class CommandKeysAdapter {
     private CommandKeysAdapter() {}
 
     /** @return null when Command Keys is not loaded or its config file is absent/unreadable. */
-    public static Result read(class_310 mc) {
+    public static Result read(Minecraft mc) {
         if (!FabricLoader.getInstance().isModLoaded("commandkeys")) return null;
         try {
             Path file = FabricLoader.getInstance().getConfigDir().resolve("commandkeys.json");
@@ -47,15 +48,15 @@ public final class CommandKeysAdapter {
             }
             if (profiles.isEmpty()) return null;
 
-            boolean singleplayer = mc.method_1576() != null;
+            boolean singleplayer = mc.getSingleplayerServer() != null;
             String current = null;
             if (singleplayer) {
                 try {
-                    current = mc.method_1576().method_27728().method_150();
+                    current = mc.getSingleplayerServer().getWorldData().getLevelName();
                 } catch (Throwable ignored) {
                 }
-            } else if (mc.method_1558() != null) {
-                current = mc.method_1558().field_3761;
+            } else if (mc.getCurrentServer() != null) {
+                current = mc.getCurrentServer().ip;
             }
             JsonObject active = pickActive(profiles, current,
                     singleplayer ? getInt(root, "spDefault", 0) : getInt(root, "mpDefault", 0));
@@ -116,7 +117,7 @@ public final class CommandKeysAdapter {
         String name = optString(macro, "name", "");
         if (!name.isBlank()) return name;
         // Never leak raw command/chat message text from unnamed macros
-        return net.minecraft.class_1074.method_4662("gui.keybindoverview.unnamed_macro");
+        return net.minecraft.client.resources.language.I18n.get("gui.keybindoverview.unnamed_macro");
     }
 
     /** Translated key label like the vanilla controls screen shows ("Y", "Mouse 5"...). */

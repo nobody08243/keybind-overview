@@ -1,13 +1,14 @@
 package com.keybindoverview;
 
 import com.keybindoverview.mixin.KeyMappingAllAccessor;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
-import net.minecraft.class_1074;
-import net.minecraft.class_2561;
-import net.minecraft.class_304;
-import net.minecraft.class_310;
-import net.minecraft.class_3675;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -64,6 +65,7 @@ public final class KeybindGroups {
      * @param display    entry display name (translated bind name / macro label)
      * @param rawName    untranslated identifier (translation key / config name) - searchable
      * @param id         stable identifier used by snapshots and profiles
+     * @param ruleId     translation-independent identity used by coexistence rules
      * @param keyText    bound-key display text ("F4" or "Z + C")
      * @param saveKey    primary underlying key name ("key.keyboard.f4")
      * @param extraKeys  additional combo keys (empty for single-key bindings)
@@ -75,10 +77,10 @@ public final class KeybindGroups {
      * @param liveHotkey live malilib hotkey object (null otherwise); enables in-game rebind
      * @param weakName   generic marker that only matches when nothing stronger did
      */
-    public record BindEntry(String display, String rawName, String id, String keyText, String saveKey,
-                            List<String> extraKeys, boolean unbound, ConflictLevel conflict,
+    public record BindEntry(String display, String rawName, String id, String ruleId, String keyText,
+                            String saveKey, List<String> extraKeys, boolean unbound, ConflictLevel conflict,
                             int conflictCount, Boolean isDefault,
-                            class_304 source, Object liveHotkey, String weakName) {
+                            KeyMapping source, Object liveHotkey, String weakName) {
 
         /** Red-level conflict: something else really does fire on the same key press. */
         public boolean hasConflict() {
@@ -113,6 +115,11 @@ public final class KeybindGroups {
      *  too expensive to redo on every resize or filter change. */
     private static volatile List<Group> cache;
     private static volatile Map<String, ModContainer> containerCache;
+    private static volatile int lastHiddenCoexistencePairs;
+
+    public static int hiddenCoexistencePairs() {
+        return lastHiddenCoexistencePairs;
+    }
 
     /** Call after anything that can change bindings (rebind, undo, import, profile load). */
     public static void invalidate() {
@@ -169,17 +176,21 @@ public final class KeybindGroups {
         String display;
         String rawName;
         String id;
+        /** Separate from id so old snapshots/regroup overrides keep their existing keys. */
+        String ruleId;
         String keyText;
         String saveKey;
         List<String> extras = List.of();
         boolean unbound;
         Boolean isDefault;
-        class_304 source;
+        KeyMapping source;
         Object liveHotkey;
         ConflictLevel level = ConflictLevel.NONE;
         int sigCount = 1;
         String sig = "";
         String weakName = "";
+        /** id before de-duplication - the stable key for a user regroup override */
+        String baseId = "";
 
         List<String> keySet() {
             if (saveKey == null || saveKey.isBlank()) return List.of();
@@ -199,7 +210,7 @@ public final class KeybindGroups {
     }
 
     /** Full model, ordered: Minecraft, mods a-z, Command Keys adapter last. */
-    public static List<Group> collect(class_310 mc) {
+    public static List<Group> collect(Minecraft mc) {
         List<Group> local = cache;
         if (local != null) return local;
         List<Group> built = build(mc);
@@ -207,10 +218,11 @@ public final class KeybindGroups {
         return built;
     }
 
-    private static List<Group> build(class_310 mc) {
+    private static List<Group> build(Minecraft mc) {
         Map<String, ModContainer> byId = modContainersById();
         Set<String> usedIds = new HashSet<>();
-        Map<String, class_304> all = KeyMappingAllAccessor.keybindOverview$getAll();
+        Set<String> usedRuleIds = new HashSet<>();
+        Map<String, KeyMapping> all = KeyMappingAllAccessor.keybindOverview$getAll();
         List<MalilibCompat.MalilibHotkey> malilib = MalilibCompat.collect();
         CommandKeysAdapter.Result adapter = CommandKeysAdapter.read(mc);
 
@@ -218,18 +230,20 @@ public final class KeybindGroups {
         Map<String, String> groupNames = new HashMap<>();
 
         // 1) vanilla registry
-        for (class_304 km : all.values()) {
+        for (KeyMapping km : all.values()) {
             Raw r = new Raw();
+            r.baseId = "vanilla:" + km.getName();
+            r.ruleId = uniqueId(usedRuleIds, r.baseId);
             r.groupKey = resolveGroupKey(km, byId);
-            r.rawName = km.method_1431();
-            r.display = class_2561.method_43471(km.method_1431()).getString();
-            r.id = uniqueId(usedIds, "vanilla:" + km.method_1431());
-            r.keyText = km.method_1415()
-                    ? class_1074.method_4662("gui.keybindoverview.unbound")
-                    : km.method_16007().getString();
-            r.saveKey = km.method_1428();
-            r.unbound = km.method_1415();
-            r.isDefault = km.method_1427();
+            r.rawName = km.getName();
+            r.display = Component.translatable(km.getName()).getString();
+            r.id = uniqueId(usedIds, r.baseId);
+            r.keyText = km.isUnbound()
+                    ? I18n.get("gui.keybindoverview.unbound")
+                    : km.getTranslatedKeyMessage().getString();
+            r.saveKey = km.saveString();
+            r.unbound = km.isUnbound();
+            r.isDefault = km.isDefault();
             r.source = km;
             raws.add(r);
             groupNames.putIfAbsent(r.groupKey, displayName(r.groupKey, byId));
@@ -238,15 +252,18 @@ public final class KeybindGroups {
         // 2) malilib hotkeys (merged into their mod's group when identifiable)
         for (MalilibCompat.MalilibHotkey h : malilib) {
             Raw r = new Raw();
+            r.baseId = "malilib:" + h.modName() + "/" + h.categoryName() + "/" + h.configName();
+            r.ruleId = uniqueId(usedRuleIds,
+                    "malilib:" + h.modName() + "/" + h.categoryKey() + "/" + h.configName());
             r.groupKey = resolveModNameToGroupKey(h.modName(), byId);
-            String entryOverride = KeybindColors.groupOverride("hotkey:" + h.configName());
+            String entryOverride = KeybindColors.groupOverride(r.baseId);
             if (entryOverride != null && !entryOverride.isBlank()) r.groupKey = entryOverride;
             r.rawName = h.configName();
             r.display = h.configName();
             // Category matters: two hotkeys of the same mod can share a config name.
-            r.id = uniqueId(usedIds, "malilib:" + h.modName() + "/" + h.categoryName() + "/" + h.configName());
+            r.id = uniqueId(usedIds, r.baseId);
             r.keyText = h.unbound()
-                    ? class_1074.method_4662("gui.keybindoverview.unbound")
+                    ? I18n.get("gui.keybindoverview.unbound")
                     : comboDisplay(h.primarySaveKey(), h.extraSaveKeys());
             r.saveKey = h.primarySaveKey();
             r.extras = h.extraSaveKeys();
@@ -261,19 +278,27 @@ public final class KeybindGroups {
         if (adapter != null && !adapter.entries().isEmpty()) {
             String dn = adapterDisplayName(byId);
             if (adapter.profileName() != null && !adapter.profileName().isBlank()) {
-                dn = dn + " \u00B7 " + class_1074.method_4662("gui.keybindoverview.commandkeys_profile", adapter.profileName());
+                dn = dn + " \u00B7 " + I18n.get("gui.keybindoverview.commandkeys_profile", adapter.profileName());
             }
             int index = 0;
             for (CommandKeysAdapter.MacroEntry me : adapter.entries()) {
                 Raw r = new Raw();
+                // baseId must be set before the id and before the override lookup: without it
+                // the first macro got an empty id, the rest became "#2"/"#3", and regrouping
+                // silently did nothing because the reader looks overrides up by baseId.
+                r.baseId = "commandkeys:" + index + ":" + me.label();
+                r.ruleId = uniqueId(usedRuleIds, r.baseId);
                 r.groupKey = "commandkeys";
+                String ckOverride = KeybindColors.groupOverride(r.baseId);
+                if (ckOverride != null && !ckOverride.isBlank()) r.groupKey = ckOverride;
                 r.display = me.label();
                 r.rawName = me.label();
                 // Every Command Keys entry is a macro, but "macro" alone must not drag in all
                 // of them - it is a weak marker that only shows when nothing else matched.
                 r.weakName = "macro";
-                r.id = uniqueId(usedIds, "commandkeys:" + (index++) + ":" + me.label());
-                r.keyText = me.unbound() ? class_1074.method_4662("gui.keybindoverview.unbound") : me.keyText();
+                r.id = uniqueId(usedIds, r.baseId);
+                index++;
+                r.keyText = me.unbound() ? I18n.get("gui.keybindoverview.unbound") : me.keyText();
                 r.saveKey = me.unbound() ? "" : me.saveKey();
                 r.extras = me.limitSaveKey() != null ? List.of(me.limitSaveKey()) : List.of();
                 r.unbound = me.unbound();
@@ -284,11 +309,22 @@ public final class KeybindGroups {
         }
 
         classifyConflicts(raws);
+        // drop regroup overrides whose entry no longer exists, so the config cannot rot
+        Set<String> validOverrideKeys = new HashSet<>();
+        for (Raw r : raws) {
+            if (r.baseId != null && !r.baseId.isEmpty()) validOverrideKeys.add(r.baseId);
+        }
+        for (MalilibCompat.MalilibHotkey h : malilib) {
+            validOverrideKeys.add("malilibmod:" + h.modName());
+        }
+        // Deliberately NOT pruning: an override for a mod that is temporarily not installed
+        // is not garbage, it is the player's setting. Deleting it on every screen open threw
+        // their regrouping away the moment they disabled a mod.
 
         Map<String, List<BindEntry>> byGroup = new LinkedHashMap<>();
         for (Raw r : raws) {
             byGroup.computeIfAbsent(r.groupKey, k -> new ArrayList<>()).add(new BindEntry(
-                    r.display, r.rawName, r.id, r.keyText, r.saveKey, r.extras,
+                    r.display, r.rawName, r.id, r.ruleId, r.keyText, r.saveKey, r.extras,
                     r.unbound, r.level, r.sigCount, r.isDefault, r.source, r.liveHotkey,
                     r.weakName));
         }
@@ -334,6 +370,42 @@ public final class KeybindGroups {
      * Duplicates inside one mod's own group are {@code SOFT}.
      */
     private static void classifyConflicts(List<Raw> raws) {
+        if (!CoexistenceStore.isEnabled()) {
+            lastHiddenCoexistencePairs = 0;
+            classifyConflictsUnfiltered(raws);
+            return;
+        }
+        List<CoexistenceFilter.Binding> bindings = new ArrayList<>();
+        for (Raw r : raws) {
+            String signature = r.unbound ? "" : comboSignature(r.saveKey, r.extras);
+            bindings.add(new CoexistenceFilter.Binding(
+                    r.ruleId, r.groupKey, r.keySet(), signature, r.source != null));
+        }
+        CoexistenceFilter.Result filtered = CoexistenceFilter.apply(bindings, CoexistenceStore.confirmedPairs());
+        for (Raw r : raws) {
+            r.level = toConflictLevel(filtered.level(r.ruleId));
+            // Keep the original exact-signature count; it describes the physical key group,
+            // while hiddenCoexistencePairs separately describes removed relationships.
+            r.sig = comboSignature(r.saveKey, r.extras);
+        }
+        Map<String, Integer> signatureCounts = new HashMap<>();
+        for (Raw r : raws) {
+            if (!r.sig.isBlank()) signatureCounts.merge(r.sig, 1, Integer::sum);
+        }
+        for (Raw r : raws) r.sigCount = signatureCounts.getOrDefault(r.sig, 0);
+        lastHiddenCoexistencePairs = filtered.hidden().size();
+    }
+
+    private static ConflictLevel toConflictLevel(CoexistenceFilter.Level level) {
+        return switch (level) {
+            case HARD -> ConflictLevel.HARD;
+            case POTENTIAL -> ConflictLevel.POTENTIAL;
+            case SOFT -> ConflictLevel.SOFT;
+            case NONE -> ConflictLevel.NONE;
+        };
+    }
+
+    private static void classifyConflictsUnfiltered(List<Raw> raws) {
         Map<String, List<Raw>> bySignature = new HashMap<>();
         Map<String, List<Raw>> byKey = new HashMap<>();
 
@@ -393,16 +465,16 @@ public final class KeybindGroups {
 
     /** Uses InputConstants.getKey().getDisplayName() so keys like key.keyboard.y -> "Y", key.mouse.5 -> "Mouse Button 5". */
     public static String keyDisplay(String saveKey) {
-        if (saveKey == null || saveKey.isBlank()) return class_1074.method_4662("gui.keybindoverview.unbound");
+        if (saveKey == null || saveKey.isBlank()) return I18n.get("gui.keybindoverview.unbound");
         try {
-            class_3675.class_306 k = class_3675.method_15981(saveKey);
-            if (!k.equals(class_3675.field_16237)) {
-                return k.method_27445().getString();
+            InputConstants.Key k = InputConstants.getKey(saveKey);
+            if (!k.equals(InputConstants.UNKNOWN)) {
+                return k.getDisplayName().getString();
             }
         } catch (Throwable ignored) {
         }
         try {
-            return class_2561.method_43471(saveKey).getString();
+            return Component.translatable(saveKey).getString();
         } catch (Throwable t) {
             return saveKey;
         }
@@ -419,7 +491,7 @@ public final class KeybindGroups {
 
     /** Original mod name from its metadata, never translated; falls back to the mod id. */
     public static String displayName(String modId, Map<String, ModContainer> byId) {
-        if (modId.equals("minecraft")) return class_1074.method_4662("gui.keybindoverview.vanilla");
+        if (modId.equals("minecraft")) return I18n.get("gui.keybindoverview.vanilla");
         ModContainer c = byId.get(modId);
         if (c != null) {
             String name = c.getMetadata().getName();
@@ -447,14 +519,14 @@ public final class KeybindGroups {
      * mod metadata names, and finally the category path. Anything else falls back to
      * "minecraft" - add a {@code groupOverrides} entry in the config for those.
      */
-    static String resolveGroupKey(class_304 km, Map<String, ModContainer> byId) {
-        String override = KeybindColors.groupOverride(km.method_1431());
+    static String resolveGroupKey(KeyMapping km, Map<String, ModContainer> byId) {
+        String override = KeybindColors.groupOverride("vanilla:" + km.getName());
         if (override != null && !override.isBlank()) return override;
 
-        String ns = km.method_1423().comp_4879().method_12836();
+        String ns = km.getCategory().id().getNamespace();
         if (!ns.equals("minecraft")) return ns;
 
-        String hint = km.method_1431();
+        String hint = km.getName();
         if (hint.startsWith("key.")) hint = hint.substring(4);
 
         String best = null;
@@ -479,7 +551,7 @@ public final class KeybindGroups {
             }
         }
 
-        String path = km.method_1423().comp_4879().method_12832();
+        String path = km.getCategory().id().getPath();
         for (String seg : path.split("[._\\-/]")) {
             if (byId.containsKey(seg)) return seg;
         }
@@ -488,7 +560,7 @@ public final class KeybindGroups {
 
     /** Map a malilib "mod name" (whatever the mod passed to addHotkeysForCategory) to a group key. */
     private static String resolveModNameToGroupKey(String modName, Map<String, ModContainer> byId) {
-        String override = KeybindColors.groupOverride("malilib:" + modName);
+        String override = KeybindColors.groupOverride("malilibmod:" + modName);
         if (override != null && !override.isBlank()) return override;
         for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
             String metaName = e.getValue().getMetadata().getName();

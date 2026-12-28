@@ -1,6 +1,6 @@
 package com.keybindoverview;
 
-import net.minecraft.class_156;
+import net.minecraft.util.Util;
 
 /**
  * Tiny animation helpers.
@@ -9,9 +9,10 @@ import net.minecraft.class_156;
  * such as Sodium, Iris, ImmediatelyFast, SmoothGUI, Blur, Zoomify or FerriteCore cannot be
  * broken by them):
  * <ul>
- *   <li>{@code renderBackground()} is never called by hand - {@code Screen.render()} already
- *       does it once, and a second blur pass crashes with SmoothGUI/Blur installed;</li>
- *   <li>only {@link net.minecraft.class_332} drawing calls are used - no
+ *   <li>{@code renderBackground()} is never called by hand. The framework calls it exactly
+ *       once per frame (renderWithTooltipAndSubtitles), so overriding it and delegating to
+ *       super keeps a single blur pass - a second one breaks SmoothGUI/Blur;</li>
+ *   <li>only {@link net.minecraft.client.gui.GuiGraphics} drawing calls are used - no
  *       {@code RenderSystem} shader/state changes and no direct GL calls, which is what
  *       Iris/Sodium/ImmediatelyFast hook into;</li>
  *   <li>every {@code pose().pushMatrix()} is paired with {@code popMatrix()} in the same
@@ -19,41 +20,25 @@ import net.minecraft.class_156;
  *       renderer;</li>
  *   <li>scissor is never enabled/disabled by these screens, so no other mod's scissor stack
  *       can be left unbalanced;</li>
- *   <li>once an animation has finished the per-frame cost is a single long comparison.</li>
+ *   <li>settled channels do no exponential or colour work, and entrance timers reduce to
+ *       a single long comparison once they have finished.</li>
  * </ul>
  */
 public final class Anim {
 
-    private static long lastFrameMs = 0;
-
     private Anim() {}
 
-    /** 0 = off, 1 = fast, 2 = normal. */
-    public static int mode() {
-        return KeybindColors.animMode();
-    }
-
-    public static boolean enabled() {
-        return KeybindColors.animMode() != 0;
-    }
-
-    /** Scales a duration by the animation mode (0 when animations are off). */
-    public static long dur(long ms) {
-        int m = KeybindColors.animMode();
-        if (m == 0) return 0;
-        return m == 1 ? Math.max(1, ms / 2) : ms;
-    }
-
     /**
-     * Call once per frame. Returns true when the last frame was so slow that an entrance
-     * animation would look like a blank screen - callers then jump straight to the end state.
+     * Animations are mandatory: there is no on/off switch, no speed setting and no
+     * low-frame-rate escape hatch. These helpers stay only so call sites read the same.
      */
-    public static boolean lowFrameRate() {
-        long now = class_156.method_658();
-        long prev = lastFrameMs;
-        lastFrameMs = now;
-        if (prev == 0) return false; // first sample has no previous frame to compare against
-        return now - prev > 90;
+    public static boolean enabled() {
+        return true;
+    }
+
+    /** Identity - kept so every duration call site goes through one place. */
+    public static long dur(long ms) {
+        return ms;
     }
 
     public static float clamp01(float t) {
@@ -92,6 +77,63 @@ public final class Anim {
         return 1f + c3 * i * i * i + c1 * i * i;
     }
 
+    /** Frame-rate-independent exponential approach. The target may change at any time. */
+    public static float damp(float current, float target, float response, float dtSeconds) {
+        if (current == target) return target;
+        if (response <= 0f) return target;
+        if (dtSeconds <= 0f) return current;
+        float next = target + (current - target) * (float) Math.exp(-response * dtSeconds);
+        return Math.abs(target - next) < 0.0001f ? target : next;
+    }
+
+    /** Gentle 0..1 cosine pulse; period is in real milliseconds, not frames. */
+    public static float pulse(long nowMs, long periodMs) {
+        if (periodMs <= 0) return 0.5f;
+        double phase = (nowMs % periodMs) * (Math.PI * 2.0 / periodMs);
+        return (float) (0.5 - 0.5 * Math.cos(phase));
+    }
+
+    /** Shared enter/exit envelope for transient messages. */
+    public static float window(long nowMs, long startMs, long endMs, long inMs, long outMs) {
+        if (endMs <= startMs || nowMs < startMs || nowMs >= endMs) return 0f;
+        float enter = inMs <= 0L ? 1f : easeOutCubic(progress(startMs, nowMs, inMs));
+        float exit = outMs <= 0L ? 1f : 1f - easeInOutCubic(progress(endMs - outMs, nowMs, outMs));
+        return clamp01(Math.min(enter, exit));
+    }
+
+    /** Small reusable animation channel; no allocations after construction. */
+    public static final class Channel {
+        private float value;
+        private long lastMs;
+
+        public Channel(float initial) {
+            this(initial, Util.getMillis());
+        }
+
+        /** Deterministic constructor for tests and injected clocks. */
+        public Channel(float initial, long nowMs) {
+            this.value = initial;
+            this.lastMs = nowMs;
+        }
+
+        public float update(float target, long nowMs, float response) {
+            long elapsed = nowMs - lastMs;
+            lastMs = nowMs;
+            if (value == target || elapsed <= 0L) return value;
+            value = damp(value, target, response, elapsed / 1000f);
+            return value;
+        }
+
+        public float value() {
+            return value;
+        }
+
+        public void snap(float value, long nowMs) {
+            this.value = value;
+            this.lastMs = nowMs;
+        }
+    }
+
     /** Multiplies the alpha channel of an ARGB colour. */
     public static int alpha(int argb, float a) {
         int al = (int) (((argb >>> 24) & 0xFF) * clamp01(a));
@@ -107,7 +149,7 @@ public final class Anim {
     public static final class Transition {
         private final long inMs;
         private final long outMs;
-        private final long inStart = class_156.method_658();
+        private final long inStart = Util.getMillis();
         private boolean closing = false;
         private long outStart = 0;
         private Runnable onDone = null;
@@ -117,10 +159,6 @@ public final class Anim {
             this.outMs = outMs;
         }
 
-        private boolean disabled() {
-            return KeybindColors.animMode() == 0;
-        }
-
         public boolean closing() {
             return closing;
         }
@@ -128,12 +166,8 @@ public final class Anim {
         public void startClose(Runnable done) {
             if (closing) return;
             closing = true;
-            outStart = class_156.method_658();
+            outStart = Util.getMillis();
             onDone = done;
-            if (disabled()) {
-                // no exit animation: swap on the next tick
-                outStart = class_156.method_658() - outMs - 1;
-            }
         }
 
         /**
@@ -143,7 +177,7 @@ public final class Anim {
          */
         public boolean tick() {
             if (!closing) return false;
-            if (class_156.method_658() - outStart < outMs) return false;
+            if (Util.getMillis() - outStart < outMs) return false;
             closing = false;
             Runnable r = onDone;
             onDone = null;
@@ -152,19 +186,22 @@ public final class Anim {
         }
 
         public float in() {
-            if (disabled()) return 1f;
-            return easeOutCubic(progress(inStart, class_156.method_658(), dur(inMs)));
+            return easeOutCubic(progress(inStart, Util.getMillis(), inMs));
         }
 
         public float out() {
             if (!closing) return 0f;
-            if (disabled()) return 1f;
-            return clamp01((class_156.method_658() - outStart) / (float) dur(outMs));
+            return clamp01((Util.getMillis() - outStart) / (float) outMs);
         }
 
         /** 1 = fully visible, 0 = fully gone. */
         public float visibility() {
-            return in() * (1f - out());
+            return in() * (1f - easeInOutCubic(out()));
+        }
+
+        /** Pointer input is accepted only once the animated layout has reached its final pose. */
+        public boolean inputReady() {
+            return !closing() && visibility() >= 0.9999f;
         }
 
         /** Screen-space dark overlay used to fade widgets that cannot be animated directly. */

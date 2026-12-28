@@ -1,5 +1,12 @@
 package com.keybindoverview;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
+
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -53,9 +60,90 @@ public final class SearchUtil {
     /** token -> extra separator-aware variants, applied to KEY haystacks only. */
     private static final Map<String, List<String>> ALIASES = new HashMap<>();
     private static final Map<String, List<String>> TOKEN_CACHE = new ConcurrentHashMap<>();
-    private static final Map<String, String[]> PINYIN_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, PyVariant[]> PINYIN_CACHE = new ConcurrentHashMap<>();
     private static final int PINYIN_CACHE_LIMIT = 4096;
     private static volatile Map<Character, String[]> pinyinTable;
+    /** namespace -> translation key -> zh_cn text, so search does not depend on the UI language. */
+    private static volatile Map<String, Map<String, String>> zhIndex;
+    private static final Map<String, String> ZH_LOOKUP = new ConcurrentHashMap<>();
+
+    /** Drops every cache; call when the screen opens so a resource pack change is picked up. */
+    public static void invalidateCaches() {
+        zhIndex = null;
+        ZH_LOOKUP.clear();
+        PINYIN_CACHE.clear();
+    }
+
+    private static Map<String, Map<String, String>> zhIndex() {
+        Map<String, Map<String, String>> local = zhIndex;
+        if (local != null) return local;
+        synchronized (SearchUtil.class) {
+            if (zhIndex != null) return zhIndex;
+            Map<String, Map<String, String>> out = new HashMap<>();
+            try {
+                ResourceManager rm = Minecraft.getInstance().getResourceManager();
+                for (String ns : rm.getNamespaces()) {
+                    try {
+                        List<Resource> stack =
+                                rm.getResourceStack(Identifier.fromNamespaceAndPath(ns, "lang/zh_cn.json"));
+                        if (stack == null || stack.isEmpty()) continue;
+                        Map<String, String> map = new HashMap<>();
+                        try (BufferedReader r = stack.get(0).openAsReader()) {
+                            JsonElement el = JsonParser.parseReader(r);
+                            if (el != null && el.isJsonObject()) {
+                                for (Map.Entry<String, JsonElement> e : el.getAsJsonObject().entrySet()) {
+                                    if (e.getValue().isJsonPrimitive()) {
+                                        map.put(e.getKey(), e.getValue().getAsString());
+                                    }
+                                }
+                            }
+                        }
+                        if (!map.isEmpty()) out.put(ns, map);
+                    } catch (Throwable ignored) {
+                        // this namespace simply has no Chinese language file
+                    }
+                }
+            } catch (Throwable ignored) {
+                // no resource access: search still works, just without the cross-language index
+            }
+            zhIndex = out;
+            return out;
+        }
+    }
+
+    /**
+     * Chinese text for a translation key, regardless of the language the game is running in.
+     * This is what makes pinyin search behave the same in every UI language.
+     */
+    private static String zhText(String key) {
+        if (key == null || key.isEmpty()) return null;
+        String cached = ZH_LOOKUP.get(key);
+        if (cached != null) return cached.isEmpty() ? null : cached;
+
+        Map<String, Map<String, String>> idx = zhIndex();
+        String found = null;
+        String ns = null;
+        if (key.startsWith("key.")) {
+            String[] parts = key.split("\\.");
+            if (parts.length >= 3) ns = parts[1];
+        }
+        if (ns != null) {
+            Map<String, String> m = idx.get(ns);
+            if (m != null) found = m.get(key);
+        }
+        if (found == null) {
+            Map<String, String> mc = idx.get("minecraft");
+            if (mc != null) found = mc.get(key);
+        }
+        if (found == null) {
+            for (Map<String, String> m : idx.values()) {
+                found = m.get(key);
+                if (found != null) break;
+            }
+        }
+        ZH_LOOKUP.put(key, found == null ? "" : found);
+        return found;
+    }
 
     private static void alias(String token, String... variants) {
         ALIASES.put(token, List.of(variants));
@@ -187,13 +275,16 @@ public final class SearchUtil {
         }
     }
 
+    /** A pinyin rendering plus the offsets where a syllable starts. */
+    private record PyVariant(String text, boolean[] boundary) {}
+
     /**
-     * Pinyin variants for a string containing CJK.
+     * Pinyin renderings for a string containing CJK: the primary full reading, the initials,
+     * and alternates for polyphonic characters (both full and initials).
      *
-     * @return {primary full pinyin, initials, then alternates for polyphonic characters},
-     *         or null when the string has no CJK at all
+     * @return null when the string has no CJK at all
      */
-    private static String[] pinyinVariants(String s) {
+    private static PyVariant[] pinyinVariants(String s) {
         if (s == null || s.isEmpty()) return null;
         boolean hasCjk = false;
         for (int i = 0; i < s.length(); i++) {
@@ -204,51 +295,70 @@ public final class SearchUtil {
             }
         }
         if (!hasCjk) return null;
-        String[] cached = PINYIN_CACHE.get(s);
+        PyVariant[] cached = PINYIN_CACHE.get(s);
         if (cached != null) return cached;
 
         Map<Character, String[]> table = pinyinTable();
-        StringBuilder full = new StringBuilder();
-        StringBuilder initials = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            String[] py = table.get(c);
-            if (py != null && py.length > 0) {
-                full.append(py[0]);
-                initials.append(py[0].charAt(0));
-            } else {
-                char lower = Character.toLowerCase(c);
-                full.append(lower);
-                if (Character.isLetterOrDigit(lower)) initials.append(lower);
-            }
-        }
-
-        List<String> out = new ArrayList<>();
-        out.add(full.toString());
-        out.add(initials.toString());
-        // one alternate reading per position keeps the variant count bounded
-        for (int i = 0; i < s.length() && out.size() < 8; i++) {
+        List<PyVariant> out = new ArrayList<>();
+        out.add(build(table, s, -1, 0, false));
+        out.add(build(table, s, -1, 0, true));
+        for (int i = 0; i < s.length() && out.size() < 24; i++) {
             String[] py = table.get(s.charAt(i));
             if (py == null || py.length < 2) continue;
-            for (int r = 1; r < py.length && out.size() < 8; r++) {
-                StringBuilder alt = new StringBuilder();
-                for (int j = 0; j < s.length(); j++) {
-                    char c = s.charAt(j);
-                    String[] pj = table.get(c);
-                    if (pj != null && pj.length > 0) {
-                        alt.append(j == i ? py[r] : pj[0]);
-                    } else {
-                        alt.append(Character.toLowerCase(c));
-                    }
-                }
-                out.add(alt.toString());
+            for (int r = 1; r < py.length && out.size() < 24; r++) {
+                out.add(build(table, s, i, r, false));
+                out.add(build(table, s, i, r, true));
             }
         }
 
-        String[] arr = out.toArray(new String[0]);
+        PyVariant[] arr = out.toArray(new PyVariant[0]);
         if (PINYIN_CACHE.size() > PINYIN_CACHE_LIMIT) PINYIN_CACHE.clear();
         PINYIN_CACHE.put(s, arr);
         return arr;
+    }
+
+    private static PyVariant build(Map<Character, String[]> table, String s,
+                                   int altIndex, int altReading, boolean initials) {
+        StringBuilder sb = new StringBuilder();
+        List<Integer> bounds = new ArrayList<>();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            String[] py = table.get(c);
+            bounds.add(sb.length());
+            if (py != null && py.length > 0) {
+                String reading = (i == altIndex && altReading < py.length) ? py[altReading] : py[0];
+                sb.append(initials ? reading.charAt(0) : reading);
+            } else {
+                char lower = Character.toLowerCase(c);
+                if (initials) {
+                    if (Character.isLetterOrDigit(lower)) sb.append(lower);
+                } else {
+                    sb.append(lower);
+                }
+            }
+        }
+        String text = sb.toString();
+        boolean[] boundary = new boolean[text.length() + 1];
+        for (int b : bounds) {
+            if (b < boundary.length) boundary[b] = true;
+        }
+        boundary[text.length()] = true;
+        return new PyVariant(text, boundary);
+    }
+
+    /** Token must start and end on a syllable boundary. */
+    private static boolean pinyinMatch(PyVariant v, String token) {
+        String text = v.text();
+        boolean[] b = v.boundary();
+        int idx = text.indexOf(token);
+        while (idx >= 0) {
+            int endIdx = idx + token.length();
+            boolean startOk = idx < b.length && b[idx];
+            boolean endOk = endIdx >= b.length || b[endIdx];
+            if (startOk && endOk) return true;
+            idx = text.indexOf(token, idx + 1);
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ matching
@@ -259,6 +369,7 @@ public final class SearchUtil {
         // A one or two character token must not match inside a word ("k" must not hit
         // "Pick up"), otherwise "ctrl k" happily returns every plain-Ctrl binding.
         boolean shortToken = token.length() <= 2;
+        boolean singleChar = token.length() == 1;
         int best = 0;
         for (Hay h : hays) {
             if (h == null || h.text() == null || h.text().isEmpty()) continue;
@@ -272,18 +383,16 @@ public final class SearchUtil {
                     }
                 }
             } else if (kind == WEAK) {
-                if (lower.contains(token) && best < 1) best = 1;
+                // The generic marker only answers to the whole word: "m" or "ac" must not
+                // drag in every macro in the pack.
+                if (lower.equals(token) && best < 1) best = 1;
             } else {
                 boolean hit = shortToken ? containsBounded(lower, token) : lower.contains(token);
                 if (hit) return 2;
-                String[] py = pinyinVariants(h.text());
+                PyVariant[] py = pinyinVariants(h.text());
                 if (py != null) {
-                    for (String variant : py) {
-                        // Pinyin has no separators, so a short token may only match from the
-                        // start - otherwise "k" would hit the middle of "diuqi".
-                        boolean ok = shortToken
-                                ? (variant.equals(token) || variant.startsWith(token))
-                                : variant.contains(token);
+                    for (PyVariant v : py) {
+                        boolean ok = singleChar ? v.text().equals(token) : pinyinMatch(v, token);
                         if (ok) return 2;
                     }
                 }
@@ -318,6 +427,9 @@ public final class SearchUtil {
         h.add(Hay.name(e.display()));
         h.add(Hay.name(e.rawName()));
         h.add(Hay.name(e.id()));
+        // the Chinese name is indexed no matter which language the UI is in
+        String zh = zhText(e.rawName());
+        if (zh != null && !zh.isEmpty() && !zh.equals(e.display())) h.add(Hay.name(zh));
         if (e.weakName() != null && !e.weakName().isEmpty()) h.add(Hay.weak(e.weakName()));
         h.add(Hay.key(e.keyText()));
         h.add(Hay.key(e.saveKey()));
@@ -337,11 +449,13 @@ public final class SearchUtil {
 
     /** True when every token of the query matches the entry (or the group it belongs to). */
     public static boolean matchesEntry(String query, KeybindGroups.BindEntry e, KeybindGroups.Group g) {
+        if (tokens(query).isEmpty()) return true;
         return matchQuality(query, entryHaystacks(e, g)) > 0;
     }
 
     /** 0 = no match, 1 = weak-only, 2 = real match. */
     public static int entryQuality(String query, KeybindGroups.BindEntry e, KeybindGroups.Group g) {
+        if (tokens(query).isEmpty()) return 2;
         return matchQuality(query, entryHaystacks(e, g));
     }
 

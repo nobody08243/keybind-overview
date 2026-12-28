@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "builtin:litematica-easy-place-vanilla-use",
+      "firstId": "malilib:Litematica/litematica.hotkeys.category.generic_hotkeys/easyPlaceUseKey",
+      "secondId": "vanilla:key.use",
+      "category": "litematica",
+      "reasonKey": "coexistence.reason.litematica_easy_place_use",
+      "contextKey": "coexistence.context.litematica_easy_place_use",
+      "sourceVersion": "Litematica 0.26.17, Minecraft 1.21.11",
+      "evidence": [
+        {
+          "repository": "sakura-ryoko/litematica",
+          "commit": "d1bd3ea91bd32c42a8dbecd0ab64385027f63d6d",
+          "file": "src/main/java/fi/dy/masa/litematica/config/Hotkeys.java",
+          "method": "EASY_PLACE_ACTIVATION",
+          "line": 16
+        },
+        {
+          "repository": "sakura-ryoko/litematica",
+          "commit": "d1bd3ea91bd32c42a8dbecd0ab64385027f63d6d",
+          "file": "src/main/java/fi/dy/masa/litematica/util/WorldUtils.java",
+          "method": "doEasyPlaceAction",
+          "line": 896
+        },
+        {
+          "repository": "sakura-ryoko/litematica",
+          "commit": "d1bd3ea91bd32c42a8dbecd0ab64385027f63d6d",
+          "file": "src/main/java/fi/dy/masa/litematica/event/KeyCallbacks.java",
+          "method": "onKeyAction",
+          "line": 310
+        }
+      ]
+    }
+  ]
+}

@@ -1,63 +1,72 @@
 package com.keybindoverview;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractSelectionList;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
-import net.minecraft.class_310;
-import net.minecraft.class_327;
-import net.minecraft.class_332;
-import net.minecraft.class_350;
 
 /**
  * Two-row-type list: group header rows (click = collapse toggle) and keybind rows
  * (click = rebind capture). Rows compute their layout from their own x/y (set by the
  * list every frame) and a fixed row width handed in by the screen.
  */
-public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
+public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.Row> {
 
-    private static final int FOCUS_COLOR = 0xFF66CCFF;
     /** Shared entry-animation clock - only one overview screen is active at a time. */
     static long animStartMs = 0;
     static final long ANIM_TOTAL_MS = 700;
 
     public static void startEntryAnimation() {
-        animStartMs = net.minecraft.class_156.method_658();
+        animStartMs = net.minecraft.util.Util.getMillis();
     }
 
     private final int rowWidth;
     private int focusedIndex = -1;
     private boolean rtl = false;
 
-    public KeybindListWidget(class_310 mc, int width, int height, int y, int itemHeight) {
+    public KeybindListWidget(Minecraft mc, int width, int height, int y, int itemHeight) {
         super(mc, width, height, y, itemHeight);
         this.rowWidth = Math.max(80, width - 20);
     }
 
     @Override
-    public int method_25322() {
+    public int getRowWidth() {
         return this.rowWidth;
     }
 
     public void setRows(List<Row> rows) {
-        method_25314(rows);
+        // Rebuilt model objects inherit their old motion, so filtering or collapsing never
+        // makes a persistent row's hover/focus/press channel jump back to zero.
+        Map<String, RowMotion> previous = new HashMap<>();
+        for (Row old : children()) previous.put(old.rowId(), old.motion);
+        for (Row row : rows) {
+            RowMotion motion = previous.get(row.rowId());
+            if (motion != null) row.motion = motion;
+        }
+        replaceEntries(rows);
         for (int i = 0; i < rows.size(); i++) {
             Row r = rows.get(i);
             r.index = i;
             r.focused = (i == focusedIndex);
             if (r instanceof BindRow br) br.setRtl(rtl);
         }
-        method_44382(0);
+        setScrollAmount(0);
     }
 
     public List<Row> rows() {
-        return List.copyOf(method_25396());
+        return List.copyOf(children());
     }
 
     /** Keyboard-navigation focus; -1 hides the highlight. */
     public void setFocusedIndex(int index) {
         this.focusedIndex = index;
-        List<Row> all = method_25396();
+        List<Row> all = children();
         for (int i = 0; i < all.size(); i++) {
             all.get(i).focused = (i == index);
         }
@@ -69,7 +78,7 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
 
     public void setRtl(boolean rtl) {
         this.rtl = rtl;
-        for (Row r : method_25396()) {
+        for (Row r : children()) {
             if (r instanceof BindRow br) br.setRtl(rtl);
         }
     }
@@ -79,23 +88,31 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
     }
 
     @Override
-    protected void method_47399(net.minecraft.class_6382 output) {
+    protected void updateWidgetNarration(net.minecraft.client.gui.narration.NarrationElementOutput output) {
         int i = focusedIndex;
-        if (i < 0 || i >= method_25396().size()) return;
-        Row row = method_25396().get(i);
-        output.method_37034(net.minecraft.class_6381.field_33788,
-                net.minecraft.class_2561.method_43470(row.narration()));
-        output.method_37034(net.minecraft.class_6381.field_33789,
-                net.minecraft.class_2561.method_43470((i + 1) + " / " + method_25396().size()));
+        if (i < 0 || i >= children().size()) return;
+        Row row = children().get(i);
+        output.add(net.minecraft.client.gui.narration.NarratedElementType.TITLE,
+                net.minecraft.network.chat.Component.literal(row.narration()));
+        output.add(net.minecraft.client.gui.narration.NarratedElementType.POSITION,
+                net.minecraft.network.chat.Component.literal((i + 1) + " / " + children().size()));
     }
 
-    public abstract static class Row extends class_350.class_351<Row> {
+    private static final class RowMotion {
+        final Anim.Channel hover = new Anim.Channel(0f);
+        final Anim.Channel focus = new Anim.Channel(0f);
+        final Anim.Channel press = new Anim.Channel(0f);
+        long pressUntil;
+    }
+
+    public abstract static class Row extends AbstractSelectionList.Entry<Row> {
         int index = -1;
         boolean focused = false;
+        private RowMotion motion = new RowMotion();
         /** Stable identity so keyboard focus survives a rebuild. */
         String rowId = "";
 
-        public abstract void renderContent(class_332 g, int mouseX, int mouseY, boolean hovered, float delta);
+        public abstract void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta);
 
         public abstract boolean isHeader();
 
@@ -107,13 +124,29 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
 
         /** 0..1 entrance progress; 1 once the stagger has finished. */
         protected float entryAnim() {
-            if (index < 0 || !Anim.enabled()) return 1f;
-            long now = net.minecraft.class_156.method_658();
+            if (index < 0) return 1f;
+            long now = net.minecraft.util.Util.getMillis();
             long elapsed = now - animStartMs;
             if (elapsed < 0 || elapsed >= ANIM_TOTAL_MS) return 1f;
-            // total stagger stays under ~320ms no matter how long the list is
-            long delay = Math.min(index, 20) * 12L;
-            return Anim.easeOutCubic(Anim.progress(animStartMs + Anim.dur(delay), now, Anim.dur(200)));
+            // 16 rows x 8ms + 160ms fade = 288ms, whatever the list length
+            long delay = Math.min(index, 16) * 8L;
+            return Anim.easeOutCubic(Anim.progress(animStartMs + Anim.dur(delay), now, Anim.dur(160)));
+        }
+
+        protected float hover(long now, boolean hovered) {
+            return motion.hover.update(hovered ? 1f : 0f, now, 20f);
+        }
+
+        protected float focus(long now) {
+            return motion.focus.update(focused ? 1f : 0f, now, 18f);
+        }
+
+        protected float press(long now) {
+            return motion.press.update(now < motion.pressUntil ? 1f : 0f, now, 30f);
+        }
+
+        protected void pulsePress() {
+            motion.pressUntil = net.minecraft.util.Util.getMillis() + 130L;
         }
 
         public String rowId() {
@@ -125,20 +158,22 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
         }
     }
 
-    /** Coloured band with the group display name; clicking toggles collapse. */
+    /** Group band: self-drawn +/- glyph, group colour square, white name, grey count. */
     public static class HeaderRow extends Row {
-        private final String text;
-        private final int color;
+        private final String name;
+        private final String count;
+        private final int groupColor;
         private final int rowWidth;
         private final Consumer<String> onHeaderClick;
         private final String groupKey;
         private final boolean collapsed;
 
-        public HeaderRow(String text, int color, int rowWidth, String groupKey,
+        public HeaderRow(String name, String count, int groupColor, int rowWidth, String groupKey,
                          boolean collapsed, Consumer<String> onHeaderClick) {
             this.rowId = "group:" + groupKey;
-            this.text = text;
-            this.color = color;
+            this.name = name;
+            this.count = count == null ? "" : count;
+            this.groupColor = groupColor;
             this.rowWidth = rowWidth;
             this.groupKey = groupKey;
             this.collapsed = collapsed;
@@ -152,44 +187,67 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
 
         @Override
         public String narration() {
-            return (collapsed ? "collapsed group " : "group ") + text;
+            return (collapsed ? "collapsed group " : "group ") + name + " " + count;
         }
 
         @Override
         public void activate() {
+            pulsePress();
             if (onHeaderClick != null) onHeaderClick.accept(groupKey);
         }
 
         @Override
-        public void renderContent(class_332 g, int mouseX, int mouseY, boolean hovered, float delta) {
-            class_327 font = class_310.method_1551().field_1772;
+        public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
+            Font font = Minecraft.getInstance().font;
+            long now = net.minecraft.util.Util.getMillis();
             float a = entryAnim();
-            int x = method_46426();
-            int y = method_46427() + (int) ((1f - a) * 10f);
+            float hover = hover(now, hovered);
+            float focus = focus(now);
+            float press = press(now);
+            int x = getX();
+            int y = getY() + Math.round((1f - a) * 10f + press - hover * 0.5f);
             int h = getContentHeight();
-            g.method_25294(x, y, x + rowWidth, y + h, Anim.alpha(0x50333B4D, a));
-            String arrow = collapsed ? "+" : "-";
-            String label = KeybindOverviewScreen.clip(font, "[" + arrow + "] " + text, rowWidth - 12);
-            g.method_51433(font, label, x + 6, y + (h - font.field_2000) / 2, Anim.alpha(color, a), true);
-            if (focused) {
-                g.method_73198(x, y, rowWidth, h, Anim.alpha(FOCUS_COLOR, a));
+            int band = Ui.mix(0x50333B4D, 0x68515B70, hover * 0.65f);
+            g.fill(x, y, x + rowWidth, y + h, Anim.alpha(band, a));
+
+            int textY = y + (h - font.lineHeight) / 2;
+            int cx = x + Ui.S8;
+            Ui.plusMinus(g, cx, y + (h - 5) / 2, collapsed, Anim.alpha(Ui.TEXT_DIM, a));
+            cx += 5 + Ui.S8;
+            Ui.swatch(g, cx, y + (h - 8) / 2, 8, Anim.alpha(groupColor, a));
+            cx += 8 + Ui.S8;
+
+            int countW = font.width(count);
+            String label = KeybindOverviewScreen.clip(font, name,
+                    Math.max(20, rowWidth - (cx - x) - countW - Ui.S16));
+            g.drawString(font, label, cx, textY, Anim.alpha(Ui.TEXT, a), true);
+            if (countW > 0) {
+                g.drawString(font, count, x + rowWidth - Ui.S8 - countW, textY,
+                        Anim.alpha(Ui.TEXT_DIM, a), true);
+            }
+            if (focus > 0.001f) {
+                g.renderOutline(x, y, rowWidth, h, Anim.alpha(Ui.ACCENT, a * focus));
             }
         }
 
         @Override
-        public boolean mouseClicked(net.minecraft.class_11909 event, boolean doubled) {
+        public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubled) {
             // A double click must not toggle twice (collapse + expand = no visible change).
             if (doubled) return false;
-            if (event.method_74245() == GLFW.GLFW_MOUSE_BUTTON_LEFT
-                    && method_25405(event.comp_4798(), event.comp_4799()) && onHeaderClick != null) {
-                onHeaderClick.accept(groupKey);
+            if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT
+                    && isMouseOver(event.x(), event.y()) && onHeaderClick != null) {
+                activate();
                 return true;
             }
             return false;
         }
     }
 
-    /** "Keybind name ..... bound key" line; unbound grey, conflicts red, modified yellow. */
+    /**
+     * One binding: name, a dotted leader, then the key as a keycap chip. A conflict is only
+     * expressed through the chip outline and a badge - the text itself stays neutral, so a
+     * long list does not turn into a wall of coloured words.
+     */
     public static class BindRow extends Row {
         private final String nameText;
         private final String keyText;
@@ -199,8 +257,10 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
         private final Consumer<Void> onClick;
         private final String badge;
         private final int badgeColor;
+        private int chipEdge = Ui.CHIP_EDGE;
         private boolean rtl = false;
         private String rawName = "";
+        private String ruleId = "";
 
         public BindRow(String nameText, String keyText, int nameColor, int keyColor, int rowWidth,
                        Consumer<Void> onClick) {
@@ -219,6 +279,10 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
             this.badgeColor = badgeColor;
         }
 
+        public void setChipEdge(int chipEdge) {
+            this.chipEdge = chipEdge;
+        }
+
         public void setRtl(boolean rtl) {
             this.rtl = rtl;
         }
@@ -229,6 +293,14 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
 
         public String rawName() {
             return rawName;
+        }
+
+        public void setRuleId(String ruleId) {
+            this.ruleId = ruleId == null ? "" : ruleId;
+        }
+
+        public String ruleId() {
+            return ruleId;
         }
 
         public String nameText() {
@@ -247,53 +319,71 @@ public class KeybindListWidget extends class_350<KeybindListWidget.Row> {
 
         @Override
         public void activate() {
+            pulsePress();
             if (onClick != null) onClick.accept(null);
         }
 
         @Override
-        public void renderContent(class_332 g, int mouseX, int mouseY, boolean hovered, float delta) {
-            class_327 font = class_310.method_1551().field_1772;
+        public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
+            Font font = Minecraft.getInstance().font;
+            long now = net.minecraft.util.Util.getMillis();
             float a = entryAnim();
-            int x = method_46426();
-            int y = method_46427() + (int) ((1f - a) * 10f);
+            float hover = hover(now, hovered);
+            float focus = focus(now);
+            float press = press(now);
+            int x = getX();
+            int y = getY() + Math.round((1f - a) * 10f - hover + press);
             int h = getContentHeight();
-            if (hovered) {
-                g.method_25294(x, y, x + rowWidth, y + h, Anim.alpha(0x20FFFFFF, a));
+            int rowBg = Ui.mix(0x08FFFFFF, 0x24FFFFFF, hover);
+            g.fill(x, y, x + rowWidth, y + h, Anim.alpha(rowBg, a));
+            if (focus > 0.001f) {
+                g.renderOutline(x, y, rowWidth, h, Anim.alpha(Ui.ACCENT, a * focus));
             }
-            int keyW = font.method_1727(keyText);
-            int badgeW = badge == null ? 0 : font.method_1727(badge) + 4;
-            int nameMax = Math.max(20, rowWidth - keyW - badgeW - 30);
-            String name = KeybindOverviewScreen.clip(font, nameText, nameMax);
-            int textY = y + (h - font.field_2000) / 2;
+
+            int chipH = Math.min(h - 2, font.lineHeight + 3);
+            int chipW = font.width(keyText) + Ui.S8;
+            int badgeW = badge == null ? 0 : font.width(badge) + Ui.S4;
+            int nameMax = Math.max(20, rowWidth - chipW - badgeW - Ui.S16 - Ui.S12);
+            String label = KeybindOverviewScreen.clip(font, nameText, nameMax);
+            int nameW = font.width(label);
+            int chipY = y + (h - chipH) / 2;
+            int textY = y + (h - font.lineHeight) / 2;
+            int leaderY = y + h / 2;
+            int leaderColor = Anim.alpha(0xFF3B3F52, a);
+            int edge = Anim.alpha(Ui.mix(chipEdge, Ui.ACCENT, hover * 0.35f), a);
+            int keyCol = Anim.alpha(keyColor, a);
+            int displayNameColor = Anim.alpha(Ui.mix(nameColor, Ui.TEXT, hover * 0.18f), a);
 
             if (rtl) {
-                int nameW = font.method_1727(name);
-                g.method_51433(font, name, x + rowWidth - 10 - nameW, textY, Anim.alpha(nameColor, a), true);
-                g.method_51433(font, keyText, x + 8, textY, Anim.alpha(keyColor, a), true);
+                int chipX = x + Ui.S8;
+                int nameX = x + rowWidth - Ui.S8 - nameW;
+                g.drawString(font, label, nameX, textY, displayNameColor, true);
+                Ui.leader(g, chipX + chipW + badgeW + Ui.S8, nameX - Ui.S4, leaderY, leaderColor);
+                Ui.keycap(g, font, chipX, chipY, chipH, keyText, edge, keyCol, hover, press);
                 if (badge != null) {
-                    g.method_51433(font, badge, x + 8 + keyW + 4, textY, Anim.alpha(badgeColor, a), true);
-                }
-            } else {
-                g.method_51433(font, name, x + 10, textY, Anim.alpha(nameColor, a), true);
-                g.method_51433(font, keyText, x + rowWidth - 8 - keyW, textY, Anim.alpha(keyColor, a), true);
-                if (badge != null) {
-                    g.method_51433(font, badge, x + rowWidth - 8 - keyW - badgeW, textY,
+                    g.drawString(font, badge, chipX + chipW + Ui.S4, textY,
                             Anim.alpha(badgeColor, a), true);
                 }
-            }
-            if (focused) {
-                g.method_73198(x, y, rowWidth, h, Anim.alpha(FOCUS_COLOR, a));
+            } else {
+                int chipX = x + rowWidth - Ui.S8 - chipW;
+                int nameX = x + Ui.S12;
+                g.drawString(font, label, nameX, textY, displayNameColor, true);
+                Ui.leader(g, nameX + nameW + Ui.S8, chipX - badgeW - Ui.S4, leaderY, leaderColor);
+                if (badge != null) {
+                    g.drawString(font, badge, chipX - badgeW, textY, Anim.alpha(badgeColor, a), true);
+                }
+                Ui.keycap(g, font, chipX, chipY, chipH, keyText, edge, keyCol, hover, press);
             }
         }
 
         @Override
-        public boolean mouseClicked(net.minecraft.class_11909 event, boolean doubled) {
+        public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubled) {
             // The second click of a double click used to land in the capture state and
             // silently rebind the entry to the left mouse button.
             if (doubled) return false;
-            if (event.method_74245() == GLFW.GLFW_MOUSE_BUTTON_LEFT
-                    && method_25405(event.comp_4798(), event.comp_4799()) && onClick != null) {
-                onClick.accept(null);
+            if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT
+                    && isMouseOver(event.x(), event.y()) && onClick != null) {
+                activate();
                 return true;
             }
             return false;
