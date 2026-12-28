@@ -180,7 +180,8 @@ public final class KeybindLayout {
 
     /**
      * Mouse parts in body-relative coordinates. The five-button view has a fused thumb
-     * rest and exactly two standard side buttons: M5/Forward above M4/Back.
+     * rest and exactly two standard side buttons. GLFW 4 = M5/Forward is nearer the front
+     * (above); GLFW 3 = M4/Back is nearer the rear (below), matching the physical IN9 layout.
      */
     public static List<MousePart> mouseParts(boolean fiveButton) {
         List<MousePart> parts = new ArrayList<>();
@@ -188,21 +189,36 @@ public final class KeybindLayout {
         parts.add(new MousePart("key.mouse.right", "", 0.53, 0.04, 0.92, 0.45));
         parts.add(new MousePart("key.mouse.middle", "", 0.40, 0.10, 0.60, 0.32));
         if (fiveButton) {
-            parts.add(new MousePart("key.mouse.5", "M5", -0.28, 0.32, -0.02, 0.43));
-            parts.add(new MousePart("key.mouse.4", "M4", -0.28, 0.47, -0.02, 0.58));
+            parts.add(new MousePart("key.mouse.5", "M5", -0.28, 0.40, -0.02, 0.50));
+            parts.add(new MousePart("key.mouse.4", "M4", -0.28, 0.57, -0.02, 0.67));
         }
         return parts;
+    }
+
+    /** Standard GLFW 3/4 semantics; labels and hit testing both use the same save keys. */
+    public static String mouseSideLabelKey(String saveKey) {
+        return switch (saveKey) {
+            case "key.mouse.4" -> "gui.keybindoverview.mouse_back";
+            case "key.mouse.5" -> "gui.keybindoverview.mouse_forward";
+            default -> null;
+        };
+    }
+
+    /** Shared renderer/hit-test rectangle: x0, y0, x1 (exclusive), y1 (exclusive). */
+    public static int[] mousePartBounds(MousePart part, int bodyX, int bodyY, int bodyW, int bodyH) {
+        int px = (int) (bodyX + part.fx0() * bodyW);
+        int py = (int) (bodyY + part.fy0() * bodyH);
+        int pw = Math.max(3, (int) ((part.fx1() - part.fx0()) * bodyW));
+        int ph = Math.max(3, (int) ((part.fy1() - part.fy0()) * bodyH));
+        return new int[]{px, py, px + pw, py + ph};
     }
 
     /** Hit only a part that is actually present in the selected three/five-button diagram. */
     public static MousePart mousePartAt(List<MousePart> parts, int bodyX, int bodyY,
                                         int bodyW, int bodyH, int x, int y) {
         for (MousePart part : parts) {
-            int px = (int) (bodyX + part.fx0() * bodyW);
-            int py = (int) (bodyY + part.fy0() * bodyH);
-            int pw = Math.max(3, (int) ((part.fx1() - part.fx0()) * bodyW));
-            int ph = Math.max(3, (int) ((part.fy1() - part.fy0()) * bodyH));
-            if (x >= px && x < px + pw && y >= py && y < py + ph) return part;
+            int[] b = mousePartBounds(part, bodyX, bodyY, bodyW, bodyH);
+            if (x >= b[0] && x < b[2] && y >= b[1] && y < b[3]) return part;
         }
         return null;
     }

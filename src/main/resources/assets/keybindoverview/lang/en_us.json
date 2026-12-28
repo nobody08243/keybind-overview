@@ -1,6 +1,6 @@
 {
 	"gui.keybindoverview.title": "Keybind Overview",
-	"gui.keybindoverview.search_hint": "Search mods / keybinds...",
+	"gui.keybindoverview.search_hint": "Search mod names…",
 	"gui.keybindoverview.unbound": "Unbound",
 	"gui.keybindoverview.vanilla": "Minecraft",
 	"gui.keybindoverview.footer": "Up/Down/PgUp/PgDn + Enter: navigate · Tab: next group · Type a letter: jump · Click index bar · Esc: back",
@@ -22,7 +22,7 @@
 	"gui.keybindoverview.reset": "Reset",
 	"gui.keybindoverview.cancel": "Cancel",
 	"gui.keybindoverview.legend_hint": "Hover = solo · Left click = edit color · Right click = lock/unlock (multi)",
-	"gui.keybindoverview.find_key": "Find",
+	"gui.keybindoverview.find_key": "Find key",
 	"gui.keybindoverview.find_active": "Press any key (or a combo) to find its bindings...",
 	"gui.keybindoverview.capturing_title": "New key for \"%s\"",
 	"gui.keybindoverview.capturing_hint": "Press a key or mouse button · Backspace = reset · Esc = cancel",

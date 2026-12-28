@@ -113,6 +113,8 @@ public class KeybindKeyboardScreen extends Screen {
 
     // transient render state
     private String tooltip = null;
+    private int lastLegendY = 0;
+    private int lastLegendHeight = 46;
 
     public KeybindKeyboardScreen(Screen parent) {
         super(ModLanguage.text("gui.keybindoverview.title"));
@@ -127,19 +129,18 @@ public class KeybindKeyboardScreen extends Screen {
         int row1Gap = Ui.S4;
         int contentW = KeyboardLayoutMath.contentWidth(this.width);
         int contentX = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2;
-        int maxR1 = contentW;
-        // Minecraft owns language selection; the keyboard has no separate language button.
-        int[] r1Base = {76, 98, 80, 52};
-        int r1Sum = 0;
-        for (int w : r1Base) r1Sum += w;
-        r1Sum += row1Gap * (r1Base.length - 1);
-        float r1Scale = r1Sum > maxR1
-                ? (float) (maxR1 - row1Gap * (r1Base.length - 1)) / (r1Sum - row1Gap * (r1Base.length - 1))
-                : 1f;
-        int bw0 = Math.max(32, (int) (r1Base[0] * r1Scale));
-        int bw1 = Math.max(32, (int) (r1Base[1] * r1Scale));
-        int bw2 = Math.max(32, (int) (r1Base[2] * r1Scale));
-        int bw3 = Math.max(28, (int) (r1Base[3] * r1Scale));
+        // Measure all four labels in the active Minecraft language; bounds are also hit bounds.
+        int[] desired = {
+                this.font.width(ModLanguage.text("gui.keybindoverview.view_list")) + 12,
+                this.font.width(miscLabel()) + 12,
+                this.font.width(freeKeysLabel()) + 12,
+                this.font.width(layoutLabel()) + 12
+        };
+        int[] widths = KeyboardLayoutMath.fitButtonWidths(desired, contentW, row1Gap, 28);
+        int bw0 = widths[0];
+        int bw1 = widths[1];
+        int bw2 = widths[2];
+        int bw3 = widths[3];
         int x = contentX;
         addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.view_list"),
                 b -> closeTo(parent)).bounds(x, 26, bw0, Ui.BTN_H).build());
@@ -148,21 +149,21 @@ public class KeybindKeyboardScreen extends Screen {
             miscComboOnly = !miscComboOnly;
             if (miscComboOnly) activeModifier = null;
             refreshToggleLabels();
-        }).bounds(x, 26, bw1, 18).build();
+        }).bounds(x, 26, bw1, Ui.BTN_H).build();
         miscButton = misc;
         addRenderableWidget(misc);
         x += bw1 + row1Gap;
         freeKeysButton = Button.builder(freeKeysLabel(), b -> {
             SessionState.freeKeysOnly = !SessionState.freeKeysOnly;
             b.setMessage(freeKeysLabel());
-        }).bounds(x, 26, bw2, 18).build();
+        }).bounds(x, 26, bw2, Ui.BTN_H).build();
         addRenderableWidget(freeKeysButton);
-        x += bw3 + row1Gap;
+        x += bw2 + row1Gap;
         layoutButton = Button.builder(layoutLabel(), b -> {
             KeybindLayout.LayoutMode[] modes = KeybindLayout.LayoutMode.values();
             SessionState.layoutMode = modes[(SessionState.layoutMode.ordinal() + 1) % modes.length];
             b.setMessage(layoutLabel());
-        }).bounds(x, 26, bw3, 18).build();
+        }).bounds(x, 26, bw3, Ui.BTN_H).build();
         addRenderableWidget(layoutButton);
 
         int mx = contentX;
@@ -466,7 +467,7 @@ public class KeybindKeyboardScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (transition.tick() || !transition.inputReady()) return true;
-        if (legendScrollable && mouseY > this.height - computeLegendHeight()) {
+        if (legendScrollable && mouseY >= lastLegendY && mouseY <= lastLegendY + lastLegendHeight) {
             legendScroll += scrollY > 0 ? -1 : 1;
             return true;
         }
@@ -554,29 +555,34 @@ public class KeybindKeyboardScreen extends Screen {
         int contentW = KeyboardLayoutMath.contentWidth(this.width);
         int contentX = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2;
 
-        int legendH = computeLegendHeight();
-        // Render legend first so hover is fresh; active groups may contain many right-locked mods.
-        renderLegend(g, mouseX, mouseY, legendH);
-        updateActiveLegendGroups();
-
         List<List<KeybindLayout.Key>> activeRows = KeybindLayout.rowsFor(SessionState.layoutMode);
         hiddenByLayout = countHiddenByLayout(activeRows);
         Set<String> litKeys = activeComboKeys();
         double maxUnits = maxUnits(activeRows);
-        int mouseAreaW = KeyboardLayoutMath.mouseAreaWidth(SessionState.mouseButtons.hasSideButtons());
-        int availH = Math.max(60, this.height - TOOLBAR_H - legendH - 12);
-        int u = KeyboardLayoutMath.keyUnit(contentW, availH, maxUnits, activeRows.size(),
-                SessionState.mouseButtons.hasSideButtons());
+        boolean sideButtons = SessionState.mouseButtons.hasSideButtons();
+        // Size the keyboard first with only the minimum legend reserve. Extra height becomes
+        // useful legend rows instead of forcing the keyboard smaller or capping it at two rows.
+        int availH = Math.max(60, this.height - TOOLBAR_H - 46 - 12);
+        int u = KeyboardLayoutMath.keyUnit(contentW, availH, maxUnits, activeRows.size(), sideButtons);
         int rowH = u;
-        int kbY = TOOLBAR_H + Math.max(0, (availH - rowH * activeRows.size()) / 2) - 4;
+        int kbY = TOOLBAR_H + 4;
+        int keyboardBottom = kbY + rowH * activeRows.size();
+        int legendY = keyboardBottom + 12;
+        int legendH = computeLegendHeight(Math.max(30, this.height - legendY));
+        lastLegendY = legendY;
+        lastLegendHeight = legendH;
+        int mouseAreaW = KeyboardLayoutMath.mouseAreaWidth(sideButtons);
         int x0 = contentX + (int) ((contentW - mouseAreaW - maxUnits * u) / 2);
+        // Hover is fresh before drawing the keys; locked/hovered legend groups affect highlights.
+        renderLegend(g, mouseX, mouseY, legendY, legendH);
+        updateActiveLegendGroups();
         focusSeen = false;
         renderKeyboard(g, mouseX, mouseY, x0, u, rowH, kbY, activeRows, litKeys);
         if (focusSaveKey != null && !focusSeen) focusSaveKey = null; // layout changed under us
         renderMouse(g, mouseX, mouseY,
                 KeyboardLayoutMath.mouseX(contentX, contentW) + mouseOffset,
                 kbY, rowH, activeRows.size(), litKeys);
-        int noticeY = this.height - legendH - 12;
+        int noticeY = legendY - 2;
         if (hiddenByLayout > 0) {
             g.drawCenteredString(this.font,
                     KeybindOverviewScreen.clip(this.font,
@@ -843,10 +849,8 @@ public class KeybindKeyboardScreen extends Screen {
             }
         }
         if (qActive) {
-            if (!SearchUtil.matchesAny(searchQ, List.of(SearchUtil.Hay.key(saveKey)))) {
-                for (Light l : ls) {
-                    if (lightMatchesQ(l, searchQ)) return l;
-                }
+            for (Light l : ls) {
+                if (lightMatchesQ(l, searchQ)) return l;
             }
         }
         return ls.get(0);
@@ -854,11 +858,10 @@ public class KeybindKeyboardScreen extends Screen {
 
     private boolean lightMatchesQ(Light l, String q) {
         KeybindGroups.Group g = l.groupIdx() < groups.size() ? groups.get(l.groupIdx()) : null;
-        return SearchUtil.matchesEntry(q, l.entry(), g);
+        return g != null && SearchUtil.matchesGroup(q, g);
     }
 
     private boolean lightsMatchQ(String saveKey, List<Light> ls, String q) {
-        if (SearchUtil.matchesAny(q, List.of(SearchUtil.Hay.key(saveKey)))) return true;
         for (Light l : ls) {
             if (lightMatchesQ(l, q)) return true;
         }
@@ -893,10 +896,11 @@ public class KeybindKeyboardScreen extends Screen {
         int pulseAlpha = 150 + Math.round(105f * Anim.pulse(now, 1400L));
 
         for (KeybindLayout.MousePart p : parts) {
-            int px = (int) (mx + p.fx0() * mw);
-            int py = (int) (my + p.fy0() * mh);
-            int pw = Math.max(3, (int) ((p.fx1() - p.fx0()) * mw));
-            int ph = Math.max(3, (int) ((p.fy1() - p.fy0()) * mh));
+            int[] bounds = KeybindLayout.mousePartBounds(p, mx, my, mw, mh);
+            int px = bounds[0];
+            int py = bounds[1];
+            int pw = bounds[2] - bounds[0];
+            int ph = bounds[3] - bounds[1];
             List<Light> ls = lightsByKey.get(p.saveKey());
             boolean hasLights = ls != null && !ls.isEmpty();
             keyRects.add(new KeyRect(px, py, px + pw, py + ph, p.saveKey()));
@@ -968,11 +972,10 @@ public class KeybindKeyboardScreen extends Screen {
     }
 
     private String mouseSideLabel(String saveKey) {
-        return switch (saveKey) {
-            case "key.mouse.4" -> ModLanguage.get("gui.keybindoverview.mouse_back") + " (M4)";
-            case "key.mouse.5" -> ModLanguage.get("gui.keybindoverview.mouse_forward") + " (M5)";
-            default -> null;
-        };
+        String translationKey = KeybindLayout.mouseSideLabelKey(saveKey);
+        if (translationKey == null) return null;
+        String number = "key.mouse.4".equals(saveKey) ? "M4" : "M5";
+        return ModLanguage.get(translationKey) + " (" + number + ")";
     }
 
     /** Programmatic long-body/top-view silhouette with a fused left thumb rest. */
@@ -1072,7 +1075,7 @@ public class KeybindKeyboardScreen extends Screen {
         return legendRows >= 3 ? 12 : 14;
     }
 
-    private int computeLegendHeight() {
+    private int computeLegendHeight(int availableHeight) {
         int left = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + Ui.S12;
         int right = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + KeyboardLayoutMath.contentWidth(this.width) - Ui.S8;
         int rows = 1;
@@ -1089,16 +1092,16 @@ public class KeybindKeyboardScreen extends Screen {
         legendRows = rows;
         int rowStep = legendRowStep();
         int wanted = 18 + rows * rowStep;
-        int height = KeyboardLayoutMath.legendHeight(rows, this.height);
+        int height = KeyboardLayoutMath.legendHeight(rows, availableHeight);
         legendScrollable = wanted > height;
         if (!legendScrollable) legendScroll = 0;
         return height;
     }
 
-    private void renderLegend(GuiGraphics g, int mouseX, int mouseY, int legendH) {
+    private void renderLegend(GuiGraphics g, int mouseX, int mouseY, int legendY, int legendH) {
         legendRects.clear();
         int rowStep = legendRowStep();
-        int top = this.height - legendH + 14;
+        int top = legendY + 14;
         int visibleRows = Math.max(1, (legendH - 18) / rowStep);
         int maxScroll = Math.max(0, legendRows - visibleRows);
         legendScroll = Math.max(0, Math.min(maxScroll, legendScroll));

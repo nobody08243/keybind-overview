@@ -1,6 +1,6 @@
 {
 	"gui.keybindoverview.title": "快捷键总览",
-	"gui.keybindoverview.search_hint": "搜索模组 / 按键…",
+	"gui.keybindoverview.search_hint": "搜索模组名…",
 	"gui.keybindoverview.unbound": "未绑定",
 	"gui.keybindoverview.vanilla": "原版",
 	"gui.keybindoverview.footer": "↑↓/PgUp/PgDn + Enter 导航 · Tab 切换分组 · 按字母跳转 · 点击索引栏 · Esc 返回",
@@ -22,7 +22,7 @@
 	"gui.keybindoverview.reset": "重置",
 	"gui.keybindoverview.cancel": "取消",
 	"gui.keybindoverview.legend_hint": "悬停=只看该模组 · 左键=改颜色 · 右键=锁定/取消（可多选）",
-	"gui.keybindoverview.find_key": "查找",
+	"gui.keybindoverview.find_key": "按键查找",
 	"gui.keybindoverview.find_active": "按任意键（或组合键），查找它的所有绑定…",
 	"gui.keybindoverview.capturing_title": "为「%s」设置新按键",
 	"gui.keybindoverview.capturing_hint": "按新键或鼠标键=改绑 · Backspace=恢复默认 · Esc=取消",

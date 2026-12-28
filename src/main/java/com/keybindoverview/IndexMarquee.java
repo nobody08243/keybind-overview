@@ -3,25 +3,26 @@ package com.keybindoverview;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 
-/** Frame-rate-independent, clipped marquee with readable pauses and hover locking. */
+/** Frame-rate-independent, seamless clipped marquee with hover locking. */
 public final class IndexMarquee {
     static final long START_DWELL_MS = 700L;
-    static final long END_DWELL_MS = 900L;
-    static final float PIXELS_PER_SECOND = 48f;
+    static final int GAP_PX = 18;
+    static final float PIXELS_PER_SECOND = 18f;
 
     private IndexMarquee() {}
 
-    /** Distance of the full string's left edge to the left of its fixed viewport. */
+    /** Offset within a repeated [text + fixed gap] cycle, with one initial reading pause. */
     public static int offset(int textWidth, int viewportWidth, long elapsedMs) {
-        int overflow = textWidth - viewportWidth;
-        if (overflow <= 0 || viewportWidth <= 0) return 0;
-        long travelMs = Math.max(1L, Math.round(overflow * 1000.0 / PIXELS_PER_SECOND));
-        long cycleMs = START_DWELL_MS + travelMs + END_DWELL_MS;
-        long t = Math.floorMod(Math.max(0L, elapsedMs), cycleMs);
-        if (t <= START_DWELL_MS) return 0;
-        if (t >= START_DWELL_MS + travelMs) return overflow;
-        long travelled = Math.round((t - START_DWELL_MS) * PIXELS_PER_SECOND / 1000.0);
-        return (int) Math.min(overflow, Math.max(0L, travelled));
+        if (textWidth <= viewportWidth || viewportWidth <= 0) return 0;
+        int period = period(textWidth);
+        long movingMs = Math.max(0L, elapsedMs - START_DWELL_MS);
+        long travelled = (long) (movingMs * PIXELS_PER_SECOND / 1000.0);
+        return (int) Math.floorMod(travelled, (long) period);
+    }
+
+    /** The next copy starts only after the full text and this fixed blank gap have passed. */
+    public static int period(int textWidth) {
+        return Math.max(1, textWidth + GAP_PX);
     }
 
     /**
@@ -81,7 +82,9 @@ public final class IndexMarquee {
             return;
         }
         g.enableScissor(left, top - 1, left + viewportWidth, top + font.lineHeight + 1);
+        int period = period(textWidth);
         g.drawString(font, text, left - offset, top, color, shadow);
+        g.drawString(font, text, left - offset + period, top, color, shadow);
         g.disableScissor();
     }
 }

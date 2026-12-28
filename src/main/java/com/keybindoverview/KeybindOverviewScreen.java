@@ -486,18 +486,15 @@ public class KeybindOverviewScreen extends Screen {
         boolean narrowing = findActive || queryActive || SessionState.filterMode != 0;
 
         List<Cand> cands = new ArrayList<>();
-        boolean anyStrong = false;
         for (KeybindGroups.Group g : groups) {
-            boolean groupMatches = !findActive && SearchUtil.matchesGroup(q, g);
+            boolean groupMatches = !findActive && (!queryActive || SearchUtil.matchesGroup(q, g));
             for (KeybindGroups.BindEntry e : g.entries()) {
-                int quality = findActive
-                        ? (matchesFind(e) ? 2 : 0)
-                        : SearchUtil.entryQuality(q, e, g);
+                int quality = findActive ? (matchesFind(e) ? 2 : 0) : (groupMatches ? 2 : 0);
                 boolean pinned = SessionState.pinned.contains(e.id());
 
                 boolean wanted = pinned || (findActive
                         ? quality > 0
-                        : (filterAccepts(e) && (groupMatches || quality > 0)));
+                        : (filterAccepts(e) && groupMatches));
                 if (!wanted) {
                     hiddenByFilter++;
                     continue;
@@ -512,13 +509,11 @@ public class KeybindOverviewScreen extends Screen {
                     if (queryActive || SessionState.filterMode != 0 || groupMatches) hiddenMatched++;
                     continue;
                 }
-                if (quality == 2) anyStrong = true;
                 cands.add(new Cand(g, e, quality, groupMatches));
             }
         }
 
-        // Weak matches (e.g. the generic word "macro") are kept but always ranked last, so
-        // nothing is silently dropped while the real matches stay on top.
+        // A non-empty query selects whole mod groups; Find is the separate key-name pathway.
         Map<KeybindGroups.Group, List<Cand>> byGroup = new java.util.LinkedHashMap<>();
         for (Cand c : cands) {
             byGroup.computeIfAbsent(c.group(), k -> new ArrayList<>()).add(c);
@@ -536,12 +531,6 @@ public class KeybindOverviewScreen extends Screen {
                 if (!e.unbound()) totalBound++;
             }
             int totalShown = list == null ? 0 : list.size();
-
-            // exact / prefix matches first, partial ones after
-            if (list != null && queryActive && list.size() > 1) {
-                String lq = q.trim().toLowerCase(Locale.ROOT);
-                list.sort((a, b) -> Integer.compare(score(b, lq), score(a, lq)));
-            }
 
             boolean isCollapsed = SessionState.collapsed.contains(g.groupKey()) && !narrowing;
             List<KeybindListWidget.Row> groupRows = new ArrayList<>();
@@ -570,15 +559,6 @@ public class KeybindOverviewScreen extends Screen {
         indexMarqueeClocks.keySet().retainAll(visibleGroupKeys);
         restoreFocus();
         if (keepScroll) this.list.setScrollAmount(oldScroll);
-    }
-
-    private static int score(Cand c, String lq) {
-        String d = c.entry().display().toLowerCase(Locale.ROOT);
-        int s = c.quality() * 10;
-        if (d.equals(lq)) s += 6;
-        else if (d.startsWith(lq)) s += 4;
-        else if (d.contains(lq)) s += 2;
-        return s;
     }
 
     private void addGroup(List<KeybindListWidget.Row> rows, String groupDisplayName, String countText,
@@ -1106,7 +1086,8 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private boolean overIndexBar(double mouseX, double mouseY) {
-        return mouseX >= barX - 4 && mouseX < barX + INDEX_BAR_WIDTH - 8
+        return (list == null || !list.isScrollbarAt(mouseX, mouseY))
+                && mouseX >= barX - 4 && mouseX < barX + INDEX_BAR_WIDTH - 8
                 && mouseY >= barY - 12 && mouseY < barY + barRowHeight * barVisibleRows + 12;
     }
 
@@ -1181,7 +1162,10 @@ public class KeybindOverviewScreen extends Screen {
         }
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (list != null && list.isScrollbarAt(mx, my)) {
+                // The shifted thumb slightly overlaps the old index hit rectangle. The visible
+                // slider owns that whole area, including its right edge and the arrow rows.
                 scrollTarget = null;
+                return super.mouseClicked(event, doubled);
             }
             for (int[] r : barArrowRects) {
                 if (mx >= r[0] && mx <= r[2] && my >= r[1] && my <= r[3]) {

@@ -49,6 +49,38 @@ class KeybindLayoutTest {
         assertUnsupportedButtonsAbsent(parts);
     }
 
+
+    @Test
+    void standardGlfwCodesMapForwardAboveBackWithoutCrossHitting() {
+        assertEquals(3, MouseButtonState.buttonCode("key.mouse.4"));
+        assertEquals(4, MouseButtonState.buttonCode("key.mouse.5"));
+        assertEquals("gui.keybindoverview.mouse_back", KeybindLayout.mouseSideLabelKey("key.mouse.4"));
+        assertEquals("gui.keybindoverview.mouse_forward", KeybindLayout.mouseSideLabelKey("key.mouse.5"));
+        List<KeybindLayout.MousePart> parts = KeybindLayout.mouseParts(true);
+        KeybindLayout.MousePart back = part(parts, "key.mouse.4");
+        KeybindLayout.MousePart forward = part(parts, "key.mouse.5");
+        assertTrue(forward.fy0() >= 0.38 && back.fy0() > 0.55, "both side keys move down");
+        assertTrue(back.fy0() - forward.fy1() >= 0.06, "a clear gap separates their silhouettes");
+        assertTrue(forward.fy0() >= part(parts, "key.mouse.middle").fy1());
+
+        for (KeybindLayout.MousePart expected : List.of(back, forward)) {
+            int[] b = KeybindLayout.mousePartBounds(expected, 100, 200, 52, 84);
+            int left = b[0];
+            int right = b[2];
+            int top = b[1];
+            int bottom = b[3];
+            for (int y = top; y < bottom; y++) {
+                for (int x = left; x < right; x++) {
+                    assertEquals(expected.saveKey(),
+                            KeybindLayout.mousePartAt(parts, 100, 200, 52, 84, x, y).saveKey());
+                }
+            }
+        }
+        int gapY = 200 + (int) ((forward.fy1() + back.fy0()) * 84 / 2);
+        int sideX = 100 + (int) ((forward.fx0() + forward.fx1()) * 52 / 2);
+        assertNull(KeybindLayout.mousePartAt(parts, 100, 200, 52, 84, sideX, gapY));
+    }
+
     @Test
     void onlyRenderedMousePartsCanBeHit() {
         List<KeybindLayout.MousePart> plain = KeybindLayout.mouseParts(false);

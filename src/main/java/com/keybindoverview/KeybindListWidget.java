@@ -32,6 +32,7 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
     private boolean rtl = false;
     private boolean scrollbarDragging = false;
     private double scrollbarGrabOffset = 0.0;
+    static final int SCROLLBAR_SHIFT_LEFT = 4;
 
     public KeybindListWidget(Minecraft mc, int width, int height, int y, int itemHeight) {
         super(mc, width, height, y, itemHeight);
@@ -41,6 +42,12 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
     @Override
     public int getRowWidth() {
         return this.rowWidth;
+    }
+
+    /** One source of truth for vanilla rendering, vanilla hover and our drag handling. */
+    @Override
+    protected int scrollBarX() {
+        return super.scrollBarX() - SCROLLBAR_SHIFT_LEFT;
     }
 
     public void setRows(List<Row> rows) {
@@ -104,6 +111,8 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
 
     @Override
     public boolean updateScrolling(MouseButtonEvent event) {
+        // Keep the parent's private scrolling/cursor state on the exact same shifted track.
+        super.updateScrolling(event);
         if (event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT || !isScrollbarAt(event.x(), event.y())) {
             return false;
         }

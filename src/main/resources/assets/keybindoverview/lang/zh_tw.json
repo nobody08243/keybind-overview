@@ -1,6 +1,6 @@
 {
 	"gui.keybindoverview.title": "快捷鍵總覽",
-	"gui.keybindoverview.search_hint": "搜尋模組 / 按鍵…",
+	"gui.keybindoverview.search_hint": "搜尋模組名稱…",
 	"gui.keybindoverview.unbound": "未綁定",
 	"gui.keybindoverview.vanilla": "原版",
 	"gui.keybindoverview.footer": "↑↓/PgUp/PgDn + Enter 導覽 · Tab 切換分組 · 按字母跳轉 · 點選索引欄 · Esc 返回",
@@ -22,7 +22,7 @@
 	"gui.keybindoverview.reset": "重設",
 	"gui.keybindoverview.cancel": "取消",
 	"gui.keybindoverview.legend_hint": "滑鼠移至=只看該模組 · 左鍵=改顏色 · 右鍵=鎖定/取消（可多選）",
-	"gui.keybindoverview.find_key": "尋找",
+	"gui.keybindoverview.find_key": "按鍵查找",
 	"gui.keybindoverview.find_active": "按任意鍵（或組合鍵），尋找它的所有綁定…",
 	"gui.keybindoverview.capturing_title": "為「%s」設定新按鍵",
 	"gui.keybindoverview.capturing_hint": "按新鍵或滑鼠鍵=改綁 · Backspace=恢復預設 · Esc=取消",

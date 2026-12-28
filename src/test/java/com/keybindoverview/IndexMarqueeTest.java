@@ -1,35 +1,30 @@
 package com.keybindoverview;
 
-import java.util.ArrayList;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class IndexMarqueeTest {
     @Test
-    void shortNamesStayStillAndLongNamesCoverTheWholeString() {
+    void shortNamesStayStillAndLongNamesUseTheWholeTextPlusGapCycle() {
         assertEquals(0, IndexMarquee.offset(80, 100, 20_000));
-        int textWidth = 240;
-        int viewport = 100;
-        int overflow = textWidth - viewport;
-        long travel = Math.round(overflow * 1000.0 / IndexMarquee.PIXELS_PER_SECOND);
-        long cycle = IndexMarquee.START_DWELL_MS + travel + IndexMarquee.END_DWELL_MS;
-        List<Integer> samples = new ArrayList<>();
-        for (long t = 0; t < cycle; t += 16) samples.add(IndexMarquee.offset(textWidth, viewport, t));
-        samples.add(IndexMarquee.offset(textWidth, viewport, cycle));
-        assertEquals(0, samples.getFirst());
-        assertEquals(overflow, samples.stream().mapToInt(Integer::intValue).max().orElseThrow());
-        assertEquals(textWidth, overflow + viewport, "the final visible window includes the string end");
-        for (int i = 1; i < samples.size() - 1; i++) {
-            assertTrue(samples.get(i) >= samples.get(i - 1), "one-way reveal before the cycle restart");
-        }
-        assertEquals(0, samples.getLast());
-        assertEquals(IndexMarquee.offset(textWidth, viewport, 777),
-                IndexMarquee.offset(textWidth, viewport, cycle + 777));
+        int textWidth = 162;
+        int period = IndexMarquee.period(textWidth);
+        assertEquals(textWidth + IndexMarquee.GAP_PX, period);
+        long cycleMs = (long) Math.ceil(period * 1000.0 / IndexMarquee.PIXELS_PER_SECOND);
+        assertEquals(0, IndexMarquee.offset(textWidth, 100, 699));
+        assertTrue(IndexMarquee.offset(textWidth, 100, 2_000) > 0);
+        assertEquals(0, IndexMarquee.offset(textWidth, 100,
+                IndexMarquee.START_DWELL_MS + Math.round(period * 1000.0 / IndexMarquee.PIXELS_PER_SECOND)));
+        assertEquals(textWidth, IndexMarquee.offset(textWidth, 100,
+                IndexMarquee.START_DWELL_MS + Math.round(textWidth * 1000.0 / IndexMarquee.PIXELS_PER_SECOND)),
+                "the first copy has fully left before its duplicate reaches the viewport");
+        assertEquals(IndexMarquee.offset(textWidth, 100, 4_321),
+                IndexMarquee.offset(textWidth, 100, 4_321 + cycleMs));
     }
 
     @Test
-    void offsetUsesElapsedMillisecondsNotFrameCount() {
+    void offsetUsesElapsedMillisecondsNotFrameCountAndIsSlower() {
+        assertEquals(18f, IndexMarquee.PIXELS_PER_SECOND);
         for (long t : new long[]{0, 699, 700, 900, 1_500, 3_000, 4_000}) {
             int expected = IndexMarquee.offset(300, 100, t);
             int last = -1;
@@ -37,6 +32,7 @@ class IndexMarqueeTest {
             if (t % 7 == 0) assertEquals(expected, last);
             assertEquals(expected, IndexMarquee.offset(300, 100, t));
         }
+        assertEquals(9, IndexMarquee.offset(300, 100, IndexMarquee.START_DWELL_MS + 500));
     }
 
     @Test
@@ -47,7 +43,7 @@ class IndexMarqueeTest {
         int moving = clock.offset(240, 100, 2_200, false);
         assertTrue(moving > 0);
         assertEquals(moving, clock.offset(240, 100, 2_250, true));
-        assertEquals(moving, clock.offset(240, 100, 7_250, true), "hover time must not advance the text");
+        assertEquals(moving, clock.offset(240, 100, 7_250, true));
         assertEquals(moving, clock.offset(240, 100, 7_300, false));
         assertTrue(clock.offset(240, 100, 7_500, false) > moving);
     }
@@ -60,6 +56,6 @@ class IndexMarqueeTest {
         assertEquals(0, clock.offset(240, 100, 1_000, false));
         assertTrue(clock.offset(240, 100, 2_000, false) > 0);
         assertEquals(0, clock.offset(40, 100, 2_100, false));
-        assertEquals(0, clock.offset(240, 100, 5_000, false), "a newly long name restarts at its beginning");
+        assertEquals(0, clock.offset(240, 100, 5_000, false));
     }
 }

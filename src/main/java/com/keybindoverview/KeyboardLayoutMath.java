@@ -2,7 +2,7 @@ package com.keybindoverview;
 
 /** Pure geometry for the keyboard screen, kept separate so resizing rules can be unit-tested. */
 final class KeyboardLayoutMath {
-    static final int CONTENT_MAX_W = Ui.WIDE + 120;
+    static final int CONTENT_MAX_W = Ui.WIDE + 180;
     static final int MOUSE_BODY_W = 52;
     static final int MOUSE_BODY_H = 84;
     /** Compact body-only and body-plus-thumb-rest reservations. */
@@ -15,12 +15,40 @@ final class KeyboardLayoutMath {
         return Math.max(160, Math.min(CONTENT_MAX_W, screenWidth - 2 * Ui.S8));
     }
 
-    static int legendHeight(int rows, int screenHeight) {
+    static int legendHeight(int rows, int availableHeight) {
         int rowStep = rows >= 3 ? 12 : 14;
-        int visibleRowLimit = screenHeight >= 260 ? 3 : 2;
         int wanted = 18 + Math.max(1, rows) * rowStep;
-        int maximum = 18 + visibleRowLimit * rowStep;
-        return Math.max(46, Math.min(maximum, wanted));
+        int visibleRows = Math.max(1, (availableHeight - 18) / rowStep);
+        int maximum = 18 + visibleRows * rowStep;
+        return Math.max(30, Math.min(wanted, Math.min(Math.max(30, availableHeight), maximum)));
+    }
+
+
+    /** Fits measured button labels without overlap; the returned positions use these widths. */
+    static int[] fitButtonWidths(int[] desired, int totalWidth, int gap, int preferredMinimum) {
+        int[] widths = desired.clone();
+        int available = Math.max(widths.length, totalWidth - gap * Math.max(0, widths.length - 1));
+        int sum = 0;
+        for (int width : desired) sum += Math.max(1, width);
+        if (sum <= available) return widths;
+        int minimum = Math.max(1, Math.min(preferredMinimum, available / Math.max(1, widths.length)));
+        int assigned = 0;
+        for (int i = 0; i < widths.length; i++) {
+            widths[i] = Math.max(minimum, (int) ((long) Math.max(1, desired[i]) * available / sum));
+            assigned += widths[i];
+        }
+        while (assigned > available) {
+            int widest = 0;
+            for (int i = 1; i < widths.length; i++) if (widths[i] > widths[widest]) widest = i;
+            if (widths[widest] <= 1) break;
+            widths[widest]--;
+            assigned--;
+        }
+        for (int i = 0; assigned < available; i = (i + 1) % widths.length) {
+            widths[i]++;
+            assigned++;
+        }
+        return widths;
     }
 
     static int mouseAreaWidth(boolean sideButtons) {
@@ -29,9 +57,9 @@ final class KeyboardLayoutMath {
 
     static int keyUnit(int contentWidth, int availableHeight, double maxUnits, int rowCount,
                        boolean sideButtons) {
-        double byWidth = (contentWidth - 24 - mouseAreaWidth(sideButtons)) / Math.max(1.0, maxUnits);
+        double byWidth = (contentWidth - 16 - mouseAreaWidth(sideButtons)) / Math.max(1.0, maxUnits);
         double byHeight = availableHeight / (double) Math.max(1, rowCount);
-        return (int) Math.max(8, Math.min(48, Math.min(byWidth, byHeight)));
+        return (int) Math.max(8, Math.min(52, Math.min(byWidth, byHeight)));
     }
 
     static int mouseX(int contentX, int contentWidth) {
