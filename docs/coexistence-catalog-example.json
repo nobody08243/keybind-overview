@@ -1,16 +1,25 @@
 {
-  "schemaVersion": 1,
-  "id": "my-shared-catalog",
-  "name": "Example only, disabled",
-  "author": "Your name",
-  "description": "Placeholder IDs only; review real compatibility before enabling.",
+  "schemaVersion": 2,
+  "id": "example-disabled",
+  "name": "Example function catalog (disabled)",
+  "author": "Keybind Overview",
+  "description": "Format documentation only. Placeholder functions make no coexistence claim.",
   "enabled": false,
   "groups": [
     {
       "id": "example-group",
-      "name": "Example group",
-      "description": "Not a verified coexistence claim.",
-      "mods": ["example.mod.one", "example.mod.two"]
+      "name": "Example function group",
+      "description": "Replace both placeholders with real functions selected in the editor.",
+      "functions": [
+        {
+          "modId": "example.mod.one",
+          "keybindingId": "example:first_function"
+        },
+        {
+          "modId": "example.mod.two",
+          "keybindingId": "example:second_function"
+        }
+      ]
     }
   ]
 }

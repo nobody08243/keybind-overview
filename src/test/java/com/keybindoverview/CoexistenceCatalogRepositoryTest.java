@@ -118,6 +118,37 @@ class CoexistenceCatalogRepositoryTest {
         assertNotNull(repo.lastErrorDetail());
     }
 
+    @Test void savedCatalogStateCanBeRestoredThroughTheSharedUndoHistory() throws Exception {
+        var repo = repository(List.of());
+        var before = catalog("undoable", "Before", false);
+        var after = catalog("undoable", "After", true);
+        assertTrue(repo.saveNew(before));
+        var history = new UndoHistory<CoexistenceCatalogs.Catalog>(10);
+        history.push(before);
+        assertTrue(repo.saveExisting(after));
+        assertTrue(history.canUndo());
+        assertTrue(repo.saveExisting(history.pop()));
+        assertEquals("Before", repo.find("undoable").catalog().name());
+        assertFalse(repo.find("undoable").catalog().enabled());
+        assertFalse(history.canUndo());
+    }
+
+    @Test void legacyV1StaysVisibleUnchangedAndOffersManualTemplate() throws Exception {
+        var repo = repository(List.of());
+        Files.createDirectories(repo.catalogDir());
+        Path file = repo.catalogDir().resolve("old.json");
+        String old = "{\"schemaVersion\":1,\"id\":\"old\",\"name\":\"Old\",\"enabled\":true,\"groups\":[]}";
+        Files.writeString(file, old, StandardCharsets.UTF_8);
+        repo.load();
+        var view = repo.views().stream().filter(v -> v.file() != null && v.file().equals(file)).findFirst().orElseThrow();
+        assertTrue(view.legacy());
+        assertTrue(repo.activeCatalogs().isEmpty());
+        var template = repo.migrationTemplate(view);
+        assertEquals("old-v2", template.id());
+        assertFalse(template.enabled());
+        assertEquals(old, Files.readString(file));
+    }
+
     private CoexistenceCatalogRepository repository(List<CoexistenceCatalogs.Catalog> builtIns) {
         var repo = new CoexistenceCatalogRepository(temp, builtIns);
         repo.load();
@@ -125,7 +156,9 @@ class CoexistenceCatalogRepositoryTest {
     }
 
     static CoexistenceCatalogs.Catalog catalog(String id, String name, boolean enabled) {
-        return new CoexistenceCatalogs.Catalog(id, name, "Tester", "test", enabled,
-                List.of(new CoexistenceCatalogs.Group("group", "Group", "test", List.of("moda", "modb"))));
+        var functions = List.of(CoexistenceCatalogsTest.ref("moda", "a"),
+                CoexistenceCatalogsTest.ref("modb", "b"));
+        var group = new CoexistenceCatalogs.Group("group", "Group", "test", functions);
+        return new CoexistenceCatalogs.Catalog(id, name, "Tester", "test", enabled, List.of(group));
     }
 }

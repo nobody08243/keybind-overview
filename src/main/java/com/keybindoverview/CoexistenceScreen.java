@@ -48,6 +48,8 @@ public class CoexistenceScreen extends Screen {
         this.focusRuleId = focusRuleId;
     }
 
+    KeybindOverviewScreen undoOwner() { return parent; }
+
     @Override
     protected void init() {
         rebuildRows();

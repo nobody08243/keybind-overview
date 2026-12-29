@@ -55,6 +55,19 @@ class CoexistenceFilterTest {
     }
 
     @Test
+    void threeWayAllowanceDoesNotHideFourthOutsideFunctionConflicts() {
+        var bindings = List.of(bind("a", "one", "key.keyboard.x"), bind("b", "two", "key.keyboard.x"),
+                bind("c", "three", "key.keyboard.x"), bind("d", "four", "key.keyboard.x"));
+        var allowed = Set.of(CoexistencePair.of("a", "b"), CoexistencePair.of("a", "c"),
+                CoexistencePair.of("b", "c"));
+        var result = CoexistenceFilter.apply(bindings, allowed);
+        assertEquals(3, result.hidden().size());
+        for (String id : List.of("a", "b", "c", "d")) {
+            assertEquals(CoexistenceFilter.Level.HARD, result.level(id), id);
+        }
+    }
+
+    @Test
     void originalSoftPotentialAndModifierRulesRemain() {
         String ctrl = "key.keyboard.left.control";
         var bindings = List.of(

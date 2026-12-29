@@ -51,7 +51,10 @@ class UiStructureTest {
                 "catalog_group_delete", "catalog_mod_remove", "catalog_import", "import_btn",
                 "export_short", "new", "open_folder", "reload", "catalog_enable", "save", "cancel",
                 "catalog_field_id", "catalog_field_name", "catalog_field_author", "catalog_field_description",
-                "catalog_group_name", "catalog_group_description", "catalog_mod_field"));
+                "catalog_group_name", "catalog_group_description", "catalog_mod_field",
+                "undo_empty", "undo_ready", "catalog_migrate", "catalog_function_search",
+                "catalog_function_done", "catalog_function_row", "catalog_function_select",
+                "catalog_function_remove", "catalog_function_selected_row"));
         Path lang = Path.of("src/main/resources/assets/keybindoverview/lang");
         for (String locale : List.of("en_us", "zh_cn", "zh_tw")) {
             var json = JsonParser.parseString(Files.readString(lang.resolve(locale + ".json"), StandardCharsets.UTF_8))
@@ -77,9 +80,27 @@ class UiStructureTest {
         var catalog = CoexistenceCatalogs.parse(Files.readString(example));
         assertFalse(catalog.enabled());
         assertEquals("example-disabled", catalog.id());
-        assertTrue(catalog.groups().stream().flatMap(g -> g.mods().stream()).allMatch(id -> id.startsWith("example.")));
+        assertTrue(catalog.groups().stream().flatMap(g -> g.functions().stream()).allMatch(f -> f.modId().startsWith("example.")));
         assertTrue(Files.isRegularFile(Path.of("docs/coexistence-catalogs.md")));
         assertTrue(Files.isRegularFile(Path.of("docs/coexistence-catalog-example.json")));
+    }
+
+    @Test void functionNamesAreAlwaysNormalWhiteRegardlessOfState() throws Exception {
+        String list = Files.readString(MAIN.resolve("KeybindListWidget.java"));
+        String screen = Files.readString(MAIN.resolve("KeybindOverviewScreen.java"));
+        assertTrue(list.contains("Anim.alpha(Ui.functionNameColor(), a)"));
+        assertFalse(list.contains("mix(nameColor"));
+        assertFalse(screen.contains("freshly regrouped entry"));
+        assertTrue(Files.readString(MAIN.resolve("Ui.java")).contains("functionNameColor() { return TEXT; }"));
+    }
+
+    @Test void undoButtonIsRefreshedAndHasStateSpecificTooltip() throws Exception {
+        String screen = Files.readString(MAIN.resolve("KeybindOverviewScreen.java"));
+        assertTrue(screen.contains("void updateUndoButton()"));
+        assertTrue(screen.contains("tooltip.undo_empty"));
+        assertTrue(screen.contains("tooltip.undo_ready"));
+        assertTrue(screen.contains("recordCatalogUndo"));
+        assertTrue(screen.contains("restoreBoundModifiers"));
     }
 
     @Test void catalogRuntimeHasNoNetworkOrAiDependency() throws Exception {

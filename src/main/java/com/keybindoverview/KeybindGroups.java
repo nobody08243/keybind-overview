@@ -77,7 +77,7 @@ public final class KeybindGroups {
      * @param liveHotkey live malilib hotkey object (null otherwise); enables in-game rebind
      * @param weakName   generic marker that only matches when nothing stronger did
      */
-    public record BindEntry(String display, String rawName, String id, String ruleId, String keyText,
+    public record BindEntry(String display, String rawName, String id, String ruleId, String functionModId, String keyText,
                             String saveKey, List<String> extraKeys, boolean unbound, ConflictLevel conflict,
                             int conflictCount, Boolean isDefault,
                             KeyMapping source, Object liveHotkey, String weakName,
@@ -88,7 +88,7 @@ public final class KeybindGroups {
                          String saveKey, List<String> extraKeys, boolean unbound, ConflictLevel conflict,
                          int conflictCount, Boolean isDefault, KeyMapping source, Object liveHotkey,
                          String weakName) {
-            this(display, rawName, id, ruleId, keyText, saveKey, extraKeys, unbound, conflict,
+            this(display, rawName, id, ruleId, null, keyText, saveKey, extraKeys, unbound, conflict,
                     conflictCount, isDefault, source, liveHotkey, weakName, "", false);
         }
 
@@ -189,6 +189,8 @@ public final class KeybindGroups {
         String id;
         /** Separate from id so old snapshots/regroup overrides keep their existing keys. */
         String ruleId;
+        /** Original owning mod, independent of cosmetic regrouping. */
+        String functionModId;
         String keyText;
         String saveKey;
         List<String> extras = List.of();
@@ -251,8 +253,9 @@ public final class KeybindGroups {
             r.baseId = "vanilla:" + km.getName();
             r.ruleId = uniqueId(usedRuleIds, r.baseId);
             r.groupKey = resolveGroupKey(km, byId);
+            r.functionModId = resolveGroupKey(km, byId, false);
             r.rawName = km.getName();
-            r.display = ModLanguage.text(km.getName()).getString();
+            r.display = ModLanguage.bindingName(r.functionModId, km.getName());
             r.id = uniqueId(usedIds, r.baseId);
             r.keyText = km.isUnbound()
                     ? ModLanguage.get("gui.keybindoverview.unbound")
@@ -277,10 +280,11 @@ public final class KeybindGroups {
             r.ruleId = uniqueId(usedRuleIds,
                     "malilib:" + h.modName() + "/" + h.categoryKey() + "/" + h.configName());
             r.groupKey = resolveModNameToGroupKey(h.modName(), byId);
+            r.functionModId = resolveModNameToGroupKey(h.modName(), byId, false);
             String entryOverride = KeybindColors.groupOverride(r.baseId);
             if (entryOverride != null && !entryOverride.isBlank()) r.groupKey = entryOverride;
             r.rawName = h.configName();
-            r.display = h.displayName();
+            r.display = ModLanguage.bindingName(r.functionModId, h.configName(), h.displayName());
             r.description = h.description();
             // Category matters: two hotkeys of the same mod can share a config name.
             r.id = uniqueId(usedIds, r.baseId);
@@ -311,6 +315,7 @@ public final class KeybindGroups {
                 r.baseId = "commandkeys:" + index + ":" + me.label();
                 r.ruleId = uniqueId(usedRuleIds, r.baseId);
                 r.groupKey = "commandkeys";
+                r.functionModId = "commandkeys";
                 String ckOverride = KeybindColors.groupOverride(r.baseId);
                 if (ckOverride != null && !ckOverride.isBlank()) r.groupKey = ckOverride;
                 r.display = me.label();
@@ -346,7 +351,7 @@ public final class KeybindGroups {
         Map<String, List<BindEntry>> byGroup = new LinkedHashMap<>();
         for (Raw r : raws) {
             byGroup.computeIfAbsent(r.groupKey, k -> new ArrayList<>()).add(new BindEntry(
-                    r.display, r.rawName, r.id, r.ruleId, r.keyText, r.saveKey, r.extras,
+                    r.display, r.rawName, r.id, r.ruleId, r.functionModId, r.keyText, r.saveKey, r.extras,
                     r.unbound, r.level, r.sigCount, r.isDefault, r.source, r.liveHotkey,
                     r.weakName, r.description, r.modifierAware));
         }
@@ -401,7 +406,7 @@ public final class KeybindGroups {
         for (Raw r : raws) {
             String signature = r.unbound ? "" : comboSignature(r.saveKey, r.extras);
             bindings.add(new CoexistenceFilter.Binding(
-                    r.ruleId, r.groupKey, r.keySet(), signature, r.source != null, r.modifierAware));
+                    r.ruleId, r.groupKey, r.keySet(), signature, r.source != null, r.modifierAware, r.functionModId));
         }
         CoexistenceFilter.Result filtered = CoexistenceFilter.apply(bindings,
                 CoexistenceCatalogStore.confirmedPairs(bindings));
@@ -548,7 +553,11 @@ public final class KeybindGroups {
      * "minecraft" - add a {@code groupOverrides} entry in the config for those.
      */
     static String resolveGroupKey(KeyMapping km, Map<String, ModContainer> byId) {
-        String override = KeybindColors.groupOverride("vanilla:" + km.getName());
+        return resolveGroupKey(km, byId, true);
+    }
+
+    private static String resolveGroupKey(KeyMapping km, Map<String, ModContainer> byId, boolean cosmeticOverride) {
+        String override = cosmeticOverride ? KeybindColors.groupOverride("vanilla:" + km.getName()) : null;
         if (override != null && !override.isBlank()) return override;
 
         String ns = km.getCategory().id().getNamespace();
@@ -588,7 +597,12 @@ public final class KeybindGroups {
 
     /** Map a malilib "mod name" (whatever the mod passed to addHotkeysForCategory) to a group key. */
     private static String resolveModNameToGroupKey(String modName, Map<String, ModContainer> byId) {
-        String override = KeybindColors.groupOverride("malilibmod:" + modName);
+        return resolveModNameToGroupKey(modName, byId, true);
+    }
+
+    private static String resolveModNameToGroupKey(String modName, Map<String, ModContainer> byId,
+                                                   boolean cosmeticOverride) {
+        String override = cosmeticOverride ? KeybindColors.groupOverride("malilibmod:" + modName) : null;
         if (override != null && !override.isBlank()) return override;
         for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
             String metaName = e.getValue().getMetadata().getName();
@@ -606,6 +620,10 @@ public final class KeybindGroups {
                     return e.getKey();
                 }
             }
+        }
+        if (!cosmeticOverride) {
+            String stable = normalizeId(modName);
+            return stable.isEmpty() ? "unknown" : stable;
         }
         return "malilib:" + modName.toLowerCase(Locale.ROOT);
     }

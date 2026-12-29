@@ -49,6 +49,17 @@ class ModLanguageTest {
         }
     }
 
+    @Test
+    void bindingTranslationUsesDirectAndActualModOwnedConventionsWithoutHardcodedText() {
+        assertEquals(java.util.List.of("lambdynlights.hotkey.toggle"), ModLanguage.bindingTranslationKeys(
+                "lambdynlights", "lambdynlights.hotkey.toggle"));
+        assertEquals(java.util.List.of("openInfoViewGui", "tweakermore.config.openInfoViewGui",
+                "tweakermore.hotkey.openInfoViewGui"), ModLanguage.bindingTranslationKeys(
+                "tweakermore", "openInfoViewGui"));
+        assertEquals(java.util.List.of("zoomify.key.zoom"), ModLanguage.bindingTranslationKeys(
+                "zoomify", "zoomify.key.zoom"));
+    }
+
     private static JsonObject load(String code) throws Exception {
         String path = "/assets/keybindoverview/lang/" + code + ".json";
         try (InputStream in = ModLanguageTest.class.getResourceAsStream(path)) {

@@ -88,6 +88,9 @@ public final class Ui {
                 rect.x(), rect.y(), rect.width(), rect.height(), action);
     }
 
+    /** Function names never carry modified/conflict/search state colors. */
+    public static int functionNameColor() { return TEXT; }
+
     public static int measuredWidth(Font font, Component label) {
         return Math.max(52, font.width(label) + S12);
     }

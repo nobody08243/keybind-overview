@@ -81,6 +81,16 @@ public final class CoexistenceCatalogRepository {
                 .filter(CoexistenceCatalogs.Catalog::enabled).toList();
     }
 
+    /** Unsaved disabled v2 metadata copy; the legacy file is never modified or removed. */
+    public synchronized CoexistenceCatalogs.Catalog migrationTemplate(CoexistenceCatalogs.View view)
+            throws CoexistenceCatalogs.SchemaException, IOException {
+        if (view == null || !view.legacy() || view.file() == null) {
+            throw new CoexistenceCatalogs.SchemaException("Not a legacy catalog file");
+        }
+        String fallback = view.file().getFileName().toString().replaceFirst("\\.json$", "");
+        return CoexistenceCatalogs.legacyTemplate(Files.readString(view.file(), StandardCharsets.UTF_8), fallback);
+    }
+
     public synchronized CoexistenceCatalogs.View find(String id) {
         String normalized = CoexistenceCatalogs.normalizeModId(id);
         return views.stream().filter(v -> v.catalog() != null && v.catalog().id().equals(normalized))

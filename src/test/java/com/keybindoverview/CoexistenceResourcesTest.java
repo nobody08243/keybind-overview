@@ -12,19 +12,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CoexistenceResourcesTest {
     @Test
-    void builtInResourceContainsOnlyTheVerifiedLitematicaUsePair() throws Exception {
+    void packagedDefaultsContainNoCoexistenceRules() throws Exception {
         try (var in = getClass().getResourceAsStream("/assets/keybindoverview/coexistence-rules.json")) {
             assertNotNull(in);
-            List<CoexistenceRule> rules = CoexistenceRules.readBuiltIns(in);
-            assertEquals(1, rules.size());
-            CoexistenceRule rule = rules.get(0);
-            assertEquals("vanilla:key.use", rule.pair().secondId());
-            assertEquals("malilib:Litematica/litematica.hotkeys.category.generic_hotkeys/easyPlaceUseKey",
-                    rule.pair().firstId());
-            assertFalse(rule.evidence().isEmpty());
-            assertTrue(rule.evidence().stream().allMatch(e ->
-                    "d1bd3ea91bd32c42a8dbecd0ab64385027f63d6d".equals(e.commit())));
+            assertTrue(CoexistenceRules.readBuiltIns(in).isEmpty());
         }
+    }
+
+    @Test
+    void manuallyCreatedLegacyPairSurvivesWithoutTheOldBuiltIn() throws Exception {
+        String json = "{\"schemaVersion\":1,\"smartFilterEnabled\":true,\"userRules\":[{"
+                + "\"firstId\":\"vanilla:key.use\",\"secondId\":\"malilib:Litematica/litematica.hotkeys.category.generic_hotkeys/easyPlaceUseKey\",\"enabled\":true}]}";
+        var parsed = CoexistenceRules.readUser(json, List.of(), true);
+        assertEquals(1, parsed.state().confirmedPairs().size());
     }
 
     @Test

@@ -18,9 +18,7 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Util;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -97,8 +95,20 @@ public class KeybindOverviewScreen extends Screen {
     private long toastUntil = 0;
     private long toastStartMs = 0;
 
-    private record UndoAction(KeyMapping vanilla, String oldVanillaKey, Object malilib, String oldMalilibStr) {}
-    private static final Deque<List<UndoAction>> UNDO_STACK = new ArrayDeque<>();
+    private record UndoAction(KeyMapping vanilla, String oldVanillaKey, AmecsCompat.Modifiers oldAmecs,
+                              Object malilib, String oldMalilibStr) {}
+    private record CatalogUndo(String id, CoexistenceCatalogs.Catalog before, boolean beforePersonal) {
+        boolean restore() {
+            if (before == null || !beforePersonal) return CoexistenceCatalogStore.archive(id);
+            CoexistenceCatalogs.View current = CoexistenceCatalogStore.find(id);
+            return current == null ? CoexistenceCatalogStore.saveNew(before)
+                    : CoexistenceCatalogStore.saveExisting(before);
+        }
+    }
+    private record UndoBatch(List<UndoAction> bindings, CatalogUndo catalog) {
+        int size() { return bindings.size() + (catalog == null ? 0 : 1); }
+    }
+    private static final UndoHistory<UndoBatch> UNDO_STACK = new UndoHistory<>(UNDO_LIMIT);
     private static List<UndoAction> openBatch = null;
 
     private List<KeybindGroups.Group> groups = List.of();
@@ -284,7 +294,7 @@ public class KeybindOverviewScreen extends Screen {
         addRenderableWidget(hideUnboundButton);
         undoButton = Ui.button(font, undoLabel(), "gui.keybindoverview.tooltip.undo",
                 actions.rects().get(2).x(), actions.rects().get(2).y(), actions.rects().get(2).width(), Ui.BTN_H, b -> performUndo());
-        undoButton.active = !UNDO_STACK.isEmpty();
+        updateUndoButton();
         addRenderableWidget(undoButton);
         addRenderableWidget(Ui.button(font, actionLabels.get(3), "gui.keybindoverview.tooltip.export",
                 actions.rects().get(3).x(), actions.rects().get(3).y(), actions.rects().get(3).width(), Ui.BTN_H, b -> exportSnapshot()));
@@ -596,12 +606,8 @@ public class KeybindOverviewScreen extends Screen {
             badge = "*";
             badgeColor = Ui.MODIFIED;
         }
-        int nameColor = Ui.TEXT;
-        if (e.id().equals(flashId) && Util.getMillis() < flashUntil) {
-            nameColor = 0xFFFFFF66; // freshly regrouped entry
-        }
         KeybindListWidget.BindRow row = new KeybindListWidget.BindRow(
-                e.display(), e.keyText(), nameColor, keyColor, rowWidth,
+                e.display(), e.keyText(), keyColor, rowWidth,
                 e.canRebind() ? v -> startCapture(e) : v -> showReadOnlyHint(), badge, badgeColor);
         row.setChipEdge(chipEdge);
         row.setRowId(e.id());
@@ -678,24 +684,36 @@ public class KeybindOverviewScreen extends Screen {
 
     // ------------------------------------------------------------------ undo
 
-    void recordUndo(KeybindGroups.BindEntry e) {
-        UndoAction action;
+    private UndoAction undoSnapshot(KeybindGroups.BindEntry e) {
         if (e.source() != null) {
-            action = new UndoAction(e.source(), e.source().saveString(), null, null);
-        } else if (e.liveHotkey() != null) {
-            action = new UndoAction(null, null, e.liveHotkey(),
-                    MalilibCompat.getHotkeyStringValue(e.liveHotkey()));
-        } else {
-            return;
+            return new UndoAction(e.source(), e.source().saveString(),
+                    AmecsCompat.readBoundModifiers(e.source()), null, null);
         }
+        if (e.liveHotkey() != null) {
+            return new UndoAction(null, null, null, e.liveHotkey(),
+                    MalilibCompat.getHotkeyStringValue(e.liveHotkey()));
+        }
+        return null;
+    }
+
+    void recordUndo(KeybindGroups.BindEntry e) {
+        recordUndoSnapshot(undoSnapshot(e));
+    }
+
+    private void recordUndoSnapshot(UndoAction action) {
+        if (action == null) return;
         if (openBatch != null) openBatch.add(action);
         else pushUndo(List.of(action));
+        updateUndoButton();
     }
 
     private static void pushUndo(List<UndoAction> batch) {
-        if (batch.isEmpty()) return;
-        UNDO_STACK.push(batch);
-        while (UNDO_STACK.size() > UNDO_LIMIT) UNDO_STACK.removeLast();
+        if (!batch.isEmpty()) UNDO_STACK.push(new UndoBatch(List.copyOf(batch), null));
+    }
+
+    /** Records a successful catalog save as one chronological undo step. */
+    public static void recordCatalogUndo(String id, CoexistenceCatalogs.Catalog before, boolean beforePersonal) {
+        UNDO_STACK.push(new UndoBatch(List.of(), new CatalogUndo(id, before, beforePersonal)));
     }
 
     void beginUndoBatch() {
@@ -706,19 +724,31 @@ public class KeybindOverviewScreen extends Screen {
         List<UndoAction> batch = openBatch;
         openBatch = null;
         if (batch != null) pushUndo(batch);
+        updateUndoButton();
+    }
+
+    private void updateUndoButton() {
+        if (undoButton != null) {
+            undoButton.active = UNDO_STACK.canUndo();
+            undoButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text(
+                    !UNDO_STACK.canUndo() ? "gui.keybindoverview.tooltip.undo_empty"
+                            : "gui.keybindoverview.tooltip.undo_ready")));
+        }
     }
 
     private void performUndo() {
-        if (UNDO_STACK.isEmpty()) return;
-        List<UndoAction> batch = UNDO_STACK.pop();
+        if (!UNDO_STACK.canUndo()) return;
+        UndoBatch batch = UNDO_STACK.pop();
+        List<UndoAction> bindings = batch.bindings();
         boolean vanillaTouched = false;
         boolean failed = false;
         // revert in reverse so overlapping changes unwind correctly
-        for (int i = batch.size() - 1; i >= 0; i--) {
-            UndoAction act = batch.get(i);
+        for (int i = bindings.size() - 1; i >= 0; i--) {
+            UndoAction act = bindings.get(i);
             try {
                 if (act.vanilla() != null) {
                     act.vanilla().setKey(InputConstants.getKey(act.oldVanillaKey()));
+                    if (!AmecsCompat.restoreBoundModifiers(act.vanilla(), act.oldAmecs())) failed = true;
                     vanillaTouched = true;
                 } else if (act.malilib() != null) {
                     if (!MalilibCompat.setHotkeyStringValue(act.malilib(), act.oldMalilibStr())) failed = true;
@@ -727,6 +757,7 @@ public class KeybindOverviewScreen extends Screen {
                 failed = true;
             }
         }
+        if (batch.catalog() != null && !batch.catalog().restore()) failed = true;
         if (vanillaTouched) {
             try {
                 KeyMapping.resetMapping();
@@ -735,8 +766,9 @@ public class KeybindOverviewScreen extends Screen {
                 // best effort
             }
         }
-        if (undoButton != null) undoButton.active = !UNDO_STACK.isEmpty();
-        refreshModel();
+        updateUndoButton();
+        if (batch.catalog() != null) refreshCoexistence();
+        else refreshModel();
         if (failed) fail("gui.keybindoverview.undo_failed");
         else toast("gui.keybindoverview.undo_done", batch.size());
     }
@@ -817,7 +849,7 @@ public class KeybindOverviewScreen extends Screen {
             cancelCapture();
             return;
         }
-        recordUndo(e);
+        UndoAction undo = undoSnapshot(e);
         boolean ok = true;
         if (e.source() != null) {
             KeyMapping km = e.source();
@@ -828,6 +860,7 @@ public class KeybindOverviewScreen extends Screen {
         } else if (e.liveHotkey() != null && rawCode >= 0) {
             ok = MalilibCompat.rebindLive(e.liveHotkey(), rawCode);
         }
+        if (ok) recordUndoSnapshot(undo);
         String id = e.id();
         refreshModel();
         KeybindGroups.BindEntry now = findById(id);
@@ -846,10 +879,11 @@ public class KeybindOverviewScreen extends Screen {
                 && InputConstants.Type.KEYSYM.getOrCreate(codes.get(0)).getName().equals(e.saveKey())) {
             return; // same single key - nothing to undo
         }
-        recordUndo(e);
+        UndoAction undo = undoSnapshot(e);
         int[] arr = new int[codes.size()];
         for (int i = 0; i < codes.size(); i++) arr[i] = codes.get(i);
         boolean ok = MalilibCompat.rebindLiveCombo(e.liveHotkey(), arr);
+        if (ok) recordUndoSnapshot(undo);
         refreshModel();
         if (ok) toast("gui.keybindoverview.rebind_done", e.display());
         else fail("gui.keybindoverview.rebind_failed", e.display());
@@ -887,7 +921,7 @@ public class KeybindOverviewScreen extends Screen {
             cancelCapture();
             return;
         }
-        recordUndo(e);
+        UndoAction undo = undoSnapshot(e);
         boolean ok = true;
         if (e.source() != null) {
             e.source().setKey(e.source().getDefaultKey());
@@ -896,13 +930,14 @@ public class KeybindOverviewScreen extends Screen {
         } else if (e.liveHotkey() != null) {
             ok = MalilibCompat.restoreDefaultLive(e.liveHotkey());
         }
+        if (ok) recordUndoSnapshot(undo);
         refreshModel();
         if (ok) toast("gui.keybindoverview.reset_done", e.display());
         else fail("gui.keybindoverview.reset_failed", e.display());
     }
 
     private void unbind(KeybindGroups.BindEntry e) {
-        recordUndo(e);
+        UndoAction undo = undoSnapshot(e);
         boolean ok = true;
         if (e.source() != null) {
             e.source().setKey(InputConstants.UNKNOWN);
@@ -913,6 +948,7 @@ public class KeybindOverviewScreen extends Screen {
         }
         // Keep the row on screen even while "hide unbound" is on.
         SessionState.forceShow.add(e.id());
+        if (ok) recordUndoSnapshot(undo);
         refreshModel();
         if (!ok) fail("gui.keybindoverview.unbind_failed", e.display());
         else toast("gui.keybindoverview.unbind_done", e.display());

@@ -38,6 +38,8 @@ public final class CatalogScreen extends Screen {
         this.parent = parent;
     }
 
+    KeybindOverviewScreen undoOwner() { return parent.undoOwner(); }
+
     @Override
     protected void init() {
         views = CoexistenceCatalogStore.views();
@@ -82,6 +84,8 @@ public final class CatalogScreen extends Screen {
         return switch (key) {
             case "catalog_toggle" -> ModLanguage.text(view != null && view.valid() && view.catalog().enabled()
                     ? "gui.keybindoverview.catalog_disable" : "gui.keybindoverview.catalog_enable");
+            case "catalog_edit" -> ModLanguage.text(view != null && view.legacy()
+                    ? "gui.keybindoverview.catalog_migrate" : "gui.keybindoverview.catalog_edit");
             case "catalog_archive" -> ModLanguage.text(view != null && view.builtIn()
                     ? "gui.keybindoverview.catalog_restore" : "gui.keybindoverview.catalog_delete");
             default -> ModLanguage.text("gui.keybindoverview." + key);
@@ -95,12 +99,17 @@ public final class CatalogScreen extends Screen {
     private void updateButtons() {
         CoexistenceCatalogs.View view = selected();
         boolean valid = view != null && view.valid();
-        if (editButton != null) editButton.active = valid;
+        if (editButton != null) editButton.active = valid || view != null && view.legacy();
         if (toggleButton != null) toggleButton.active = valid;
         if (exportButton != null) exportButton.active = valid;
         if (archiveButton != null) archiveButton.active = view != null && view.file() != null;
         if (toggleButton != null) toggleButton.setMessage(operationLabel("catalog_toggle"));
         if (archiveButton != null) archiveButton.setMessage(operationLabel("catalog_archive"));
+        if (editButton != null) {
+            editButton.setMessage(operationLabel("catalog_edit"));
+            Ui.tooltip(editButton, selected() != null && selected().legacy()
+                    ? "gui.keybindoverview.tooltip.catalog_migrate" : "gui.keybindoverview.tooltip.catalog_edit");
+        }
     }
 
     private void addCatalog() {
@@ -111,7 +120,17 @@ public final class CatalogScreen extends Screen {
 
     private void editSelected() {
         CoexistenceCatalogs.View view = selected();
-        if (view != null && view.valid()) minecraft.setScreen(new CatalogEditScreen(this, view.catalog(), false));
+        if (view == null) return;
+        if (view.valid()) {
+            minecraft.setScreen(new CatalogEditScreen(this, view.catalog(), false));
+        } else if (view.legacy()) {
+            try {
+                var template = CoexistenceCatalogStore.migrationTemplate(view);
+                minecraft.setScreen(new CatalogEditScreen(this, template, true));
+            } catch (Exception e) {
+                say(ModLanguage.get("gui.keybindoverview.catalog_migration_failed", e.getMessage()), Ui.FAIL);
+            }
+        }
     }
 
     private void importCatalog() { minecraft.setScreen(new CatalogImportScreen(this)); }
@@ -253,9 +272,10 @@ public final class CatalogScreen extends Screen {
             if (index == selected) g.fill(x - 3, y, x - 1, y + ROW_H - 2, Ui.ACCENT);
             else if (hover) g.fill(x, y, x + w - 6, y + ROW_H - 2, 0x18FFFFFF);
             if (view.error() != null) {
-                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + ": " + view.error(), w - 12),
+                String detail = view.legacy() ? ModLanguage.get("gui.keybindoverview.catalog_legacy_v1") : view.error();
+                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + ": " + detail, w - 12),
                         x + 4, y + 4, Ui.FAIL, false);
-                if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(view.error())), mouseX, mouseY);
+                if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(detail)), mouseX, mouseY);
                 continue;
             }
             var catalog = view.catalog();

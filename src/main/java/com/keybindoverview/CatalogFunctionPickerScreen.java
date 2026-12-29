@@ -1,0 +1,140 @@
+package com.keybindoverview;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/** Searchable multi-select picker for concrete runtime functions, independent of their keys. */
+public final class CatalogFunctionPickerScreen extends Screen {
+    private static final int ROW_H = 28;
+    private final Screen parent;
+    private final Consumer<List<CoexistenceCatalogs.FunctionRef>> onDone;
+    private final Map<String, CoexistenceCatalogs.FunctionRef> selected = new LinkedHashMap<>();
+    private final List<Choice> all = new ArrayList<>();
+    private List<Choice> filtered = List.of();
+    private final List<ButtonFlow.Rect> rows = new ArrayList<>();
+    private EditBox search;
+    private int scroll;
+    private int listTop;
+    private int listBottom;
+
+    private record Choice(CoexistenceCatalogs.FunctionRef ref, String modName, String functionName) {}
+
+    public CatalogFunctionPickerScreen(Screen parent, List<CoexistenceCatalogs.FunctionRef> initial,
+                                       Consumer<List<CoexistenceCatalogs.FunctionRef>> onDone) {
+        super(ModLanguage.text("gui.keybindoverview.catalog_function_picker"));
+        this.parent = parent;
+        this.onDone = onDone;
+        if (initial != null) for (var ref : initial) selected.put(ref.key(), ref);
+    }
+
+    @Override
+    protected void init() {
+        int x = Ui.wideX(width);
+        int w = Ui.wideW(width);
+        all.clear();
+        for (KeybindGroups.Group group : KeybindGroups.collect(minecraft)) {
+            for (KeybindGroups.BindEntry entry : group.entries()) {
+                var ref = new CoexistenceCatalogs.FunctionRef(entry.functionModId(), entry.ruleId());
+                all.add(new Choice(ref, group.displayName(), entry.display()));
+            }
+        }
+        search = new EditBox(font, x, 30, w, Ui.BTN_H, Component.empty());
+        search.setMaxLength(128);
+        search.setHint(ModLanguage.text("gui.keybindoverview.catalog_function_search_hint"));
+        search.setResponder(value -> applyFilter());
+        Ui.tooltip(search, "gui.keybindoverview.tooltip.catalog_function_search");
+        addRenderableWidget(search);
+        List<String> keys = List.of("catalog_function_done", "cancel");
+        List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
+                ModLanguage.text("gui.keybindoverview." + k))).toList();
+        ButtonFlow.Result actions = ButtonFlow.flow(widths, x, height - Ui.BTN_H - Ui.S8,
+                w, Ui.S4, Ui.BTN_H);
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_function_done",
+                "gui.keybindoverview.tooltip.catalog_function_done", actions.rects().get(0),
+                b -> onDone.accept(List.copyOf(selected.values()))));
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.cancel",
+                "gui.keybindoverview.tooltip.cancel", actions.rects().get(1), b -> onClose()));
+        listTop = 58;
+        listBottom = Math.max(listTop + ROW_H, actions.rects().get(0).y() - 20);
+        applyFilter();
+    }
+
+    private void applyFilter() {
+        String query = search == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
+        List<Choice> matches = new ArrayList<>();
+        for (Choice choice : all) {
+            String haystack = (choice.modName() + " " + choice.functionName() + " "
+                    + choice.ref().modId() + " " + choice.ref().keybindingId()).toLowerCase(Locale.ROOT);
+            if (query.isEmpty() || haystack.contains(query)) matches.add(choice);
+        }
+        filtered = List.copyOf(matches);
+        scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
+    }
+
+    private int visible() { return Math.max(1, (listBottom - listTop) / ROW_H); }
+
+    @Override public void onClose() { minecraft.setScreen(parent); }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y())) {
+                Choice choice = filtered.get(scroll + i);
+                String key = choice.ref().key();
+                if (selected.containsKey(key)) selected.remove(key);
+                else selected.put(key, choice.ref());
+                return true;
+            }
+        }
+        return super.mouseClicked(event, doubled);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        scroll = Math.max(0, Math.min(Math.max(0, filtered.size() - visible()),
+                scroll + (scrollY > 0 ? -1 : 1)));
+        return true;
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        super.render(g, mouseX, mouseY, delta);
+        int x = Ui.wideX(width);
+        int w = Ui.wideW(width);
+        g.drawCenteredString(font, title, width / 2, 10, Ui.TEXT);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_selected", selected.size()),
+                x, listTop - 10, Ui.TEXT_DIM, false);
+        rows.clear();
+        scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
+        for (int slot = 0; slot < visible() && scroll + slot < filtered.size(); slot++) {
+            int index = scroll + slot;
+            Choice choice = filtered.get(index);
+            int y = listTop + slot * ROW_H;
+            ButtonFlow.Rect rect = new ButtonFlow.Rect(x, y, w, ROW_H - 2);
+            rows.add(rect);
+            boolean checked = selected.containsKey(choice.ref().key());
+            if (checked) g.fill(x, y, x + 3, rect.bottom(), Ui.ACCENT);
+            else if (rect.contains(mouseX, mouseY)) g.fill(x, y, x + w, rect.bottom(), 0x18FFFFFF);
+            g.drawString(font, checked ? "✓" : "+", x + 7, y + 7, checked ? Ui.OK : Ui.TEXT_DIM, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, choice.functionName(), w - 34),
+                    x + 22, y + 2, Ui.functionNameColor(), false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, choice.modName() + " · "
+                    + choice.ref().keybindingId(), w - 34), x + 22, y + 14, Ui.TEXT_DIM, false);
+            if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
+                    "gui.keybindoverview.tooltip.catalog_function_row", mouseX, mouseY);
+        }
+        if (filtered.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"),
+                x, listTop, Ui.TEXT_DIM, false);
+    }
+}

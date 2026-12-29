@@ -9,18 +9,11 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Optional reader for Amecs' official bound-modifier API.
- *
- * <p>Amecs keeps modifiers separately from {@link KeyMapping#saveString()}. Reading only that
- * string collapses Alt+I and plain I onto the same signature. The legacy API remains bundled by
- * current Amecs releases and works for every vanilla-registry mapping, including mappings created
- * by other mods. No Amecs class is linked at build time, so the mod remains optional.</p>
- */
+/** Optional Amecs access. The complete modifier state is read and restored without linking Amecs. */
 public final class AmecsCompat {
     private static final Logger LOGGER = LoggerFactory.getLogger("KeybindOverview");
 
-    /** Non-null means Amecs successfully described this mapping, even when the list is empty. */
+    /** Non-null means Amecs described this mapping, even when the list is empty. */
     public record Modifiers(List<String> extraSaveKeys) {}
 
     private AmecsCompat() {}
@@ -28,21 +21,49 @@ public final class AmecsCompat {
     public static Modifiers readBoundModifiers(KeyMapping mapping) {
         if (mapping == null || !FabricLoader.getInstance().isModLoaded("amecs")) return null;
         try {
-            Class<?> utils = Class.forName("de.siphalor.amecs.api.KeyBindingUtils");
-            Method read = utils.getMethod("getBoundModifiers", KeyMapping.class);
-            Object modifiers = read.invoke(null, mapping);
+            Object modifiers = boundModifierObject(mapping);
             if (modifiers == null) return null;
-
             List<String> extras = new ArrayList<>(3);
             addIfPressed(modifiers, "getControl", "key.keyboard.left.control", mapping.saveString(), extras);
             addIfPressed(modifiers, "getAlt", "key.keyboard.left.alt", mapping.saveString(), extras);
             addIfPressed(modifiers, "getShift", "key.keyboard.left.shift", mapping.saveString(), extras);
             return new Modifiers(List.copyOf(extras));
         } catch (Throwable t) {
-            // Fail closed: if the optional API is incompatible, retain the original vanilla-style
-            // potential warnings instead of pretending a partial chord is authoritative.
             LOGGER.debug("Unable to read Amecs modifiers for {}", mapping.getName(), t);
             return null;
+        }
+    }
+
+    /** Restores all three modifier flags on the live bound combination, including an empty set. */
+    public static boolean restoreBoundModifiers(KeyMapping mapping, Modifiers snapshot) {
+        if (mapping == null || snapshot == null) return true;
+        try {
+            Object modifiers = boundModifierObject(mapping);
+            if (modifiers == null) return false;
+            List<String> keys = snapshot.extraSaveKeys();
+            modifiers.getClass().getMethod("setControl", boolean.class).invoke(modifiers,
+                    keys.contains("key.keyboard.left.control"));
+            modifiers.getClass().getMethod("setAlt", boolean.class).invoke(modifiers,
+                    keys.contains("key.keyboard.left.alt"));
+            modifiers.getClass().getMethod("setShift", boolean.class).invoke(modifiers,
+                    keys.contains("key.keyboard.left.shift"));
+            return true;
+        } catch (Throwable t) {
+            LOGGER.warn("Unable to restore Amecs modifiers for {}", mapping.getName(), t);
+            return false;
+        }
+    }
+
+    /** New API first, legacy view second. Both expose the same getters/setters used above. */
+    private static Object boundModifierObject(KeyMapping mapping) throws Exception {
+        try {
+            Class<?> api = Class.forName("de.siphalor.amecs.key_modifiers.api.AmecsKeyModifiersApi");
+            Method read = api.getMethod("getBoundModifiers", KeyMapping.class);
+            return read.invoke(null, mapping);
+        } catch (ClassNotFoundException | NoSuchMethodException ignored) {
+            Class<?> utils = Class.forName("de.siphalor.amecs.api.KeyBindingUtils");
+            Method read = utils.getMethod("getBoundModifiers", KeyMapping.class);
+            return read.invoke(null, mapping);
         }
     }
 

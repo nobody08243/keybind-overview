@@ -57,7 +57,7 @@ public final class CatalogEditScreen extends Screen {
         for (int i = 0; i < keys.size(); i++) {
             String key = keys.get(i);
             Runnable action = switch (key) {
-                case "catalog_enabled" -> this::toggleEnabled;
+                case "catalog_enable" -> this::toggleEnabled;
                 case "catalog_group_add" -> this::addGroup;
                 case "catalog_group_edit" -> this::editGroup;
                 case "catalog_group_delete" -> this::deleteGroup;
@@ -146,13 +146,16 @@ public final class CatalogEditScreen extends Screen {
             onClose();
             return;
         }
+        CoexistenceCatalogs.View beforeView = isNew ? null : CoexistenceCatalogStore.find(originalId);
+        CoexistenceCatalogs.Catalog before = beforeView == null ? null : beforeView.catalog();
         boolean ok = isNew ? CoexistenceCatalogStore.saveNew(draft) : CoexistenceCatalogStore.saveExisting(draft);
         if (!ok) {
             parent.sayError();
             onClose();
             return;
         }
-        parent.say(ModLanguage.get("gui.keybindoverview.catalog_saved"), Ui.OK);
+        KeybindOverviewScreen.recordCatalogUndo(draft.id(), before, beforeView != null && beforeView.file() != null);
+        parent.say(ModLanguage.get("gui.keybindoverview.catalog_saved", draft.name()), Ui.OK);
         parent.refreshAfterEdit();
         minecraft.setScreen(parent);
     }
@@ -199,9 +202,9 @@ public final class CatalogEditScreen extends Screen {
             ButtonFlow.Rect rect = new ButtonFlow.Rect(x, y, w, ROW_H - 2);
             rows.add(rect);
             if (index == selected) g.fill(x - 2, y, x - 1, rect.bottom(), Ui.ACCENT);
-            g.drawString(font, KeybindOverviewScreen.clip(font, group.name() + " (" + group.mods().size() + ")", w),
+            g.drawString(font, KeybindOverviewScreen.clip(font, group.name() + " (" + group.functions().size() + ")", w),
                     x + 4, y + 2, Ui.TEXT, false);
-            g.drawString(font, KeybindOverviewScreen.clip(font, String.join(", ", group.mods()), w), x + 4, y + 13, Ui.TEXT_DIM, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, group.functions().size() + " · " + group.functions().stream().limit(2).map(f -> f.modId() + ":" + f.keybindingId()).reduce((a,b) -> a + ", " + b).orElse(""), w), x + 4, y + 13, Ui.TEXT_DIM, false);
             if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
                     "gui.keybindoverview.tooltip.catalog_group_row", mouseX, mouseY);
         }

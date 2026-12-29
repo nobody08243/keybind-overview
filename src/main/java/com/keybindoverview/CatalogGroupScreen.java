@@ -8,71 +8,70 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
-/** Edits one group. Mods can be added and removed individually without hand-editing JSON. */
+/** Edits a group of two or more specific functions, never whole mods or current key pairs. */
 public final class CatalogGroupScreen extends Screen {
-    private static final int ROW_H = 22;
+    private static final int ROW_H = 28;
     private final Screen parent;
     private final Consumer<CoexistenceCatalogs.Group> onSave;
     private final String id;
-    private final List<String> mods;
+    private List<CoexistenceCatalogs.FunctionRef> functions;
     private EditBox nameBox;
     private EditBox descriptionBox;
-    private EditBox modBox;
+    private String nameValue;
+    private String descriptionValue;
     private int selected;
     private int scroll;
     private int listTop;
     private int listBottom;
     private String error;
     private final List<ButtonFlow.Rect> rows = new ArrayList<>();
+    private Map<String, String> runtimeNames = Map.of();
 
     public CatalogGroupScreen(Screen parent, CoexistenceCatalogs.Group group,
                               Consumer<CoexistenceCatalogs.Group> onSave) {
-        super(ModLanguage.text(group == null ? "gui.keybindoverview.catalog_group_add" : "gui.keybindoverview.catalog_group_edit"));
+        super(ModLanguage.text(group == null ? "gui.keybindoverview.catalog_group_add"
+                : "gui.keybindoverview.catalog_group_edit"));
         this.parent = parent;
         this.onSave = onSave;
         this.id = group == null ? "group-" + Long.toString(System.currentTimeMillis(), 36) : group.id();
-        this.mods = new ArrayList<>(group == null ? List.of() : group.mods());
-        this.selected = 0;
-        this.pendingName = group == null ? this.id : group.name();
-        this.pendingDescription = group == null ? "" : group.description();
+        this.functions = new ArrayList<>(group == null ? List.of() : group.functions());
+        this.nameValue = group == null ? this.id : group.name();
+        this.descriptionValue = group == null ? "" : group.description();
     }
-
-    private final String pendingName;
-    private final String pendingDescription;
 
     @Override
     protected void init() {
         int x = Ui.narrowX(width);
         int w = Ui.narrowW(width);
-        nameBox = field(x, 30, w, pendingName, "catalog_group_name");
-        descriptionBox = field(x, 58, w, pendingDescription, "catalog_group_description");
-        int addW = Math.min(w, Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.catalog_mod_add")));
-        modBox = field(x, 86, Math.max(40, w - addW - Ui.S4), "", "catalog_mod_field");
-        modBox.setHint(ModLanguage.text("gui.keybindoverview.catalog_mod_hint"));
-        addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.catalog_mod_add"),
-                "gui.keybindoverview.tooltip.catalog_mod_add", x + w - addW, 86, addW, Ui.BTN_H, b -> addMod()));
+        nameBox = field(x, 30, w, nameValue, "catalog_group_name");
+        descriptionBox = field(x, 58, w, descriptionValue, "catalog_group_description");
+        List<String> selectKeys = List.of("catalog_function_select", "catalog_function_remove");
+        List<Integer> selectWidths = selectKeys.stream().map(k -> Ui.measuredWidth(font,
+                ModLanguage.text("gui.keybindoverview." + k))).toList();
+        ButtonFlow.Result selectFlow = ButtonFlow.flow(selectWidths, x, 86, w, Ui.S4, Ui.BTN_H);
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_function_select",
+                "gui.keybindoverview.tooltip.catalog_function_select", selectFlow.rects().get(0), b -> selectFunctions()));
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_function_remove",
+                "gui.keybindoverview.tooltip.catalog_function_remove", selectFlow.rects().get(1), b -> removeFunction()));
 
-        List<String> keys = List.of("catalog_mod_remove", "save", "cancel");
+        List<String> keys = List.of("save", "cancel");
         List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
                 ModLanguage.text("gui.keybindoverview." + k))).toList();
         ButtonFlow.Result measured = ButtonFlow.flow(widths, 0, 0, w, Ui.S4, Ui.BTN_H);
-        int actionY = Math.max(140, height - measured.bottom() - Ui.S8);
+        int actionY = Math.max(164, height - measured.bottom() - Ui.S8);
         ButtonFlow.Result actions = ButtonFlow.flow(widths, x, actionY, w, Ui.S4, Ui.BTN_H);
-        for (int i = 0; i < keys.size(); i++) {
-            String key = keys.get(i);
-            Runnable action = switch (key) {
-                case "catalog_mod_remove" -> this::removeMod;
-                case "save" -> this::save;
-                default -> this::onClose;
-            };
-            addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview." + key,
-                    "gui.keybindoverview.tooltip." + key, actions.rects().get(i), b -> action.run()));
-        }
-        listTop = 118;
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.save",
+                "gui.keybindoverview.tooltip.save", actions.rects().get(0), b -> save()));
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.cancel",
+                "gui.keybindoverview.tooltip.cancel", actions.rects().get(1), b -> onClose()));
+        listTop = selectFlow.bottom() + 14;
         listBottom = Math.max(listTop + ROW_H, actionY - Ui.S8);
+        runtimeNames = runtimeNames();
     }
 
     private EditBox field(int x, int y, int w, String value, String key) {
@@ -85,34 +84,47 @@ public final class CatalogGroupScreen extends Screen {
         return box;
     }
 
-    private void addMod() {
-        String value = CoexistenceCatalogs.normalizeModId(modBox.getValue());
-        if (!CoexistenceCatalogs.validId(value)) {
-            error = ModLanguage.get("gui.keybindoverview.catalog_invalid_mod", value);
-            return;
+    private Map<String, String> runtimeNames() {
+        Map<String, String> out = new HashMap<>();
+        for (KeybindGroups.Group group : KeybindGroups.collect(minecraft)) {
+            for (KeybindGroups.BindEntry entry : group.entries()) {
+                var ref = new CoexistenceCatalogs.FunctionRef(entry.functionModId(), entry.ruleId());
+                out.put(ref.key(), group.displayName() + " · " + entry.display());
+            }
         }
-        if (!mods.contains(value)) mods.add(value);
-        selected = mods.indexOf(value);
-        modBox.setValue("");
+        return out;
+    }
+
+    private void selectFunctions() {
+        nameValue = nameBox.getValue();
+        descriptionValue = descriptionBox.getValue();
+        minecraft.setScreen(new CatalogFunctionPickerScreen(this, functions, refs -> {
+            functions = new ArrayList<>(refs);
+            selected = Math.max(0, Math.min(selected, functions.size() - 1));
+            minecraft.setScreen(this);
+        }));
+    }
+
+    private void removeFunction() {
+        if (functions.isEmpty()) return;
+        functions.remove(selected);
+        selected = Math.max(0, Math.min(selected, functions.size() - 1));
         error = null;
     }
 
-    private void removeMod() {
-        if (mods.isEmpty()) return;
-        mods.remove(selected);
-        selected = Math.max(0, Math.min(selected, mods.size() - 1));
-    }
-
     private void save() {
-        if (nameBox.getValue().isBlank()) {
+        nameValue = nameBox.getValue().trim();
+        descriptionValue = descriptionBox.getValue().trim();
+        var group = new CoexistenceCatalogs.Group(id, nameValue, descriptionValue, functions);
+        if (nameValue.isBlank() || group.functions().size() < 2
+                || group.functions().stream().anyMatch(f -> !f.valid())) {
             error = ModLanguage.get("gui.keybindoverview.catalog_invalid_group");
             return;
         }
-        onSave.accept(new CoexistenceCatalogs.Group(id, nameBox.getValue(), descriptionBox.getValue(), mods));
+        onSave.accept(group);
     }
 
-    @Override
-    public void onClose() { minecraft.setScreen(parent); }
+    @Override public void onClose() { minecraft.setScreen(parent); }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
@@ -128,7 +140,7 @@ public final class CatalogGroupScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         int visible = Math.max(1, (listBottom - listTop) / ROW_H);
-        scroll = Math.max(0, Math.min(Math.max(0, mods.size() - visible), scroll + (scrollY > 0 ? -1 : 1)));
+        scroll = Math.max(0, Math.min(Math.max(0, functions.size() - visible), scroll + (scrollY > 0 ? -1 : 1)));
         return true;
     }
 
@@ -140,20 +152,29 @@ public final class CatalogGroupScreen extends Screen {
         g.drawCenteredString(font, title, width / 2, 10, Ui.TEXT);
         g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_name"), x, 20, Ui.TEXT_DIM, false);
         g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_description"), x, 48, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_mod_list"), x, 108, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_list", functions.size()),
+                x, listTop - 11, Ui.TEXT_DIM, false);
         rows.clear();
         int visible = Math.max(1, (listBottom - listTop) / ROW_H);
-        scroll = Math.max(0, Math.min(Math.max(0, mods.size() - visible), scroll));
-        for (int slot = 0; slot < visible && scroll + slot < mods.size(); slot++) {
+        scroll = Math.max(0, Math.min(Math.max(0, functions.size() - visible), scroll));
+        for (int slot = 0; slot < visible && scroll + slot < functions.size(); slot++) {
             int index = scroll + slot;
+            var function = functions.get(index);
             int y = listTop + slot * ROW_H;
             ButtonFlow.Rect rect = new ButtonFlow.Rect(x, y, w, ROW_H - 2);
             rows.add(rect);
-            if (index == selected) g.fill(x, y, x + w, rect.bottom(), 0x20FFFFFF);
-            g.drawString(font, mods.get(index), x + 4, y + 5, Ui.TEXT, false);
+            if (index == selected) g.fill(x, y, x + 3, rect.bottom(), Ui.ACCENT);
+            String runtime = runtimeNames.get(function.key());
+            String heading = runtime == null ? ModLanguage.get("gui.keybindoverview.catalog_function_missing",
+                    function.modId()) : runtime;
+            g.drawString(font, KeybindOverviewScreen.clip(font, heading, w - 8), x + 6, y + 2,
+                    runtime == null ? Ui.WARN : Ui.functionNameColor(), false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, function.keybindingId(), w - 8),
+                    x + 6, y + 14, Ui.TEXT_DIM, false);
             if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
-                    "gui.keybindoverview.tooltip.catalog_mod_row", mouseX, mouseY);
+                    "gui.keybindoverview.tooltip.catalog_function_selected_row", mouseX, mouseY);
         }
-        if (error != null) g.drawString(font, KeybindOverviewScreen.clip(font, error, w), x, listBottom + 2, Ui.FAIL, false);
+        if (error != null) g.drawString(font, KeybindOverviewScreen.clip(font, error, w), x,
+                Math.min(height - 10, listBottom + 2), Ui.FAIL, false);
     }
 }

@@ -4,7 +4,6 @@ import com.mojang.logging.LogUtils;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 
-import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
@@ -13,21 +12,14 @@ import java.util.Set;
 /** Runtime gateway. All parsing and filesystem behavior lives in the testable repository. */
 public final class CoexistenceCatalogStore {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final String EXAMPLE = "/assets/keybindoverview/coexistence-catalog-example.json";
     private static CoexistenceCatalogRepository repository;
 
     private CoexistenceCatalogStore() {}
 
     public static synchronized void load() {
-        List<CoexistenceCatalogs.Catalog> builtIns = List.of();
-        try (InputStream in = CoexistenceCatalogStore.class.getResourceAsStream(EXAMPLE)) {
-            if (in != null) builtIns = List.of(CoexistenceCatalogs.parse(new String(in.readAllBytes(),
-                    java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            LOGGER.error("Invalid packaged coexistence catalog example", e);
-        }
+        // The packaged JSON is documentation only. New installs have no built-in coexistence groups.
         repository = new CoexistenceCatalogRepository(
-                FabricLoader.getInstance().getConfigDir().resolve("keybind-overview"), builtIns);
+                FabricLoader.getInstance().getConfigDir().resolve("keybind-overview"), List.of());
         repository.load();
         for (CoexistenceCatalogs.View view : repository.views()) {
             if (view.error() != null) LOGGER.warn("Coexistence catalog ignored: {}", view.error());
@@ -47,6 +39,8 @@ public final class CoexistenceCatalogStore {
     public static String lastError() { return repo().lastError(); }
     public static String lastErrorDetail() { return repo().lastErrorDetail(); }
     public static int errorCount() { return repo().errorCount(); }
+    public static CoexistenceCatalogs.Catalog migrationTemplate(CoexistenceCatalogs.View view)
+            throws CoexistenceCatalogs.SchemaException, java.io.IOException { return repo().migrationTemplate(view); }
     public static boolean saveNew(CoexistenceCatalogs.Catalog value) { return repo().saveNew(value); }
     public static boolean saveExisting(CoexistenceCatalogs.Catalog value) { return repo().saveExisting(value); }
     public static boolean setEnabled(String id, boolean enabled) { return repo().setEnabled(id, enabled); }

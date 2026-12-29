@@ -18,15 +18,21 @@ public final class CoexistenceFilter {
 
     /** signature is the existing order-independent combo signature. */
     public record Binding(String id, String groupKey, List<String> keys,
-                          String signature, boolean vanilla, boolean modifierAware) {
+                          String signature, boolean vanilla, boolean modifierAware, String modId) {
+        public Binding(String id, String groupKey, List<String> keys,
+                       String signature, boolean vanilla, boolean modifierAware) {
+            this(id, groupKey, keys, signature, vanilla, modifierAware, groupKey);
+        }
+
         public Binding(String id, String groupKey, List<String> keys,
                        String signature, boolean vanilla) {
-            this(id, groupKey, keys, signature, vanilla, false);
+            this(id, groupKey, keys, signature, vanilla, false, groupKey);
         }
 
         public Binding {
             keys = keys == null ? List.of() : List.copyOf(keys);
             signature = signature == null ? "" : signature;
+            modId = modId == null ? groupKey : modId;
         }
 
         boolean bound() {

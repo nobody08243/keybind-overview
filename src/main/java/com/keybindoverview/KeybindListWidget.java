@@ -324,7 +324,6 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
     public static class BindRow extends Row {
         private final String nameText;
         private final String keyText;
-        private final int nameColor;
         private final int keyColor;
         private final int rowWidth;
         private final Consumer<Void> onClick;
@@ -335,16 +334,15 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
         private String rawName = "";
         private String ruleId = "";
 
-        public BindRow(String nameText, String keyText, int nameColor, int keyColor, int rowWidth,
+        public BindRow(String nameText, String keyText, int keyColor, int rowWidth,
                        Consumer<Void> onClick) {
-            this(nameText, keyText, nameColor, keyColor, rowWidth, onClick, null, 0);
+            this(nameText, keyText, keyColor, rowWidth, onClick, null, 0);
         }
 
-        public BindRow(String nameText, String keyText, int nameColor, int keyColor, int rowWidth,
+        public BindRow(String nameText, String keyText, int keyColor, int rowWidth,
                        Consumer<Void> onClick, String badge, int badgeColor) {
             this.nameText = nameText;
             this.keyText = keyText;
-            this.nameColor = nameColor;
             this.keyColor = keyColor;
             this.rowWidth = rowWidth;
             this.onClick = onClick;
@@ -428,7 +426,7 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             int leaderColor = Anim.alpha(0xFF3B3F52, a);
             int edge = Anim.alpha(Ui.mix(chipEdge, Ui.ACCENT, hover * 0.35f), a);
             int keyCol = Anim.alpha(keyColor, a);
-            int displayNameColor = Anim.alpha(Ui.mix(nameColor, Ui.TEXT, hover * 0.18f), a);
+            int displayNameColor = Anim.alpha(Ui.functionNameColor(), a);
 
             if (rtl) {
                 int chipX = x + Ui.S8;

@@ -1,18 +1,24 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "example-disabled",
-  "name": "Example catalog (disabled)",
+  "name": "Example function catalog (disabled)",
   "author": "Keybind Overview",
-  "description": "Format example only. These placeholder mod IDs do not describe real coexistence behavior.",
+  "description": "Format documentation only. Placeholder functions make no coexistence claim.",
   "enabled": false,
   "groups": [
     {
       "id": "example-group",
-      "name": "Example group, not a verified rule",
-      "description": "Replace the placeholders with real mod IDs only after verifying that their keybindings can coexist.",
-      "mods": [
-        "example.mod.one",
-        "example.mod.two"
+      "name": "Example function group",
+      "description": "Replace both placeholders with real functions selected in the editor.",
+      "functions": [
+        {
+          "modId": "example.mod.one",
+          "keybindingId": "example:first_function"
+        },
+        {
+          "modId": "example.mod.two",
+          "keybindingId": "example:second_function"
+        }
       ]
     }
   ]
