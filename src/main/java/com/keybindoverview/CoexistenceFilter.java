@@ -18,7 +18,12 @@ public final class CoexistenceFilter {
 
     /** signature is the existing order-independent combo signature. */
     public record Binding(String id, String groupKey, List<String> keys,
-                          String signature, boolean vanilla) {
+                          String signature, boolean vanilla, boolean modifierAware) {
+        public Binding(String id, String groupKey, List<String> keys,
+                       String signature, boolean vanilla) {
+            this(id, groupKey, keys, signature, vanilla, false);
+        }
+
         public Binding {
             keys = keys == null ? List.of() : List.copyOf(keys);
             signature = signature == null ? "" : signature;
@@ -73,6 +78,10 @@ public final class CoexistenceFilter {
                     Binding a = bucket.get(i);
                     Binding b = bucket.get(j);
                     if (a.signature().equals(b.signature())) continue;
+                    if (a.modifierAware() || b.modifierAware()) {
+                        // Amecs compares the complete chord, not a shared primary key/modifier.
+                        continue;
+                    }
                     boolean sameGroup = a.groupKey().equals(b.groupKey());
                     if (!sameGroup && modifier && !a.vanilla() && !b.vanilla()) continue;
                     put(out, a, b, sameGroup ? Level.SOFT : Level.POTENTIAL);

@@ -30,9 +30,10 @@ public class KeybindKeyboardScreen extends Screen {
 
     private static final int TOOLBAR_H = 74;
     /** Radial stagger: keys further from the centre start later, so the board blooms outward. */
-    private static final long KEY_STAGGER_MS = 180;
-    private static final long KEY_ANIM_MS = 220;
-    private static final long KEY_ANIM_TOTAL_MS = KEY_STAGGER_MS + KEY_ANIM_MS + 40;
+    private static final long KEY_STAGGER_MS = KeyboardLayoutMath.entranceTime(180);
+    private static final long KEY_ANIM_MS = KeyboardLayoutMath.entranceTime(220);
+    private static final long KEY_ANIM_TOTAL_MS = KEY_STAGGER_MS + KEY_ANIM_MS
+            + KeyboardLayoutMath.entranceTime(40);
     private static final long MOUSE_DELAY_MS = 160;
     private static final long LEGEND_DELAY_MS = 200;
 
@@ -651,12 +652,14 @@ public class KeybindKeyboardScreen extends Screen {
             int y = kbY + ri * rowH;
             double ux = 0;
             for (KeybindLayout.Key k : rows.get(ri)) {
-                int px = (int) (x0 + ux * u);
-                int kw = Math.max(4, (int) (k.widthUnits() * u) - 2);
-                int kh = Math.max(4, (int) (k.heightUnits() * rowH) - 2);
+                KeyboardLayoutMath.Rect rect = KeyboardLayoutMath.keyRect(
+                        x0, kbY, u, rowH, ri, ux, k);
+                int px = rect.x0();
+                int kw = rect.x1() - rect.x0();
+                int kh = rect.y1() - rect.y0();
                 ux += k.widthUnits();
                 if (k.isSpacer()) continue;
-                keyRects.add(new KeyRect(px, y, px + kw, y + kh, k.saveKey()));
+                keyRects.add(new KeyRect(rect.x0(), rect.y0(), rect.x1(), rect.y1(), k.saveKey()));
 
                 List<Light> ls = lightsByKey.get(k.saveKey());
                 boolean hasLights = ls != null && !ls.isEmpty();
@@ -796,7 +799,7 @@ public class KeybindKeyboardScreen extends Screen {
                 if (scale < 0.9999f || scale > 1.0001f || Math.abs(lift) > 0.01f) {
                     g.pose().popMatrix();
                 }
-                if (hasLights && (hovered || isFocus)) tooltip = formatTooltip(ls);
+                if (hovered || isFocus) tooltip = formatKeyTooltip(k.saveKey(), ls);
             }
         }
     }
@@ -965,8 +968,9 @@ public class KeybindKeyboardScreen extends Screen {
             if (hovered) {
                 String sideLabel = mouseSideLabel(p.saveKey());
                 String keyLabel = sideLabel != null ? sideLabel : KeybindGroups.keyDisplay(p.saveKey());
-                tooltip = keyLabel + "\n" + (hasLights ? formatTooltip(ls)
-                        : ModLanguage.get("gui.keybindoverview.unbound"));
+                tooltip = KeyTooltip.forKey(keyLabel, hasLights ? formatTooltip(ls) : "",
+                        ModLanguage.get("gui.keybindoverview.tooltip_key_unbound"),
+                        ModLanguage.get("gui.keybindoverview.tooltip_key_click"));
             }
         }
     }
@@ -1027,6 +1031,13 @@ public class KeybindKeyboardScreen extends Screen {
         }
     }
 
+    private String formatKeyTooltip(String saveKey, List<Light> lights) {
+        String details = lights == null || lights.isEmpty() ? "" : formatTooltip(lights);
+        return KeyTooltip.forKey(KeybindGroups.keyDisplay(saveKey), details,
+                ModLanguage.get("gui.keybindoverview.tooltip_key_unbound"),
+                ModLanguage.get("gui.keybindoverview.tooltip_key_click"));
+    }
+
     private String formatTooltip(List<Light> ls) {
         StringBuilder sb = new StringBuilder();
         int limit = Math.min(ls.size(), 8);
@@ -1038,6 +1049,11 @@ public class KeybindKeyboardScreen extends Screen {
             // Not colour-only: conflicting rows are marked in text too.
             sb.append(l.conflict() ? "! " : "  ");
             sb.append('[').append(modName).append("] ").append(l.display()).append(" : ").append(l.keyText());
+            String description = l.entry().description();
+            if (description != null && !description.isBlank()) {
+                String oneLine = description.replaceAll("\\s+", " ").trim();
+                sb.append("\n    ").append(clip(this.font, oneLine, Math.min(360, this.width - 32)));
+            }
         }
         if (ls.size() > limit) {
             sb.append("\n+").append(ls.size() - limit).append(" ")

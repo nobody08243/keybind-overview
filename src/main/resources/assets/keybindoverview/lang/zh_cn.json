@@ -151,6 +151,8 @@
 	"gui.keybindoverview.coexistence_origin_user": "自定义",
 	"gui.keybindoverview.coexistence_state_enabled": "已启用",
 	"gui.keybindoverview.coexistence_state_disabled": "已禁用",
+	"gui.keybindoverview.tooltip_key_unbound": "此键当前没有绑定。",
+	"gui.keybindoverview.tooltip_key_click": "点击查看绑定到此键的功能。",
 	"gui.keybindoverview.mouse_back": "后退",
 	"gui.keybindoverview.mouse_forward": "前进"
 }

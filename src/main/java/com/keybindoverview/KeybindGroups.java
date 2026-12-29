@@ -80,7 +80,17 @@ public final class KeybindGroups {
     public record BindEntry(String display, String rawName, String id, String ruleId, String keyText,
                             String saveKey, List<String> extraKeys, boolean unbound, ConflictLevel conflict,
                             int conflictCount, Boolean isDefault,
-                            KeyMapping source, Object liveHotkey, String weakName) {
+                            KeyMapping source, Object liveHotkey, String weakName,
+                            String description, boolean modifierAware) {
+
+        /** Source-compatible constructor for callers that do not have optional metadata. */
+        public BindEntry(String display, String rawName, String id, String ruleId, String keyText,
+                         String saveKey, List<String> extraKeys, boolean unbound, ConflictLevel conflict,
+                         int conflictCount, Boolean isDefault, KeyMapping source, Object liveHotkey,
+                         String weakName) {
+            this(display, rawName, id, ruleId, keyText, saveKey, extraKeys, unbound, conflict,
+                    conflictCount, isDefault, source, liveHotkey, weakName, "", false);
+        }
 
         /** Red-level conflict: something else really does fire on the same key press. */
         public boolean hasConflict() {
@@ -115,6 +125,7 @@ public final class KeybindGroups {
      *  too expensive to redo on every resize or filter change. */
     private static volatile List<Group> cache;
     private static volatile Map<String, ModContainer> containerCache;
+    private static volatile String cacheLanguage;
     private static volatile int lastHiddenCoexistencePairs;
 
     public static int hiddenCoexistencePairs() {
@@ -189,6 +200,9 @@ public final class KeybindGroups {
         int sigCount = 1;
         String sig = "";
         String weakName = "";
+        String description = "";
+        /** Amecs successfully supplied the complete modifier state for this mapping. */
+        boolean modifierAware;
         /** id before de-duplication - the stable key for a user regroup override */
         String baseId = "";
 
@@ -211,10 +225,12 @@ public final class KeybindGroups {
 
     /** Full model, ordered: Minecraft, mods a-z, Command Keys adapter last. */
     public static List<Group> collect(Minecraft mc) {
+        String language = ModLanguage.currentId();
         List<Group> local = cache;
-        if (local != null) return local;
+        if (local != null && language.equals(cacheLanguage)) return local;
         List<Group> built = build(mc);
         cache = built;
+        cacheLanguage = language;
         return built;
     }
 
@@ -242,6 +258,11 @@ public final class KeybindGroups {
                     ? ModLanguage.get("gui.keybindoverview.unbound")
                     : km.getTranslatedKeyMessage().getString();
             r.saveKey = km.saveString();
+            AmecsCompat.Modifiers amecs = AmecsCompat.readBoundModifiers(km);
+            r.modifierAware = amecs != null;
+            r.extras = amecs == null ? List.of() : amecs.extraSaveKeys();
+            r.description = ModLanguage.optional(km.getName() + ".desc");
+            if (r.description.isEmpty()) r.description = ModLanguage.optional(km.getName() + ".description");
             r.unbound = km.isUnbound();
             r.isDefault = km.isDefault();
             r.source = km;
@@ -259,7 +280,8 @@ public final class KeybindGroups {
             String entryOverride = KeybindColors.groupOverride(r.baseId);
             if (entryOverride != null && !entryOverride.isBlank()) r.groupKey = entryOverride;
             r.rawName = h.configName();
-            r.display = h.configName();
+            r.display = h.displayName();
+            r.description = h.description();
             // Category matters: two hotkeys of the same mod can share a config name.
             r.id = uniqueId(usedIds, r.baseId);
             r.keyText = h.unbound()
@@ -326,7 +348,7 @@ public final class KeybindGroups {
             byGroup.computeIfAbsent(r.groupKey, k -> new ArrayList<>()).add(new BindEntry(
                     r.display, r.rawName, r.id, r.ruleId, r.keyText, r.saveKey, r.extras,
                     r.unbound, r.level, r.sigCount, r.isDefault, r.source, r.liveHotkey,
-                    r.weakName));
+                    r.weakName, r.description, r.modifierAware));
         }
 
         // 4) assemble: Minecraft first, then mods alphabetically (CommandKeys merged in one group)
@@ -379,7 +401,7 @@ public final class KeybindGroups {
         for (Raw r : raws) {
             String signature = r.unbound ? "" : comboSignature(r.saveKey, r.extras);
             bindings.add(new CoexistenceFilter.Binding(
-                    r.ruleId, r.groupKey, r.keySet(), signature, r.source != null));
+                    r.ruleId, r.groupKey, r.keySet(), signature, r.source != null, r.modifierAware));
         }
         CoexistenceFilter.Result filtered = CoexistenceFilter.apply(bindings, CoexistenceStore.confirmedPairs());
         for (Raw r : raws) {
@@ -438,6 +460,11 @@ public final class KeybindGroups {
                 for (int j = i + 1; j < bucket.size(); j++) {
                     Raw b = bucket.get(j);
                     if (a.sig.equals(b.sig)) continue; // already handled above
+                    if (a.modifierAware || b.modifierAware) {
+                        // Amecs matches the complete chord. Different chords sharing either a main
+                        // key or only a modifier (Alt+I / I, Alt+I / Ctrl+I) are not collisions.
+                        continue;
+                    }
                     boolean sameGroup = a.groupKey.equals(b.groupKey);
                     if (!sameGroup && sharedKeyIsModifier && a.source == null && b.source == null) {
                         // Two combos that merely both use Ctrl are not a collision.

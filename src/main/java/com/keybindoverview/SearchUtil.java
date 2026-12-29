@@ -8,6 +8,7 @@ import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.BufferedReader;
+import java.text.Normalizer;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -459,9 +460,31 @@ public final class SearchUtil {
         return matchQuality(query, entryHaystacks(e, g));
     }
 
-    /** True when every token of the query matches the group name / id. */
+    /**
+     * Mod-Menu-style identity search: case-insensitive substrings on the complete display name
+     * and mod id, with spaces/hyphens/underscores normalized. The token fallback also permits
+     * terms to match different fields and retains the existing pinyin support.
+     */
     public static boolean matchesGroup(String query, KeybindGroups.Group g) {
-        if (tokens(query).isEmpty()) return false;
+        if (g == null || tokens(query).isEmpty()) return false;
+        String compactQuery = normalizeModName(query);
+        if (compactQuery.isEmpty()) return false;
+        for (Hay hay : groupHaystacks(g)) {
+            if (normalizeModName(hay.text()).contains(compactQuery)) return true;
+        }
         return matchesAny(query, groupHaystacks(g));
+    }
+
+    /** Unicode-case and separator-insensitive mod identity, e.g. "Item-Scroller" = "item scroller". */
+    static String normalizeModName(String value) {
+        if (value == null) return "";
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
+                .toLowerCase(Locale.ROOT);
+        StringBuilder out = new StringBuilder(normalized.length());
+        for (int i = 0; i < normalized.length(); i++) {
+            char c = normalized.charAt(i);
+            if (Character.isLetterOrDigit(c)) out.append(c);
+        }
+        return out.toString();
     }
 }

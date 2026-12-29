@@ -151,6 +151,8 @@
 	"gui.keybindoverview.coexistence_origin_user": "Custom",
 	"gui.keybindoverview.coexistence_state_enabled": "Enabled",
 	"gui.keybindoverview.coexistence_state_disabled": "Disabled",
+	"gui.keybindoverview.tooltip_key_unbound": "No binding is currently assigned to this key.",
+	"gui.keybindoverview.tooltip_key_click": "Click to view bindings assigned to this key.",
 	"gui.keybindoverview.mouse_back": "Back",
 	"gui.keybindoverview.mouse_forward": "Forward"
 }

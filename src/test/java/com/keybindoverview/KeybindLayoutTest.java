@@ -100,6 +100,57 @@ class KeybindLayoutTest {
         }
     }
 
+    @Test
+    void numpadUsesOneStrictFourColumnGrid() {
+        String[][] columns = {
+                {"key.keyboard.keypad.7", "key.keyboard.keypad.4", "key.keyboard.keypad.1"},
+                {"key.keyboard.keypad.8", "key.keyboard.keypad.5", "key.keyboard.keypad.2"},
+                {"key.keyboard.keypad.9", "key.keyboard.keypad.6", "key.keyboard.keypad.3"}
+        };
+        for (String[] column : columns) {
+            assertEquals(center(KeybindLayout.ROWS.get(2), column[0]),
+                    center(KeybindLayout.ROWS.get(3), column[1]));
+            assertEquals(center(KeybindLayout.ROWS.get(2), column[0]),
+                    center(KeybindLayout.ROWS.get(4), column[2]));
+        }
+        assertEquals(center(KeybindLayout.ROWS.get(1), "key.keyboard.keypad.num.lock"),
+                center(KeybindLayout.ROWS.get(2), "key.keyboard.keypad.7"));
+        assertEquals(center(KeybindLayout.ROWS.get(4), "key.keyboard.keypad.3"),
+                center(KeybindLayout.ROWS.get(5), "key.keyboard.keypad.decimal"));
+        double zero = center(KeybindLayout.ROWS.get(5), "key.keyboard.keypad.0");
+        assertEquals((center(KeybindLayout.ROWS.get(4), "key.keyboard.keypad.1")
+                + center(KeybindLayout.ROWS.get(4), "key.keyboard.keypad.2")) / 2, zero);
+    }
+
+    @Test
+    void allLayoutsUseSharedNonOverlappingPixelGeometry() {
+        for (KeybindLayout.LayoutMode mode : KeybindLayout.LayoutMode.values()) {
+            var rows = KeybindLayout.rowsFor(mode);
+            for (int unit : new int[]{8, 13, 26, 40, 52}) {
+                List<KeyboardLayoutMath.Rect> rects = new java.util.ArrayList<>();
+                for (int ri = 0; ri < rows.size(); ri++) {
+                    double ux = 0;
+                    for (KeybindLayout.Key key : rows.get(ri)) {
+                        if (!key.isSpacer()) {
+                            rects.add(KeyboardLayoutMath.keyRect(8, 78, unit, unit, ri, ux, key));
+                        }
+                        ux += key.widthUnits();
+                    }
+                }
+                for (int i = 0; i < rects.size(); i++) {
+                    var a = rects.get(i);
+                    assertTrue(a.x1() > a.x0() && a.y1() > a.y0());
+                    for (int j = i + 1; j < rects.size(); j++) {
+                        var b = rects.get(j);
+                        boolean overlap = Math.max(a.x0(), b.x0()) < Math.min(a.x1(), b.x1())
+                                && Math.max(a.y0(), b.y0()) < Math.min(a.y1(), b.y1());
+                        assertFalse(overlap, mode + " unit=" + unit + " rects=" + a + " / " + b);
+                    }
+                }
+            }
+        }
+    }
+
     private static Set<String> keys(List<KeybindLayout.MousePart> parts) {
         return parts.stream().map(KeybindLayout.MousePart::saveKey).collect(Collectors.toSet());
     }

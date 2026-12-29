@@ -100,7 +100,9 @@ public final class KeybindLayout {
                     letter('j'), letter('k'), letter('l'),
                     k("key.keyboard.semicolon", ";", 1), k("key.keyboard.apostrophe", "'", 1),
                     k("key.keyboard.enter", "Enter", 2.25),
-                    gap(0.5), gap(1), k("key.keyboard.up", "\u2191", 1), gap(0.5),
+                    // Reserve both outer nav columns: Up is centred over Down, while keypad 4/5/6
+                    // starts at exactly the same unit as 7/8/9 above and 1/2/3 below.
+                    gap(0.5), gap(1), k("key.keyboard.up", "\u2191", 1), gap(1), gap(0.5),
                     keypad("4", "4"), keypad("5", "5"), keypad("6", "6")),
             // Shift row + arrows + numpad (keypad.enter spans rows 4-5)
             List.of(
@@ -189,8 +191,8 @@ public final class KeybindLayout {
         parts.add(new MousePart("key.mouse.right", "", 0.53, 0.04, 0.92, 0.45));
         parts.add(new MousePart("key.mouse.middle", "", 0.40, 0.10, 0.60, 0.32));
         if (fiveButton) {
-            parts.add(new MousePart("key.mouse.5", "M5", -0.28, 0.40, -0.02, 0.50));
-            parts.add(new MousePart("key.mouse.4", "M4", -0.28, 0.57, -0.02, 0.67));
+            parts.add(new MousePart("key.mouse.5", "M5", -0.28, 0.44, -0.02, 0.54));
+            parts.add(new MousePart("key.mouse.4", "M4", -0.28, 0.61, -0.02, 0.71));
         }
         return parts;
     }

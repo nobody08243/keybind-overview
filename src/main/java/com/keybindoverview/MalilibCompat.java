@@ -27,7 +27,8 @@ public final class MalilibCompat {
     private static final Logger LOGGER = LoggerFactory.getLogger("KeybindOverview");
 
     public record MalilibHotkey(String modName, String categoryKey, String categoryName,
-                                String configName, String primarySaveKey, List<String> extraSaveKeys,
+                                String configName, String displayName, String description,
+                                String primarySaveKey, List<String> extraSaveKeys,
                                 boolean unbound, Boolean isDefault, Object hotkey) {}
 
     private MalilibCompat() {}
@@ -48,6 +49,10 @@ public final class MalilibCompat {
                         try {
                             Object keybind = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
                             String configName = (String) hotkey.getClass().getMethod("getName").invoke(hotkey);
+                            String translatedName = readString(hotkey, "getTranslatedName");
+                            String prettyName = readString(hotkey, "getPrettyName");
+                            String displayName = preferredDisplayName(translatedName, prettyName, configName);
+                            String description = readString(hotkey, "getComment");
                             List<?> keys = (List<?>) keybind.getClass().getMethod("getKeys").invoke(keybind);
                             String primary = null;
                             List<String> extras = new ArrayList<>();
@@ -65,6 +70,7 @@ public final class MalilibCompat {
                             out.add(new MalilibHotkey(modName == null ? "?" : modName,
                                     rawCategoryKey(category), categoryName == null ? "?" : categoryName,
                                     configName == null ? "?" : configName,
+                                    displayName, description == null ? "" : description,
                                     primary == null ? "" : primary, List.copyOf(extras),
                                     unbound, isDefault, hotkey));
                         } catch (Throwable t) {
@@ -79,6 +85,23 @@ public final class MalilibCompat {
             LOGGER.warn("malilib compat failed; hotkeys will not be listed", t);
         }
         return out;
+    }
+
+    /** Uses malilib's own current-language display pipeline, never a mod-owned translation table. */
+    private static String readString(Object target, String method) {
+        try {
+            Object value = target.getClass().getMethod(method).invoke(target);
+            return value instanceof String s && !s.isBlank() ? s : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Translation first, malilib's readable pretty name second, stable raw ID only as a last resort. */
+    static String preferredDisplayName(String translated, String pretty, String raw) {
+        if (translated != null && !translated.isBlank()) return translated;
+        if (pretty != null && !pretty.isBlank()) return pretty;
+        return raw == null || raw.isBlank() ? "?" : raw;
     }
 
     /**

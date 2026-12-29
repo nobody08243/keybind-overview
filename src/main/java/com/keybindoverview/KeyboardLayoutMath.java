@@ -9,6 +9,23 @@ final class KeyboardLayoutMath {
     static final int PLAIN_MOUSE_AREA_W = 56;
     static final int SIDE_MOUSE_AREA_W = 68;
 
+    /** Stable logical rectangle used for both rendering and mouse hit testing. */
+    record Rect(int x0, int y0, int x1, int y1) {}
+
+    static Rect keyRect(int boardX, int boardY, int unit, int rowHeight, int rowIndex,
+                        double unitX, KeybindLayout.Key key) {
+        int x = (int) (boardX + unitX * unit);
+        int y = boardY + rowIndex * rowHeight;
+        int width = Math.max(4, (int) (key.widthUnits() * unit) - 2);
+        int height = Math.max(4, (int) (key.heightUnits() * rowHeight) - 2);
+        return new Rect(x, y, x + width, y + height);
+    }
+
+    /** Only the keyboard entrance clock is scaled; press/hover/exit channels are independent. */
+    static long entranceTime(long originalMs) {
+        return Math.round(originalMs * 0.8);
+    }
+
     private KeyboardLayoutMath() {}
 
     static int contentWidth(int screenWidth) {

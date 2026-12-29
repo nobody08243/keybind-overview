@@ -1,5 +1,6 @@
 package com.keybindoverview;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 
@@ -21,5 +22,15 @@ public final class ModLanguage {
 
     public static Component text(String key, Object... args) {
         return Component.translatable(key, args);
+    }
+
+    /** Optional mod-owned description key; absent keys stay absent instead of showing their ID. */
+    public static String optional(String key) {
+        return key != null && I18n.exists(key) ? I18n.get(key) : "";
+    }
+
+    /** Cache identity for translated model snapshots. */
+    public static String currentId() {
+        return Minecraft.getInstance().getLanguageManager().getSelected();
     }
 }

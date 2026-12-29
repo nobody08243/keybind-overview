@@ -69,4 +69,12 @@ class KeyboardLayoutMathTest {
                 + (mouseX - sideX));
     }
 
+    @Test
+    void entranceClockIsExactlyEightyPercentWithoutChangingGeometry() {
+        assertEquals(144, KeyboardLayoutMath.entranceTime(180));
+        assertEquals(176, KeyboardLayoutMath.entranceTime(220));
+        assertEquals(32, KeyboardLayoutMath.entranceTime(40));
+        assertEquals(352, KeyboardLayoutMath.entranceTime(180)
+                + KeyboardLayoutMath.entranceTime(220) + KeyboardLayoutMath.entranceTime(40));
+    }
 }

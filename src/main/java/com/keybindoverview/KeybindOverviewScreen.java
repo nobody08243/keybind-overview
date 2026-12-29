@@ -223,7 +223,10 @@ public class KeybindOverviewScreen extends Screen {
                 SessionState.searchQuery = s;
             }
             SessionState.pinned.clear(); // a regroup pin only belongs to the search it was made in
+            barScroll = 0;
+            lastCurrentGroup = -1;
             rebuild(false);
+            if (list != null) list.setScrollAmount(0);
         });
         addRenderableWidget(searchBox);
 
@@ -1729,6 +1732,10 @@ public class KeybindOverviewScreen extends Screen {
                             break;
                         }
                     }
+                }
+                if (shared && (e.modifierAware() || other.modifierAware())) {
+                    // Amecs differentiates complete chords; a shared main key is not a conflict.
+                    shared = false;
                 }
                 if (exact || shared) {
                     out.add(other.display());
