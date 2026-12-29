@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "my-shared-catalog",
+  "name": "Example only, disabled",
+  "author": "Your name",
+  "description": "Placeholder IDs only; review real compatibility before enabling.",
+  "enabled": false,
+  "groups": [
+    {
+      "id": "example-group",
+      "name": "Example group",
+      "description": "Not a verified coexistence claim.",
+      "mods": ["example.mod.one", "example.mod.two"]
+    }
+  ]
+}

@@ -1,0 +1,238 @@
+package com.keybindoverview;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Filesystem implementation, deliberately independent of Minecraft for complete JVM tests. */
+public final class CoexistenceCatalogRepository {
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+
+    private final Path root;
+    private final List<CoexistenceCatalogs.Catalog> builtIns;
+    private List<CoexistenceCatalogs.View> views = List.of();
+    private String lastError;
+    private String lastErrorDetail;
+
+    public CoexistenceCatalogRepository(Path root, List<CoexistenceCatalogs.Catalog> builtIns) {
+        this.root = root;
+        this.builtIns = List.copyOf(builtIns);
+    }
+
+    public Path catalogDir() { return root.resolve("coexistence").resolve("catalogs"); }
+    public Path backupDir() { return root.resolve("coexistence").resolve("backups"); }
+    public Path exportDir() { return root.resolve("coexistence").resolve("exports"); }
+    public List<CoexistenceCatalogs.View> views() { return views; }
+    public String lastError() { return lastError; }
+    public String lastErrorDetail() { return lastErrorDetail; }
+
+    public synchronized void load() {
+        clearError();
+        List<CoexistenceCatalogs.View> loaded = new ArrayList<>();
+        Map<String, CoexistenceCatalogs.View> byId = new LinkedHashMap<>();
+        for (CoexistenceCatalogs.Catalog builtIn : builtIns) {
+            CoexistenceCatalogs.View view = new CoexistenceCatalogs.View(builtIn, null, true, false, null);
+            byId.put(builtIn.id(), view);
+        }
+        try {
+            Files.createDirectories(catalogDir());
+            try (var stream = Files.list(catalogDir())) {
+                for (Path file : stream.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".json"))
+                        .sorted(Comparator.comparing(p -> p.getFileName().toString())).toList()) {
+                    try {
+                        CoexistenceCatalogs.Catalog catalog = CoexistenceCatalogs.parse(
+                                Files.readString(file, StandardCharsets.UTF_8));
+                        CoexistenceCatalogs.View old = byId.putIfAbsent(catalog.id(),
+                                new CoexistenceCatalogs.View(catalog, file, false, false, null));
+                        if (old != null && old.builtIn() && old.file() == null) {
+                            byId.put(catalog.id(), new CoexistenceCatalogs.View(catalog, file, true, true, null));
+                        } else if (old != null) {
+                            loaded.add(new CoexistenceCatalogs.View(null, file, false, false,
+                                    file + ": Duplicate catalog id '" + catalog.id() + "'"));
+                        }
+                    } catch (Exception e) {
+                        loaded.add(new CoexistenceCatalogs.View(null, file, false, false,
+                                file + ": " + e.getMessage()));
+                    }
+                }
+            }
+        } catch (IOException e) {
+            error("io", catalogDir() + ": " + e.getMessage());
+        }
+        loaded.addAll(byId.values());
+        loaded.sort(Comparator.comparing(CoexistenceCatalogs.View::displayName, String.CASE_INSENSITIVE_ORDER));
+        views = List.copyOf(loaded);
+    }
+
+    public synchronized List<CoexistenceCatalogs.Catalog> activeCatalogs() {
+        return views.stream().filter(CoexistenceCatalogs.View::valid)
+                .map(CoexistenceCatalogs.View::catalog)
+                .filter(CoexistenceCatalogs.Catalog::enabled).toList();
+    }
+
+    public synchronized CoexistenceCatalogs.View find(String id) {
+        String normalized = CoexistenceCatalogs.normalizeModId(id);
+        return views.stream().filter(v -> v.catalog() != null && v.catalog().id().equals(normalized))
+                .findFirst().orElse(null);
+    }
+
+    public synchronized boolean saveNew(CoexistenceCatalogs.Catalog catalog) {
+        clearError();
+        if (find(catalog.id()) != null) return error("exists", "Catalog already exists: " + catalog.id());
+        return write(catalog, catalogDir().resolve(CoexistenceCatalogs.safeFileName(catalog.id())), false);
+    }
+
+    /** Saving a built-in creates a personal override; its packaged resource is never written. */
+    public synchronized boolean saveExisting(CoexistenceCatalogs.Catalog catalog) {
+        clearError();
+        CoexistenceCatalogs.View current = find(catalog.id());
+        if (current == null) return error("missing", "Unknown catalog: " + catalog.id());
+        Path target = current.file() != null ? current.file()
+                : catalogDir().resolve(CoexistenceCatalogs.safeFileName(catalog.id()));
+        return write(catalog, target, true);
+    }
+
+    public synchronized boolean setEnabled(String id, boolean enabled) {
+        CoexistenceCatalogs.View current = find(id);
+        if (current == null || !current.valid()) return error("missing", "Catalog is not valid: " + id);
+        return saveExisting(current.catalog().enabled(enabled));
+    }
+
+    /** Moves a personal file into backups. Built-in restoration never deletes the backup. */
+    public synchronized boolean archive(String id) {
+        clearError();
+        CoexistenceCatalogs.View current = find(id);
+        if (current == null || current.file() == null) return error("missing", "No personal file for: " + id);
+        try {
+            Files.createDirectories(backupDir());
+            Path target = unique(backupDir(), current.file().getFileName().toString());
+            Files.move(current.file(), target);
+            load();
+            return true;
+        } catch (Exception e) {
+            return error("io", current.file() + ": " + e.getMessage());
+        }
+    }
+
+    public synchronized Path export(String id) {
+        clearError();
+        CoexistenceCatalogs.View current = find(id);
+        if (current == null || !current.valid()) {
+            error("missing", "Catalog is not valid: " + id);
+            return null;
+        }
+        try {
+            Files.createDirectories(exportDir());
+            Path out = unique(exportDir(), CoexistenceCatalogs.safeFileName(current.catalog().id()));
+            writeAtomic(out, CoexistenceCatalogs.write(current.catalog()), false);
+            return out;
+        } catch (Exception e) {
+            error("io", id + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Strict parse before any destination write. Conflict requires a second explicit call. */
+    public synchronized boolean importFile(Path source, boolean overwrite) {
+        clearError();
+        try {
+            if (source == null || !Files.isRegularFile(source)) return error("missing", String.valueOf(source));
+            CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
+                    Files.readString(source, StandardCharsets.UTF_8));
+            CoexistenceCatalogs.View current = find(imported.id());
+            if (current != null && !overwrite) {
+                Path existing = current.file() != null ? current.file()
+                        : catalogDir().resolve(CoexistenceCatalogs.safeFileName(imported.id()));
+                if (!source.toAbsolutePath().normalize().equals(existing.toAbsolutePath().normalize())) {
+                    return error("exists", "Catalog already exists: " + imported.id());
+                }
+            }
+            Path target = current != null && current.file() != null ? current.file()
+                    : catalogDir().resolve(CoexistenceCatalogs.safeFileName(imported.id()));
+            if (source.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())) {
+                load();
+                return true;
+            }
+            return write(imported, target, true);
+        } catch (CoexistenceCatalogs.SchemaException e) {
+            return error("parse", source + ": " + e.getMessage());
+        } catch (Exception e) {
+            return error("io", source + ": " + e.getMessage());
+        }
+    }
+
+    public int errorCount() {
+        return (int) views.stream().filter(v -> v.error() != null).count();
+    }
+
+    private boolean write(CoexistenceCatalogs.Catalog catalog, Path target, boolean replace) {
+        try {
+            Files.createDirectories(catalogDir());
+            if (Files.exists(target)) {
+                if (!replace) return error("exists", target.toString());
+                backup(target);
+            }
+            writeAtomic(target, CoexistenceCatalogs.write(catalog), replace);
+            load();
+            clearError();
+            return true;
+        } catch (IllegalArgumentException e) {
+            return error("type", e.getMessage());
+        } catch (Exception e) {
+            return error("io", target + ": " + e.getMessage());
+        }
+    }
+
+    private void writeAtomic(Path target, String json, boolean replace) throws IOException {
+        Files.createDirectories(target.getParent());
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, json, StandardCharsets.UTF_8);
+        try {
+            if (replace) {
+                try {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } else {
+                try { Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE); }
+                catch (AtomicMoveNotSupportedException e) { Files.move(tmp, target); }
+            }
+        } finally {
+            if (Files.exists(tmp)) Files.deleteIfExists(tmp);
+        }
+    }
+
+    private void backup(Path source) throws IOException {
+        Files.createDirectories(backupDir());
+        Files.copy(source, unique(backupDir(), source.getFileName().toString()));
+    }
+
+    private Path unique(Path dir, String fileName) {
+        String suffix = "-" + STAMP.format(LocalDateTime.now());
+        Path out = dir.resolve(fileName.replaceFirst("\\.json$", suffix + ".json"));
+        int n = 1;
+        while (Files.exists(out)) {
+            out = dir.resolve(fileName.replaceFirst("\\.json$", suffix + "-" + n++ + ".json"));
+        }
+        return out;
+    }
+
+    private void clearError() { lastError = null; lastErrorDetail = null; }
+    private boolean error(String code, String detail) {
+        lastError = code;
+        lastErrorDetail = detail;
+        return false;
+    }
+}

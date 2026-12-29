@@ -1,0 +1,280 @@
+package com.keybindoverview;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
+import org.lwjgl.glfw.GLFW;
+
+import java.nio.file.Files;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Shareable catalog manager. Selection rows and all operation buttons use measured bounds. */
+public final class CatalogScreen extends Screen {
+    private static final int ROW_H = 26;
+    private final CoexistenceScreen parent;
+    private final Anim.Transition transition = new Anim.Transition(180, 100);
+    private final List<ButtonFlow.Rect> rowRects = new ArrayList<>();
+    private List<CoexistenceCatalogs.View> views = List.of();
+    private int selected;
+    private int scroll;
+    private int listTop;
+    private int listBottom;
+    private String message;
+    private int messageColor;
+    private long messageUntil;
+    private Button editButton;
+    private Button toggleButton;
+    private Button exportButton;
+    private Button archiveButton;
+
+    public CatalogScreen(CoexistenceScreen parent) {
+        super(ModLanguage.text("gui.keybindoverview.catalogs_title"));
+        this.parent = parent;
+    }
+
+    @Override
+    protected void init() {
+        views = CoexistenceCatalogStore.views();
+        selected = Math.max(0, Math.min(selected, views.size() - 1));
+        int x = Ui.wideX(width);
+        int w = Ui.wideW(width);
+        List<String> labels = List.of("catalog_new", "catalog_import", "catalog_open", "catalog_reload", "back");
+        List<Integer> widths = labels.stream().map(k -> Ui.measuredWidth(font,
+                ModLanguage.text("gui.keybindoverview." + k))).toList();
+        ButtonFlow.Result flow = ButtonFlow.flow(widths, x, 28, w, Ui.S4, Ui.BTN_H);
+        List<Runnable> actions = List.of(this::addCatalog, this::importCatalog, this::openFolder,
+                this::reload, this::onClose);
+        for (int i = 0; i < labels.size(); i++) {
+            final int index = i;
+            addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview." + labels.get(i),
+                    "gui.keybindoverview.tooltip." + labels.get(i), flow.rects().get(i), b -> actions.get(index).run()));
+        }
+
+        List<String> opKeys = List.of("catalog_edit", "catalog_toggle", "catalog_export", "catalog_archive");
+        List<Integer> opWidths = new ArrayList<>();
+        for (String key : opKeys) opWidths.add(Ui.measuredWidth(font, operationLabel(key)));
+        ButtonFlow.Result operations = ButtonFlow.flow(opWidths, x, flow.bottom() + Ui.S4, w, Ui.S4, Ui.BTN_H);
+        editButton = addRenderableWidget(Ui.button(font, operationLabel("catalog_edit"),
+                "gui.keybindoverview.tooltip.catalog_edit", operations.rects().get(0).x(), operations.rects().get(0).y(),
+                operations.rects().get(0).width(), Ui.BTN_H, b -> editSelected()));
+        toggleButton = addRenderableWidget(Ui.button(font, operationLabel("catalog_toggle"),
+                "gui.keybindoverview.tooltip.catalog_toggle", operations.rects().get(1).x(), operations.rects().get(1).y(),
+                operations.rects().get(1).width(), Ui.BTN_H, b -> toggleSelected()));
+        exportButton = addRenderableWidget(Ui.button(font, operationLabel("catalog_export"),
+                "gui.keybindoverview.tooltip.catalog_export", operations.rects().get(2).x(), operations.rects().get(2).y(),
+                operations.rects().get(2).width(), Ui.BTN_H, b -> exportSelected()));
+        archiveButton = addRenderableWidget(Ui.button(font, operationLabel("catalog_archive"),
+                "gui.keybindoverview.tooltip.catalog_archive", operations.rects().get(3).x(), operations.rects().get(3).y(),
+                operations.rects().get(3).width(), Ui.BTN_H, b -> archiveSelected()));
+        listTop = operations.bottom() + 20;
+        listBottom = Math.max(listTop + ROW_H, height - 32);
+        updateButtons();
+    }
+
+    private Component operationLabel(String key) {
+        CoexistenceCatalogs.View view = selected();
+        return switch (key) {
+            case "catalog_toggle" -> ModLanguage.text(view != null && view.valid() && view.catalog().enabled()
+                    ? "gui.keybindoverview.catalog_disable" : "gui.keybindoverview.catalog_enable");
+            case "catalog_archive" -> ModLanguage.text(view != null && view.builtIn()
+                    ? "gui.keybindoverview.catalog_restore" : "gui.keybindoverview.catalog_delete");
+            default -> ModLanguage.text("gui.keybindoverview." + key);
+        };
+    }
+
+    private CoexistenceCatalogs.View selected() {
+        return views.isEmpty() || selected < 0 || selected >= views.size() ? null : views.get(selected);
+    }
+
+    private void updateButtons() {
+        CoexistenceCatalogs.View view = selected();
+        boolean valid = view != null && view.valid();
+        if (editButton != null) editButton.active = valid;
+        if (toggleButton != null) toggleButton.active = valid;
+        if (exportButton != null) exportButton.active = valid;
+        if (archiveButton != null) archiveButton.active = view != null && view.file() != null;
+        if (toggleButton != null) toggleButton.setMessage(operationLabel("catalog_toggle"));
+        if (archiveButton != null) archiveButton.setMessage(operationLabel("catalog_archive"));
+    }
+
+    private void addCatalog() {
+        String id = "custom-" + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now());
+        minecraft.setScreen(new CatalogEditScreen(this, new CoexistenceCatalogs.Catalog(id,
+                ModLanguage.get("gui.keybindoverview.catalog_new_name"), "", "", false, List.of()), true));
+    }
+
+    private void editSelected() {
+        CoexistenceCatalogs.View view = selected();
+        if (view != null && view.valid()) minecraft.setScreen(new CatalogEditScreen(this, view.catalog(), false));
+    }
+
+    private void importCatalog() { minecraft.setScreen(new CatalogImportScreen(this)); }
+
+    void openFolder() {
+        try {
+            Files.createDirectories(CoexistenceCatalogStore.catalogDir());
+            Util.getPlatform().openFile(CoexistenceCatalogStore.catalogDir().toFile());
+            say(ModLanguage.get("gui.keybindoverview.catalog_opened"), Ui.OK);
+        } catch (Exception e) {
+            say(ModLanguage.get("gui.keybindoverview.catalog_io", String.valueOf(e.getMessage())), Ui.FAIL);
+        }
+    }
+
+    private void reload() {
+        CoexistenceCatalogStore.reload();
+        parent.refreshCatalogs();
+        views = CoexistenceCatalogStore.views();
+        updateButtons();
+        int errors = CoexistenceCatalogStore.errorCount();
+        say(errors == 0 ? ModLanguage.get("gui.keybindoverview.catalog_reloaded")
+                : ModLanguage.get("gui.keybindoverview.catalog_reloaded_errors", errors), errors == 0 ? Ui.OK : Ui.FAIL);
+        rebuild();
+    }
+
+    private void toggleSelected() {
+        CoexistenceCatalogs.View view = selected();
+        if (view == null || !view.valid()) return;
+        if (CoexistenceCatalogStore.setEnabled(view.catalog().id(), !view.catalog().enabled())) {
+            parent.refreshCatalogs();
+            say(ModLanguage.get("gui.keybindoverview.catalog_saved"), Ui.OK);
+            rebuild();
+        } else sayError();
+    }
+
+    private void exportSelected() {
+        CoexistenceCatalogs.View view = selected();
+        if (view == null || !view.valid()) return;
+        var out = CoexistenceCatalogStore.export(view.catalog().id());
+        if (out == null) sayError();
+        else say(ModLanguage.get("gui.keybindoverview.catalog_exported", out.toString()), Ui.OK);
+    }
+
+    private void archiveSelected() {
+        CoexistenceCatalogs.View view = selected();
+        if (view == null || view.file() == null) return;
+        boolean restore = view.builtIn();
+        minecraft.setScreen(new ConfirmScreen(this, ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text(restore ? "gui.keybindoverview.catalog_confirm_restore"
+                        : "gui.keybindoverview.catalog_confirm_delete", view.displayName()),
+                ModLanguage.text(restore ? "gui.keybindoverview.catalog_restore" : "gui.keybindoverview.catalog_delete"),
+                ModLanguage.text("gui.keybindoverview.cancel"), () -> {
+            minecraft.setScreen(this);
+            if (CoexistenceCatalogStore.archive(view.catalog().id())) {
+                parent.refreshCatalogs();
+                say(ModLanguage.get(restore ? "gui.keybindoverview.catalog_restored"
+                        : "gui.keybindoverview.catalog_archived"), Ui.OK);
+                rebuild();
+            } else sayError();
+        }, true));
+    }
+
+    void say(String text, int color) {
+        message = text;
+        messageColor = color;
+        messageUntil = Util.getMillis() + 6000;
+    }
+
+    void sayError() {
+        String detail = CoexistenceCatalogStore.lastErrorDetail();
+        say(ModLanguage.get("gui.keybindoverview.catalog_error",
+                detail == null ? CoexistenceCatalogStore.lastError() : detail), Ui.FAIL);
+    }
+
+    void refreshAfterEdit() {
+        parent.refreshCatalogs();
+        views = CoexistenceCatalogStore.views();
+        rebuild();
+    }
+
+    private void rebuild() { clearWidgets(); init(); }
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        super.renderBackground(g, mouseX, mouseY, delta);
+        Ui.panel(g, Math.max(0, Ui.wideX(width) - Ui.S8), Ui.S4,
+                Math.min(width, Ui.wideW(width) + 2 * Ui.S8), height - 2 * Ui.S4, transition.visibility());
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        if (transition.tick() || !transition.inputReady()) return true;
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            for (int i = 0; i < rowRects.size(); i++) {
+                if (rowRects.get(i).contains(event.x(), event.y())) {
+                    selected = scroll + i;
+                    updateButtons();
+                    return true;
+                }
+            }
+        }
+        return super.mouseClicked(event, doubled);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (transition.tick() || !transition.inputReady()) return true;
+        int visible = Math.max(1, (listBottom - listTop) / ROW_H);
+        scroll = Math.max(0, Math.min(Math.max(0, views.size() - visible), scroll + (scrollY > 0 ? -1 : 1)));
+        return true;
+    }
+
+    @Override
+    public void onClose() {
+        if (transition.closing()) return;
+        transition.startClose(() -> { if (minecraft != null && minecraft.screen == this) minecraft.setScreen(parent); });
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        if (transition.tick()) return;
+        super.render(g, mouseX, mouseY, delta);
+        g.drawCenteredString(font, title, width / 2, Ui.S12, Ui.TEXT);
+        Ui.accentRule(g, width / 2, Ui.S12 + font.lineHeight + 2, Ui.ACCENT);
+        int x = Ui.wideX(width);
+        int w = Ui.wideW(width);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_list", views.size()), x, listTop - 12, Ui.TEXT_DIM, false);
+        int visible = Math.max(1, (listBottom - listTop) / ROW_H);
+        scroll = Math.max(0, Math.min(Math.max(0, views.size() - visible), scroll));
+        rowRects.clear();
+        for (int slot = 0; slot < visible && scroll + slot < views.size(); slot++) {
+            int index = scroll + slot;
+            CoexistenceCatalogs.View view = views.get(index);
+            int y = listTop + slot * ROW_H;
+            ButtonFlow.Rect rect = new ButtonFlow.Rect(x, y, w - 6, ROW_H - 2);
+            rowRects.add(rect);
+            boolean hover = rect.contains(mouseX, mouseY);
+            if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
+            if (index == selected) g.fill(x - 3, y, x - 1, y + ROW_H - 2, Ui.ACCENT);
+            else if (hover) g.fill(x, y, x + w - 6, y + ROW_H - 2, 0x18FFFFFF);
+            if (view.error() != null) {
+                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + ": " + view.error(), w - 12),
+                        x + 4, y + 4, Ui.FAIL, false);
+                if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(view.error())), mouseX, mouseY);
+                continue;
+            }
+            var catalog = view.catalog();
+            String state = ModLanguage.get(catalog.enabled() ? "gui.keybindoverview.catalog_state_enabled"
+                    : "gui.keybindoverview.catalog_state_disabled");
+            String origin = ModLanguage.get(view.builtIn() ? view.personalOverride()
+                    ? "gui.keybindoverview.catalog_origin_override" : "gui.keybindoverview.catalog_origin_builtin"
+                    : "gui.keybindoverview.catalog_origin_personal");
+            g.drawString(font, KeybindOverviewScreen.clip(font, catalog.name(), w - 12), x + 4, y + 2, Ui.TEXT, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, catalog.id() + " · " + state + " · " + origin
+                    + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), w - 12),
+                    x + 4, y + 14, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);
+            if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
+        }
+        if (views.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_empty"), x, listTop, Ui.TEXT_DIM, false);
+        if (message != null && Util.getMillis() < messageUntil) {
+            Ui.pill(g, font, width / 2, height - 24, KeybindOverviewScreen.clip(font, message, width - 32), messageColor);
+        }
+        int overlay = transition.overlayArgb();
+        if (overlay != 0) g.fill(0, 0, width, height, overlay);
+    }
+}

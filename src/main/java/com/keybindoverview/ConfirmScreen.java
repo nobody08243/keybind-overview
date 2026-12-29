@@ -54,16 +54,26 @@ public class ConfirmScreen extends Screen {
 
     @Override
     protected void init() {
-        int bw = Math.min(140, Math.max(70, (Ui.dialogW(this.width) - 3 * Ui.S8) / 2));
-        int y = Math.min(this.height - 40, this.height / 2 + 20);
-        Button yes = Button.builder(yesLabel, b -> confirm())
-                .bounds(this.width / 2 - bw - Ui.S4, y, bw, Ui.BTN_H).build();
-        Button no = Button.builder(noLabel, b -> cancel())
-                .bounds(this.width / 2 + Ui.S4, y, bw, Ui.BTN_H).build();
+        int w = Ui.dialogW(this.width);
+        int x = Ui.dialogX(this.width);
+        List<Integer> widths = List.of(Ui.measuredWidth(font, yesLabel), Ui.measuredWidth(font, noLabel));
+        ButtonFlow.Result flow = ButtonFlow.flow(widths, x + Ui.S12, buttonY(), w - 2 * Ui.S12, Ui.S4, Ui.BTN_H);
+        Button yes = Ui.button(font, yesLabel, "gui.keybindoverview.tooltip.confirm_yes",
+                flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> confirm());
+        Button no = Ui.button(font, noLabel, "gui.keybindoverview.tooltip.confirm_no",
+                flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> cancel());
         addRenderableWidget(yes);
         addRenderableWidget(no);
-        // Enter activates the focused button; destructive dialogs start on "No".
         setFocused(danger ? no : yes);
+    }
+
+    private List<FormattedCharSequence> messageLines() {
+        return font.split(message, Math.max(80, Ui.dialogW(width) - 2 * Ui.S12));
+    }
+
+    private int buttonY() {
+        int contentBottom = height / 2 - 30 + messageLines().size() * (font.lineHeight + 2);
+        return Math.min(height - Ui.BTN_H - Ui.S8, contentBottom + Ui.S8);
     }
 
     private void confirm() {

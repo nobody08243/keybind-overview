@@ -12,5 +12,6 @@ public class KeybindOverviewClient implements ClientModInitializer {
     public void onInitializeClient() {
         KeybindColors.load();
         CoexistenceStore.load();
+        CoexistenceCatalogStore.load();
     }
 }

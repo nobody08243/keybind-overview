@@ -63,14 +63,16 @@ public class GroupPickerScreen extends Screen {
         }
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.regroup_auto"), b -> {
+        addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.regroup_auto"),
+                "gui.keybindoverview.tooltip.regroup_auto", x, height - 46, w, Ui.BTN_H, b -> {
             KeybindColors.setGroupOverride(overrideKey(), null);
             parent.refreshAfterExternalChange(entryId);
             onClose();
-        }).bounds(x, this.height - 46, w, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.back"), b -> onClose())
-                .bounds(x, this.height - 26, w, Ui.BTN_H).build());
+        }));
+        addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.back"),
+                "gui.keybindoverview.tooltip.back", x, height - 26, w, Ui.BTN_H, b -> onClose()));
     }
+
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
@@ -177,6 +179,7 @@ public class GroupPickerScreen extends Screen {
             KeybindGroups.Group grp = groups.get(i);
             int rowY = y + (i - scroll) * ROW_H;
             boolean hovered = mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
+            if (hovered) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.regroup_entry", mouseX, mouseY);
             boolean isCurrent = grp.groupKey().equals(currentGroupKey);
             if (i == selected) {
                 g.fill(x - 3, rowY - 1, x - 1, rowY + ROW_H, Ui.ACCENT);

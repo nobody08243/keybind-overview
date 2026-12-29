@@ -2,6 +2,10 @@ package com.keybindoverview;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.network.chat.Component;
 
 /**
  * Shared visual language for every screen in this mod.
@@ -68,6 +72,33 @@ public final class Ui {
 
     public static int dialogX(int screenW) {
         return (screenW - dialogW(screenW)) / 2;
+    }
+
+    /** The only button factory: every clickable vanilla button receives a real hover explanation. */
+    public static Button button(Font font, Component label, String tooltipKey,
+                                int x, int y, int width, int height, Button.OnPress action) {
+        Button button = Button.builder(label, action).bounds(x, y, width, height).build();
+        button.setTooltip(Tooltip.create(ModLanguage.text(tooltipKey)));
+        return button;
+    }
+
+    public static Button measuredButton(Font font, String labelKey, String tooltipKey,
+                                        ButtonFlow.Rect rect, Button.OnPress action) {
+        return button(font, ModLanguage.text(labelKey), tooltipKey,
+                rect.x(), rect.y(), rect.width(), rect.height(), action);
+    }
+
+    public static int measuredWidth(Font font, Component label) {
+        return Math.max(52, font.width(label) + S12);
+    }
+
+    public static void tooltip(AbstractWidget widget, String key) {
+        widget.setTooltip(Tooltip.create(ModLanguage.text(key)));
+    }
+
+    /** Hover help for custom-rendered controls whose hit rectangle is shared with drawing. */
+    public static void hoverTooltip(GuiGraphics g, Font font, String key, int mouseX, int mouseY, Object... args) {
+        g.setComponentTooltipForNextFrame(font, java.util.List.of(ModLanguage.text(key, args)), mouseX, mouseY);
     }
 
     /** Panel body plus a one pixel edge. */

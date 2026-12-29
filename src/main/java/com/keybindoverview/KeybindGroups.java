@@ -403,7 +403,8 @@ public final class KeybindGroups {
             bindings.add(new CoexistenceFilter.Binding(
                     r.ruleId, r.groupKey, r.keySet(), signature, r.source != null, r.modifierAware));
         }
-        CoexistenceFilter.Result filtered = CoexistenceFilter.apply(bindings, CoexistenceStore.confirmedPairs());
+        CoexistenceFilter.Result filtered = CoexistenceFilter.apply(bindings,
+                CoexistenceCatalogStore.confirmedPairs(bindings));
         for (Raw r : raws) {
             r.level = toConflictLevel(filtered.level(r.ruleId));
             // Keep the original exact-signature count; it describes the physical key group,

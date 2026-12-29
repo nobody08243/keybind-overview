@@ -39,6 +39,7 @@ public class ProfileScreen extends Screen {
     private int lastSelected = -1;
     private int scroll = 0;
     private int visibleRows = 1;
+    private int listTop = 104;
     /** {x0, y0, x1, y1, index, action} where action 0 = load, 1 = delete. */
     private final List<int[]> rowRects = new ArrayList<>();
     private final List<int[]> arrowRects = new ArrayList<>();
@@ -60,24 +61,26 @@ public class ProfileScreen extends Screen {
         nameBox.setMaxLength(40);
         nameBox.setValue(pendingName);
         nameBox.setResponder(s -> pendingName = s);
+        Ui.tooltip(nameBox, "gui.keybindoverview.tooltip.profile_name");
         addRenderableWidget(nameBox);
 
-        int bw = Math.max(52, (w - Ui.S8) / 2);
-        int by = 52;
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.preset_save"), b -> onSave())
-                .bounds(x, by, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.import_btn"), b -> onImport())
-                .bounds(x + bw + Ui.S8, by, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.export_short"), b -> {
-            // the parent used to be void, so a failed export still showed a green "exported"
-            if (parent.exportSnapshot()) {
-                say(ModLanguage.get("gui.keybindoverview.export_done_here"), Ui.OK);
-            } else {
-                say(ModLanguage.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
-            }
-        }).bounds(x, by + Ui.BTN_H + Ui.S4, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.back"), b -> onClose())
-                .bounds(x + bw + Ui.S8, by + Ui.BTN_H + Ui.S4, bw, Ui.BTN_H).build());
+        List<Component> labels = List.of(ModLanguage.text("gui.keybindoverview.preset_save"),
+                ModLanguage.text("gui.keybindoverview.import_btn"), ModLanguage.text("gui.keybindoverview.export_short"),
+                ModLanguage.text("gui.keybindoverview.back"));
+        ButtonFlow.Result flow = ButtonFlow.flow(labels.stream().map(c -> Ui.measuredWidth(font, c)).toList(),
+                x, 52, w, Ui.S4, Ui.BTN_H);
+        addRenderableWidget(Ui.button(font, labels.get(0), "gui.keybindoverview.tooltip.profile_save",
+                flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> onSave()));
+        addRenderableWidget(Ui.button(font, labels.get(1), "gui.keybindoverview.tooltip.profile_import",
+                flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> onImport()));
+        addRenderableWidget(Ui.button(font, labels.get(2), "gui.keybindoverview.tooltip.profile_export",
+                flow.rects().get(2).x(), flow.rects().get(2).y(), flow.rects().get(2).width(), Ui.BTN_H, b -> {
+            if (parent.exportSnapshot()) say(ModLanguage.get("gui.keybindoverview.export_done_here"), Ui.OK);
+            else say(ModLanguage.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
+        }));
+        listTop = flow.bottom() + 24;
+        addRenderableWidget(Ui.button(font, labels.get(3), "gui.keybindoverview.tooltip.back",
+                flow.rects().get(3).x(), flow.rects().get(3).y(), flow.rects().get(3).width(), Ui.BTN_H, b -> onClose()));
     }
 
     @Override
@@ -300,7 +303,7 @@ public class ProfileScreen extends Screen {
 
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
-        int y = 104;
+        int y = listTop;
         rowRects.clear();
         arrowRects.clear();
 
@@ -349,6 +352,10 @@ public class ProfileScreen extends Screen {
                 g.drawString(this.font, ModLanguage.get("gui.keybindoverview.preset_delete"), dx0, rowY + 2, Ui.FAIL, true);
                 rowRects.add(new int[]{lx0 - 2, rowY, lx0 + loadW, rowY + ROW_H, i, 0});
                 rowRects.add(new int[]{dx0 - 2, rowY, dx0 + delW, rowY + ROW_H, i, 1});
+                if (mouseY >= rowY && mouseY < rowY + ROW_H) {
+                    if (mouseX >= lx0 - 2 && mouseX <= lx0 + loadW) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_load", mouseX, mouseY);
+                    if (mouseX >= dx0 - 2 && mouseX <= dx0 + delW) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_delete", mouseX, mouseY);
+                }
             }
         }
 

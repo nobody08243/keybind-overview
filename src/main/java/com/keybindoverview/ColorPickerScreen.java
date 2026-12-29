@@ -16,7 +16,6 @@ import java.util.List;
 public class ColorPickerScreen extends Screen {
 
     private static final int SWATCH = 36;
-    private static final int PER_ROW = 10;
 
     private final Screen parent;
     private final String groupKey;
@@ -61,27 +60,44 @@ public class ColorPickerScreen extends Screen {
             }
         }
         int w = gridWidth();
-        // the panel bottom is height/2 + 92, so the buttons have to sit above it
-        int by = this.height / 2 + 52;
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.reset"), b -> {
+        int by = gridY() + gridRows() * (SWATCH + Ui.S4) + 28;
+        Component reset = ModLanguage.text("gui.keybindoverview.reset");
+        Component cancel = ModLanguage.text("gui.keybindoverview.cancel");
+        ButtonFlow.Result flow = ButtonFlow.flow(List.of(Ui.measuredWidth(font, reset), Ui.measuredWidth(font, cancel)),
+                this.width / 2 - w / 2, by, w, Ui.S4, Ui.BTN_H);
+        addRenderableWidget(Ui.button(font, reset, "gui.keybindoverview.tooltip.color_reset",
+                flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> {
             KeybindColors.reset(groupKey);
             back();
-        }).bounds(this.width / 2 - w / 2, by, (w - Ui.S8) / 2, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.cancel"),
-                b -> back()).bounds(this.width / 2 - w / 2 + (w - Ui.S8) / 2 + Ui.S8, by,
-                (w - Ui.S8) / 2, Ui.BTN_H).build());
+        }));
+        addRenderableWidget(Ui.button(font, cancel, "gui.keybindoverview.tooltip.cancel",
+                flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> back()));
+    }
+
+    private int perRow() {
+        return Math.max(2, Math.min(10, (width - 2 * Ui.S16 + Ui.S4) / (SWATCH + Ui.S4)));
+    }
+
+    private int gridRows() {
+        return (KeybindColors.palette().length + perRow() - 1) / perRow();
     }
 
     private int gridWidth() {
-        return PER_ROW * (SWATCH + Ui.S4) - Ui.S4;
+        return perRow() * (SWATCH + Ui.S4) - Ui.S4;
+    }
+
+    private int gridY() {
+        int contentHeight = gridRows() * (SWATCH + Ui.S4) + 78;
+        return Math.max(36, (height - contentHeight) / 2 + 24);
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.renderBackground(g, mouseX, mouseY, delta);
         int w = Math.min(this.width, Math.max(gridWidth(), Ui.narrowW(this.width)) + 2 * Ui.S16);
-        Ui.panel(g, (this.width - w) / 2, Math.max(Ui.S8, this.height / 2 - 84), w,
-                Math.min(this.height - 2 * Ui.S8, 176), transition.visibility());
+        int y = gridY() - 28;
+        int bottom = gridY() + gridRows() * (SWATCH + Ui.S4) + 28 + Ui.BTN_H + Ui.S8;
+        Ui.panel(g, (this.width - w) / 2, y, w, Math.max(40, bottom - y), transition.visibility());
     }
 
     private void back() {
@@ -102,21 +118,21 @@ public class ColorPickerScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         transition.tick();
         super.render(g, mouseX, mouseY, delta);
-        g.drawCenteredString(this.font, this.title, this.width / 2, this.height / 2 - 74,
+        g.drawCenteredString(this.font, this.title, this.width / 2, gridY() - 18,
                 Anim.alpha(Ui.TEXT, transition.visibility()));
-        Ui.accentRule(g, this.width / 2, this.height / 2 - 74 + this.font.lineHeight + 2,
+        Ui.accentRule(g, this.width / 2, gridY() - 18 + this.font.lineHeight + 2,
                 Anim.alpha(Ui.ACCENT, transition.visibility()));
 
         swatchRects.clear();
         int[] palette = KeybindColors.palette();
         int x0 = this.width / 2 - gridWidth() / 2;
-        int y0 = this.height / 2 - 56;
+        int y0 = gridY();
         long now = Util.getMillis();
         float selectionPulse = now - selectedAtMs < 180L
                 ? (float) Math.sin(Anim.progress(selectedAtMs, now, 180L) * Math.PI) : 0f;
         for (int i = 0; i < palette.length; i++) {
-            int row = i / PER_ROW;
-            int col = i % PER_ROW;
+            int row = i / perRow();
+            int col = i % perRow();
             int x = x0 + col * (SWATCH + Ui.S4);
             int y = y0 + row * (SWATCH + Ui.S4);
             boolean hovered = mouseX >= x && mouseX < x + SWATCH && mouseY >= y && mouseY < y + SWATCH;
@@ -142,10 +158,12 @@ public class ColorPickerScreen extends Screen {
             }
             if (hover > 0.001f) g.pose().popMatrix();
             swatchRects.add(new int[]{x, y, x + SWATCH, y + SWATCH, palette[i]});
+            if (hovered) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.color_swatch",
+                    mouseX, mouseY, String.format("#%06X", palette[i] & 0xFFFFFF));
         }
 
         // preview row: what the group will look like with the highlighted swatch
-        int py = y0 + 2 * (SWATCH + Ui.S4) + Ui.S8;
+        int py = y0 + gridRows() * (SWATCH + Ui.S4) + Ui.S8;
         int targetColor = palette[Math.floorMod(selected, palette.length)];
         int previewColor = (Math.round(previewR.update((targetColor >> 16) & 0xFF, now, 18f)) << 16)
                 | (Math.round(previewG.update((targetColor >> 8) & 0xFF, now, 18f)) << 8)
@@ -175,11 +193,11 @@ public class ColorPickerScreen extends Screen {
             return true;
         }
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_UP) {
-            select(selected - PER_ROW);
+            select(selected - perRow());
             return true;
         }
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_DOWN) {
-            select(selected + PER_ROW);
+            select(selected + perRow());
             return true;
         }
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER || key == org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER) {

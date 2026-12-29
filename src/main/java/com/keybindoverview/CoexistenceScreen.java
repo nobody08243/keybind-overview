@@ -53,33 +53,35 @@ public class CoexistenceScreen extends Screen {
         rebuildRows();
         int w = Ui.wideW(this.width);
         int x = Ui.wideX(this.width);
-        Button toggle = Button.builder(toggleLabel(), b -> {
+        addRenderableWidget(Ui.button(font, toggleLabel(), "gui.keybindoverview.tooltip.smart_filter",
+                x, 28, w, Ui.BTN_H, b -> {
             if (CoexistenceStore.setEnabled(!CoexistenceStore.isEnabled())) {
                 parent.refreshCoexistence();
                 b.setMessage(toggleLabel());
-            } else {
-                sayError();
-            }
-        }).bounds(x, 28, w, Ui.BTN_H).build();
-        toggle.setTooltip(Tooltip.create(ModLanguage.text("gui.keybindoverview.smart_filter_desc")));
-        addRenderableWidget(toggle);
+            } else sayError();
+        }));
 
-        int gap = Ui.S4;
-        int bw = Math.max(28, (w - 3 * gap) / 4);
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.import_btn"),
-                b -> onImport()).bounds(x, 52, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.export_short"),
-                b -> onExport()).bounds(x + bw + gap, 52, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.coexistence_reset"),
-                b -> onReset()).bounds(x + 2 * (bw + gap), 52, bw, Ui.BTN_H).build());
-        addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.back"),
-                b -> onClose()).bounds(x + 3 * (bw + gap), 52, bw, Ui.BTN_H).build());
+        List<String> keys = List.of("catalogs", "import_btn", "export_short", "coexistence_reset", "back");
+        List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
+                ModLanguage.text("gui.keybindoverview." + k))).toList();
+        ButtonFlow.Result flow = ButtonFlow.flow(widths, x, 52, w, Ui.S4, Ui.BTN_H);
+        for (int i = 0; i < keys.size(); i++) {
+            String key = keys.get(i);
+            Runnable action = switch (key) {
+                case "catalogs" -> () -> minecraft.setScreen(new CatalogScreen(this));
+                case "import_btn" -> this::onImport;
+                case "export_short" -> this::onExport;
+                case "coexistence_reset" -> this::onReset;
+                default -> this::onClose;
+            };
+            addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview." + key,
+                    "gui.keybindoverview.tooltip." + key, flow.rects().get(i), b -> action.run()));
+        }
 
-        listTop = 96;
+        listTop = flow.bottom() + 20;
         visibleRows = Math.max(1, (this.height - listTop - 28) / ROW_H);
         scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows)));
-        int actionW = Math.max(48, Math.min(64, w / 7));
-        int deleteW = Math.max(42, Math.min(56, w / 8));
+        int gap = Ui.S4;
         for (int i = scroll; i < Math.min(rows.size(), scroll + visibleRows); i++) {
             RowModel row = rows.get(i);
             int y = listTop + (i - scroll) * ROW_H + 3;
@@ -87,19 +89,39 @@ public class CoexistenceScreen extends Screen {
             boolean builtIn = view != null && view.origin() == CoexistenceRules.Origin.BUILT_IN;
             boolean hasDelete = view != null && (!builtIn || view.active());
             boolean hasPrimary = view == null || !builtIn || !view.active();
+            int actionW = actionWidth(row);
+            int deleteW = deleteWidth();
             int actionX = x + w - (hasPrimary ? actionW : 0) - (hasDelete ? deleteW + gap : 0);
             String actionKey = view == null ? "gui.keybindoverview.coexistence_mark"
                     : view.active() ? "gui.keybindoverview.coexistence_disable"
                     : "gui.keybindoverview.coexistence_restore";
             if (hasPrimary) {
-                addRenderableWidget(Button.builder(ModLanguage.text(actionKey), b -> onPrimary(row))
-                        .bounds(actionX, y + 18, actionW, Ui.BTN_H).build());
+                addRenderableWidget(Ui.button(font, ModLanguage.text(actionKey), actionTooltip(row),
+                        actionX, y + 18, actionW, Ui.BTN_H, b -> onPrimary(row)));
             }
             if (hasDelete) {
-                addRenderableWidget(Button.builder(ModLanguage.text("gui.keybindoverview.preset_delete"),
-                        b -> onDelete(row)).bounds(x + w - deleteW, y + 18, deleteW, Ui.BTN_H).build());
+                addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.preset_delete"),
+                        "gui.keybindoverview.tooltip.coexistence_delete", x + w - deleteW, y + 18,
+                        deleteW, Ui.BTN_H, b -> onDelete(row)));
             }
         }
+    }
+
+    private int actionWidth(RowModel row) {
+        CoexistenceRules.RuleView view = row.view();
+        String key = view == null ? "gui.keybindoverview.coexistence_mark"
+                : view.active() ? "gui.keybindoverview.coexistence_disable" : "gui.keybindoverview.coexistence_restore";
+        return Ui.measuredWidth(font, ModLanguage.text(key));
+    }
+
+    private int deleteWidth() {
+        return Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.preset_delete"));
+    }
+
+    private String actionTooltip(RowModel row) {
+        if (row.view() == null) return "gui.keybindoverview.tooltip.coexistence_mark";
+        return row.view().active() ? "gui.keybindoverview.tooltip.coexistence_disable"
+                : "gui.keybindoverview.tooltip.coexistence_restore";
     }
 
     private Component toggleLabel() {
@@ -287,15 +309,13 @@ public class CoexistenceScreen extends Screen {
             g.drawString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_empty"),
                     x, listTop, Ui.TEXT_FAINT, false);
         }
-        int actionW = Math.max(48, Math.min(64, w / 7));
-        int deleteW = Math.max(42, Math.min(56, w / 8));
         for (int i = scroll; i < Math.min(rows.size(), scroll + visibleRows); i++) {
             RowModel row = rows.get(i);
             int y = listTop + (i - scroll) * ROW_H;
             boolean builtIn = row.view() != null && row.view().origin() == CoexistenceRules.Origin.BUILT_IN;
             boolean hasDelete = row.view() != null && (!builtIn || row.view().active());
             boolean hasPrimary = row.view() == null || !builtIn || !row.view().active();
-            int reserved = (hasPrimary ? actionW : 0) + (hasDelete ? deleteW + Ui.S4 : 0);
+            int reserved = (hasPrimary ? actionWidth(row) : 0) + (hasDelete ? deleteWidth() + Ui.S4 : 0);
             int textW = Math.max(60, w - reserved - Ui.S12);
             int colW = Math.max(30, (textW - 16) / 2);
             if (i % 2 == 0) g.fill(x - 2, y, x + w, y + ROW_H - 2, 0x18FFFFFF);
@@ -348,6 +368,11 @@ public class CoexistenceScreen extends Screen {
             }
             g.setComponentTooltipForNextFrame(this.font, tooltip, mouseX, mouseY);
         }
+    }
+
+    void refreshCatalogs() {
+        parent.refreshCoexistence();
+        rebuildRows();
     }
 
 }
