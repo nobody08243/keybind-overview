@@ -3,7 +3,7 @@
 	"id": "keybindoverview",
 	"version": "${version}",
 	"name": "Keybind Overview",
-	"description": "Lists every registered keybinding in the game - vanilla, mods, optional malilib hotkeys (MiniHUD, Tweakeroo, Litematica, ...) and Command Keys - grouped by owning mod. Search with multi-word AND, key aliases and pinyin; press-to-find understands combos; conflicts are graded (hard / potential / soft) instead of all being red; keyboard view with free-key finder and a colour-blind palette; snapshot export, import and named presets with a single-step undo.",
+	"description": "Client-side keybinding manager for Fabric modpacks. Lists vanilla and mod keybindings, MaLiLib hotkeys and read-only Command Keys macros. Includes mod-name search, press-to-find, conflict grading, keyboard/mouse diagrams, rebinding with undo, profiles, and local schema v2 coexistence catalogs. No AI or network requests at runtime.",
 	"authors": [
 		"nobody08243 & AI"
 	],
