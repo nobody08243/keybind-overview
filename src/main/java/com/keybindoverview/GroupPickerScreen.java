@@ -163,7 +163,7 @@ public class GroupPickerScreen extends Screen {
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
         int y = 34;
-        int bottom = this.height - 56;
+        int bottom = this.height - 68;
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
         int maxScroll = Math.max(0, groups.size() - visibleRows);
         scroll = Math.max(0, Math.min(maxScroll, scroll));

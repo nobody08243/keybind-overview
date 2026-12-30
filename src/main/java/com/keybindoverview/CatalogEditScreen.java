@@ -13,7 +13,7 @@ import java.util.List;
 
 /** Catalog metadata and group editor; nothing reaches disk until Save succeeds. */
 public final class CatalogEditScreen extends Screen {
-    private static final int ROW_H = 24;
+    private static final int ROW_H = 28;
     private final CatalogScreen parent;
     private final boolean isNew;
     private final String originalId;
@@ -26,6 +26,7 @@ public final class CatalogEditScreen extends Screen {
     private int scroll;
     private int listTop;
     private int listBottom;
+    private String error;
     private final List<ButtonFlow.Rect> rows = new ArrayList<>();
 
     public CatalogEditScreen(CatalogScreen parent, CoexistenceCatalogs.Catalog catalog, boolean isNew) {
@@ -40,11 +41,11 @@ public final class CatalogEditScreen extends Screen {
     protected void init() {
         int x = Ui.narrowX(width);
         int w = Ui.narrowW(width);
-        idBox = field(x, 30, w, draft.id(), "catalog_field_id");
+        idBox = field(x, 34, w, draft.id(), "catalog_field_id");
         idBox.setEditable(isNew);
-        nameBox = field(x, 58, w, draft.name(), "catalog_field_name");
-        authorBox = field(x, 86, w, draft.author(), "catalog_field_author");
-        descriptionBox = field(x, 114, w, draft.description(), "catalog_field_description");
+        nameBox = field(x, 64, w, draft.name(), "catalog_field_name");
+        authorBox = field(x, 94, w, draft.author(), "catalog_field_author");
+        descriptionBox = field(x, 124, w, draft.description(), "catalog_field_description");
 
         List<String> keys = List.of("catalog_enable", "catalog_group_add", "catalog_group_edit",
                 "catalog_group_delete", "save", "cancel");
@@ -52,7 +53,7 @@ public final class CatalogEditScreen extends Screen {
         for (String key : keys) labels.add(ModLanguage.text("gui.keybindoverview." + key));
         List<Integer> widths = labels.stream().map(c -> Ui.measuredWidth(font, c)).toList();
         ButtonFlow.Result measure = ButtonFlow.flow(widths, 0, 0, w, Ui.S4, Ui.BTN_H);
-        int actionY = Math.max(150, height - measure.bottom() - Ui.S8);
+        int actionY = Math.max(166, height - measure.bottom() - Ui.S8);
         ButtonFlow.Result actions = ButtonFlow.flow(widths, x, actionY, w, Ui.S4, Ui.BTN_H);
         for (int i = 0; i < keys.size(); i++) {
             String key = keys.get(i);
@@ -70,8 +71,8 @@ public final class CatalogEditScreen extends Screen {
                     ? "gui.keybindoverview.catalog_disable" : "gui.keybindoverview.catalog_enable"));
             addRenderableWidget(button);
         }
-        listTop = 146;
-        listBottom = Math.max(listTop + ROW_H, actionY - Ui.S8);
+        listTop = 160;
+        listBottom = Math.max(listTop + ROW_H, actionY - Ui.S12);
     }
 
     private EditBox field(int x, int y, int w, String value, String key) {
@@ -142,22 +143,32 @@ public final class CatalogEditScreen extends Screen {
     private void save() {
         updateDraft();
         if (!CoexistenceCatalogs.validId(draft.id()) || draft.name().isBlank()) {
-            parent.say(ModLanguage.get("gui.keybindoverview.catalog_invalid_editor"), Ui.FAIL);
-            onClose();
+            // Keep the draft open so the user can fix the invalid field instead of losing edits.
+            error = ModLanguage.get("gui.keybindoverview.catalog_invalid_editor");
             return;
         }
         CoexistenceCatalogs.View beforeView = isNew ? null : CoexistenceCatalogStore.find(originalId);
         CoexistenceCatalogs.Catalog before = beforeView == null ? null : beforeView.catalog();
         boolean ok = isNew ? CoexistenceCatalogStore.saveNew(draft) : CoexistenceCatalogStore.saveExisting(draft);
         if (!ok) {
-            parent.sayError();
-            onClose();
+            String detail = CoexistenceCatalogStore.lastErrorDetail();
+            error = ModLanguage.get("gui.keybindoverview.catalog_error",
+                    detail == null ? CoexistenceCatalogStore.lastError() : detail, "");
             return;
         }
+        error = null;
         KeybindOverviewScreen.recordCatalogUndo(draft.id(), before, beforeView != null && beforeView.file() != null);
         parent.say(ModLanguage.get("gui.keybindoverview.catalog_saved", draft.name()), Ui.OK);
         parent.refreshAfterEdit();
         minecraft.setScreen(parent);
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        super.renderBackground(g, mouseX, mouseY, delta);
+        int x = Math.max(0, Ui.narrowX(width) - Ui.S12);
+        int w = Math.min(width - x, Ui.narrowW(width) + 2 * Ui.S12);
+        Ui.panel(g, x, Ui.S4, w, height - 2 * Ui.S4, 1f);
     }
 
     @Override
@@ -186,27 +197,40 @@ public final class CatalogEditScreen extends Screen {
         super.render(g, mouseX, mouseY, delta);
         int x = Ui.narrowX(width);
         int w = Ui.narrowW(width);
-        g.drawCenteredString(font, title, width / 2, 10, Ui.TEXT);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_id"), x, 20, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_name"), x, 48, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_author"), x, 76, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_description"), x, 104, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_list"), x, 136, Ui.TEXT_DIM, false);
+        g.drawCenteredString(font, title, width / 2, Ui.S8, Ui.TEXT);
+        Ui.accentRule(g, width / 2, Ui.S8 + font.lineHeight + 2, Ui.ACCENT);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_id"), x, 24, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_name"), x, 54, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_author"), x, 84, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_description"), x, 114, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_list"), x, 148, Ui.TEXT_DIM, false);
+        Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), 1f);
         rows.clear();
         int visible = Math.max(1, (listBottom - listTop) / ROW_H);
         scroll = Math.max(0, Math.min(Math.max(0, draft.groups().size() - visible), scroll));
         for (int slot = 0; slot < visible && scroll + slot < draft.groups().size(); slot++) {
             int index = scroll + slot;
             var group = draft.groups().get(index);
-            int y = listTop + slot * ROW_H;
-            ButtonFlow.Rect rect = new ButtonFlow.Rect(x, y, w, ROW_H - 2);
+            int y = listTop + 1 + slot * ROW_H;
+            ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
             rows.add(rect);
-            if (index == selected) g.fill(x - 2, y, x - 1, rect.bottom(), Ui.ACCENT);
-            g.drawString(font, KeybindOverviewScreen.clip(font, group.name() + " (" + group.functions().size() + ")", w),
-                    x + 4, y + 2, Ui.TEXT, false);
-            g.drawString(font, KeybindOverviewScreen.clip(font, group.functions().size() + " · " + group.functions().stream().limit(2).map(f -> f.modId() + ":" + f.keybindingId()).reduce((a,b) -> a + ", " + b).orElse(""), w), x + 4, y + 13, Ui.TEXT_DIM, false);
+            if (index == selected) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x2666CCFF);
+                g.fill(rect.x(), y, rect.x() + 2, rect.bottom(), Ui.ACCENT);
+            } else if (rect.contains(mouseX, mouseY)) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x18FFFFFF);
+            }
+            g.drawString(font, KeybindOverviewScreen.clip(font, group.name() + " (" + group.functions().size() + ")", rect.width() - 8),
+                    rect.x() + 6, y + 3, Ui.TEXT, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, group.functions().stream().limit(2)
+                    .map(f -> f.modId() + ":" + f.keybindingId()).reduce((a, b) -> a + ", " + b).orElse(""),
+                    rect.width() - 8), rect.x() + 6, y + 14, Ui.TEXT_DIM, false);
             if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
                     "gui.keybindoverview.tooltip.catalog_group_row", mouseX, mouseY);
+        }
+        if (error != null) {
+            Ui.pill(g, font, width / 2, Math.max(10, listBottom - 16),
+                    KeybindOverviewScreen.clip(font, error, Math.max(60, w - 8)), Ui.FAIL, 1f);
         }
     }
 }

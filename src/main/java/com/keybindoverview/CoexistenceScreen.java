@@ -63,13 +63,16 @@ public class CoexistenceScreen extends Screen {
             } else sayError();
         }));
 
-        List<String> keys = List.of("catalogs", "import_btn", "export_short", "coexistence_reset", "back");
+        List<String> keys = List.of(
+                focusRuleId != null && !focusRuleId.isBlank() ? "quick_group_add_this" : "quick_group_btn",
+                "catalogs", "import_btn", "export_short", "coexistence_reset", "back");
         List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
                 ModLanguage.text("gui.keybindoverview." + k))).toList();
         ButtonFlow.Result flow = ButtonFlow.flow(widths, x, 52, w, Ui.S4, Ui.BTN_H);
         for (int i = 0; i < keys.size(); i++) {
             String key = keys.get(i);
             Runnable action = switch (key) {
+                case "quick_group_add_this", "quick_group_btn" -> this::onQuickAddGroup;
                 case "catalogs" -> () -> minecraft.setScreen(new CatalogScreen(this));
                 case "import_btn" -> this::onImport;
                 case "export_short" -> this::onExport;
@@ -168,6 +171,13 @@ public class CoexistenceScreen extends Screen {
                     signature, CoexistenceStore.find(pair)));
         }
         rows.sort(Comparator.comparing(RowModel::pair));
+    }
+
+    private void onQuickAddGroup() {
+        minecraft.setScreen(CatalogGroupScreen.quickAdd(this, parent, focusRuleId, () -> {
+            refreshCatalogs();
+            refreshWidgets();
+        }));
     }
 
     private void onPrimary(RowModel row) {
@@ -306,10 +316,11 @@ public class CoexistenceScreen extends Screen {
         Ui.accentRule(g, this.width / 2, Ui.S12 + this.font.lineHeight + 2,
                 Anim.alpha(Ui.ACCENT, transition.visibility()));
         g.drawString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_list", rows.size()),
-                x, 80, Ui.TEXT_DIM, false);
+                x, listTop - 13, Ui.TEXT_DIM, false);
+        Ui.divider(g, x, listTop - 3, w, transition.visibility());
         if (rows.isEmpty()) {
             g.drawString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_empty"),
-                    x, listTop, Ui.TEXT_FAINT, false);
+                    x, listTop + 4, Ui.TEXT_FAINT, false);
         }
         for (int i = scroll; i < Math.min(rows.size(), scroll + visibleRows); i++) {
             RowModel row = rows.get(i);

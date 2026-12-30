@@ -28,7 +28,8 @@ public final class CatalogFunctionPickerScreen extends Screen {
     private int listTop;
     private int listBottom;
 
-    private record Choice(CoexistenceCatalogs.FunctionRef ref, String modName, String functionName) {}
+    private record Choice(CoexistenceCatalogs.FunctionRef ref, KeybindGroups.Group group,
+                          KeybindGroups.BindEntry entry, int modColor) {}
 
     public CatalogFunctionPickerScreen(Screen parent, List<CoexistenceCatalogs.FunctionRef> initial,
                                        Consumer<List<CoexistenceCatalogs.FunctionRef>> onDone) {
@@ -43,10 +44,14 @@ public final class CatalogFunctionPickerScreen extends Screen {
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
         all.clear();
-        for (KeybindGroups.Group group : KeybindGroups.collect(minecraft)) {
+        List<KeybindGroups.Group> groups = KeybindGroups.collect(minecraft);
+        KeybindColors.assignGroupColors(groups.stream().map(KeybindGroups.Group::groupKey).toList());
+        for (int i = 0; i < groups.size(); i++) {
+            KeybindGroups.Group group = groups.get(i);
+            int color = KeybindColors.colorFor(group.groupKey(), i);
             for (KeybindGroups.BindEntry entry : group.entries()) {
                 var ref = new CoexistenceCatalogs.FunctionRef(entry.functionModId(), entry.ruleId());
-                all.add(new Choice(ref, group.displayName(), entry.display()));
+                all.add(new Choice(ref, group, entry, color));
             }
         }
         search = new EditBox(font, x, 30, w, Ui.BTN_H, Component.empty());
@@ -71,14 +76,20 @@ public final class CatalogFunctionPickerScreen extends Screen {
     }
 
     private void applyFilter() {
-        String query = search == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
-        List<Choice> matches = new ArrayList<>();
+        String query = search == null ? "" : search.getValue().trim();
+        boolean active = !query.isEmpty();
+        List<Choice> strong = new ArrayList<>();
+        List<Choice> weak = new ArrayList<>();
         for (Choice choice : all) {
-            String haystack = (choice.modName() + " " + choice.functionName() + " "
-                    + choice.ref().modId() + " " + choice.ref().keybindingId()).toLowerCase(Locale.ROOT);
-            if (query.isEmpty() || haystack.contains(query)) matches.add(choice);
+            if (!active) {
+                strong.add(choice);
+                continue;
+            }
+            int q = SearchUtil.entryQuality(query, choice.entry(), choice.group());
+            if (q >= 2) strong.add(choice);
+            else if (q == 1) weak.add(choice);
         }
-        filtered = List.copyOf(matches);
+        filtered = List.copyOf(strong.isEmpty() ? weak : strong);
         scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
     }
 
@@ -108,33 +119,54 @@ public final class CatalogFunctionPickerScreen extends Screen {
     }
 
     @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        super.renderBackground(g, mouseX, mouseY, delta);
+        int x = Math.max(0, Ui.wideX(width) - Ui.S8);
+        int w = Math.min(width - x, Ui.wideW(width) + 2 * Ui.S8);
+        Ui.panel(g, x, Ui.S4, w, height - 2 * Ui.S4, 1f);
+    }
+
+    @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.render(g, mouseX, mouseY, delta);
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
-        g.drawCenteredString(font, title, width / 2, 10, Ui.TEXT);
+        g.drawCenteredString(font, title, width / 2, Ui.S8, Ui.TEXT);
+        Ui.accentRule(g, width / 2, Ui.S8 + font.lineHeight + 2, Ui.ACCENT);
         g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_selected", selected.size()),
                 x, listTop - 10, Ui.TEXT_DIM, false);
+        Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), 1f);
         rows.clear();
         scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
         for (int slot = 0; slot < visible() && scroll + slot < filtered.size(); slot++) {
             int index = scroll + slot;
             Choice choice = filtered.get(index);
             int y = listTop + slot * ROW_H;
-            ButtonFlow.Rect rect = new ButtonFlow.Rect(x, y, w, ROW_H - 2);
+            ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
             rows.add(rect);
             boolean checked = selected.containsKey(choice.ref().key());
-            if (checked) g.fill(x, y, x + 3, rect.bottom(), Ui.ACCENT);
-            else if (rect.contains(mouseX, mouseY)) g.fill(x, y, x + w, rect.bottom(), 0x18FFFFFF);
-            g.drawString(font, checked ? "✓" : "+", x + 7, y + 7, checked ? Ui.OK : Ui.TEXT_DIM, false);
-            g.drawString(font, KeybindOverviewScreen.clip(font, choice.functionName(), w - 34),
-                    x + 22, y + 2, Ui.functionNameColor(), false);
-            g.drawString(font, KeybindOverviewScreen.clip(font, choice.modName() + " · "
-                    + choice.ref().keybindingId(), w - 34), x + 22, y + 14, Ui.TEXT_DIM, false);
+            if (checked) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x2666CCFF);
+                g.fill(rect.x(), y, rect.x() + 2, rect.bottom(), Ui.ACCENT);
+            } else if (rect.contains(mouseX, mouseY)) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x18FFFFFF);
+            }
+            g.drawString(font, checked ? "✓" : "+", rect.x() + 6, y + 7, checked ? Ui.OK : Ui.TEXT_DIM, false);
+            Ui.swatch(g, rect.x() + 18, y + 9, 6, choice.modColor());
+            int chipW = font.width(choice.entry().keyText()) + Ui.S8;
+            int chipX = rect.right() - chipW - 4;
+            Ui.keycap(g, font, chipX, y + 5, font.lineHeight + 3, choice.entry().keyText(),
+                    choice.entry().hasConflict() ? Ui.HARD : Ui.CHIP_EDGE,
+                    choice.entry().unbound() ? Ui.TEXT_FAINT : Ui.TEXT);
+            int textMax = Math.max(20, chipX - (rect.x() + 28) - 6);
+            g.drawString(font, KeybindOverviewScreen.clip(font, choice.entry().display(), textMax),
+                    rect.x() + 28, y + 2, Ui.functionNameColor(), true);
+            g.drawString(font, KeybindOverviewScreen.clip(font, choice.group().displayName() + " · "
+                    + choice.ref().keybindingId(), textMax), rect.x() + 28, y + 14, Ui.TEXT_DIM, false);
             if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
                     "gui.keybindoverview.tooltip.catalog_function_row", mouseX, mouseY);
         }
         if (filtered.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"),
-                x, listTop, Ui.TEXT_DIM, false);
+                x + 8, listTop + 8, Ui.TEXT_DIM, false);
     }
 }

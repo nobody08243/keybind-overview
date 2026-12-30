@@ -307,7 +307,9 @@ public class ProfileScreen extends Screen {
         rowRects.clear();
         arrowRects.clear();
 
-        g.drawString(this.font, ModLanguage.get("gui.keybindoverview.presets_list"), x, y, Ui.TEXT_DIM, false);
+        g.drawString(this.font,
+                KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.presets_list"),
+                        Math.max(40, w - 28)), x, y, Ui.TEXT_DIM, false);
         y += Ui.S12;
 
         int bottom = this.height - 26;

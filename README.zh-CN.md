@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-**[下载 Keybind Overview 1.6.5](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.5/keybind-overview-1.6.5.jar)** · [最新版本](https://github.com/nobody08243/keybind-overview/releases/latest) · [全部版本](https://github.com/nobody08243/keybind-overview/releases)
+**[下载 Keybind Overview 1.6.6](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.6/keybind-overview-1.6.6.jar)** · [最新版本](https://github.com/nobody08243/keybind-overview/releases/latest) · [全部版本](https://github.com/nobody08243/keybind-overview/releases)
 
 Minecraft **1.21.11** · Fabric · Java **21+** · 客户端模组 · MIT
 
@@ -12,9 +12,9 @@ Minecraft **1.21.11** · Fabric · Java **21+** · 客户端模组 · MIT
 
 Keybind Overview 是面向大型 Fabric 整合包的客户端快捷键管理器。它按模组分组列出已注册快捷键，支持改绑和撤销，用不同级别表示冲突，把绑定绘制到键盘与三键／五键鼠标图上，并能推荐空闲键、保存整套键位方案。它还可以读取 MaLiLib 热键和只读的 Command Keys 宏。
 
-智能冲突过滤使用明确、可分享的**功能级可共存目录**。运行时不会调用 AI 或网络服务；1.6.5 默认不包含任何已启用的内置共存组。
+智能冲突过滤使用明确、可分享的**功能级可共存目录**。运行时不会调用 AI 或网络服务；1.6.6 默认不包含任何已启用的内置共存组。
 
-> **验证边界：** 1.6.5 已通过 109 项自动化测试和使用 Java 21 测试 JVM 的完整干净构建，独立干净副本复建出的主 JAR 逐字节一致。本版尚未完成完整的游戏内画面与输入实测，旧版本的实机结果不作为最新版界面的验证证明。
+> **验证边界：** 1.6.6 已通过 112 项自动化测试和使用 Java 21 测试 JVM 的完整干净构建。本版尚未完成完整的游戏内画面与输入实测，旧版本的实机结果不作为最新版界面的验证证明。
 
 ## 依赖
 
@@ -30,7 +30,7 @@ Keybind Overview 是面向大型 Fabric 整合包的客户端快捷键管理器�
 ## 安装
 
 1. 为 Minecraft 1.21.11 安装 Fabric Loader 和 Mod Menu，使用 Java 21 或更新版本。
-2. 下载 [`keybind-overview-1.6.5.jar`](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.5/keybind-overview-1.6.5.jar)，放入 `mods` 文件夹。`-sources.jar` 是源码包，不是要安装的模组。
+2. 下载 [`keybind-overview-1.6.6.jar`](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.6/keybind-overview-1.6.6.jar)，放入 `mods` 文件夹。`-sources.jar` 是源码包，不是要安装的模组。
 3. 打开 **Mod Menu → Keybind Overview → 配置**。主菜单和世界内都可以打开界面。
 
 模组故意不提供自己的全局打开快捷键。Mod Menu 是唯一入口，因此本模组不会再占用整合包里的另一个按键。
@@ -94,7 +94,7 @@ Keybind Overview 是面向大型 Fabric 整合包的客户端快捷键管理器�
 
 智能冲突过滤只在两个具体功能被明确确认可共存时隐藏重复输入，不使用 AI、在线查询或整个模组级别的忽略名单。
 
-- **默认数据：** 1.6.5 有零个已启用内置目录组，旧版自带的 Litematica `easyPlace`／原版 `use` 默认规则已移除。没有既有个人规则时，不创建或导入并启用组，就不会自动隐藏冲突。
+- **默认数据：** 1.6.6 有零个已启用内置目录组，旧版自带的 Litematica `easyPlace`／原版 `use` 默认规则已移除。没有既有个人规则时，不创建或导入并启用组，就不会自动隐藏冲突。
 - **功能身份：** 每个成员由 `modId + keybindingId` 稳定标识，不用显示名称或当前按键作为身份。
 - **分组：** 每组至少包含两个不同的具体功能，同模组和跨模组均可。
 - **两两过滤：** 已启用组内任意两个功能都允许共存；与组外功能的冲突仍然显示。
@@ -146,7 +146,7 @@ Keybind Overview 是面向大型 Fabric 整合包的客户端快捷键管理器�
 
 ### 两种不同的旧数据
 
-1. **旧 catalog schema v1：**组内只有 `mods` 数组的文件无法确定具体功能。1.6.5 仍在管理页显示它们，但停止应用。点击**迁移到 v2**只会新建一个以 `-v2` 结尾的禁用元数据副本，之后需手动选择功能；原文件保留，不会静默转换或删除。
+1. **旧 catalog schema v1：**组内只有 `mods` 数组的文件无法确定具体功能。1.6.6 仍在管理页显示它们，但停止应用。点击**迁移到 v2**只会新建一个以 `-v2` 结尾的禁用元数据副本，之后需手动选择功能；原文件保留，不会静默转换或删除。
 2. **手动成对规则：**`config/keybindoverview/coexistence-rules.json` 是另一种旧格式。其中已有的成对规则仍然受支持，并与启用的 schema v2 目录合并，文件不会删除。
 
 ## 操作表
@@ -188,15 +188,14 @@ Keybind Overview 在本地运行，**运行时不发起 AI 或网络请求**。�
 
 ## 验证
 
-已发布的 1.6.5 主 JAR：
+已发布的 1.6.6 主 JAR：
 
-- Java 21 测试 JVM：**109 项测试，0 失败、0 错误、0 跳过**。
+- Java 21 测试 JVM：**112 项测试，0 失败、0 错误、0 跳过**。
 - 完整 `clean test build` 成功。
-- 不含原构建缓存的独立干净副本复建成功，主 JAR 逐字节一致。
-- 主 JAR 大小：**467,872 字节**。
-- SHA-256：`F7A1CB7D9C15A12682CF892B21053AD87BF6A0B5135AC23D931DB56C27F7D244`。
+- 主 JAR 大小：**497,099 字节**。
+- SHA-256：`316A90D2B4645EB555145315D16C26266588CB07C012367FDA0E4C58C9F5C5AC`。
 
-旧版本做过若干游戏内检查，但这些历史结果不代表 1.6.5 已完整覆盖。尤其是最新目录界面、模组功能名称翻译、真实 M4/M5 硬件和当前完整交互流程，仍值得进行游戏内验证。
+旧版本做过若干游戏内检查，但这些历史结果不代表 1.6.6 已完整覆盖。尤其是最新的快捷双栏共存组编辑器、源模组原色与注释显示、模组功能名称翻译、真实 M4/M5 硬件和当前完整交互流程，仍值得进行游戏内验证。
 
 ## 从源码构建
 

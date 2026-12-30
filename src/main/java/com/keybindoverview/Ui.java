@@ -36,6 +36,9 @@ public final class Ui {
     public static final int PANEL = 0xE8101018;
     public static final int PANEL_EDGE = 0xFF3B3F52;
     public static final int PANEL_INNER = 0xFF1A1C24;
+    public static final int CARD = 0xFF1D202A;
+    public static final int CARD_HOVER = 0xFF262A38;
+    public static final int DIVIDER = 0x38565E76;
     public static final int CHIP = 0xFF23252F;
     public static final int CHIP_EDGE = 0xFF3B3F52;
     public static final int ACCENT = 0xFF66CCFF;
@@ -125,6 +128,30 @@ public final class Ui {
         g.renderOutline(x, y, w, h, Anim.alpha(PANEL_EDGE, v));
         g.fill(x + 1, y + 1, x + w - 1, y + 2, Anim.alpha(0x16FFFFFF, v));
         g.pose().popMatrix();
+    }
+
+    /** Subtle horizontal hairline divider between toolbar and content areas. */
+    public static void divider(GuiGraphics g, int x, int y, int width, float visibility) {
+        if (width <= 0) return;
+        g.fill(x, y, x + width, y + 1, Anim.alpha(DIVIDER, visibility));
+    }
+
+    /** Framed inner surface used for split-pane lists and cards. */
+    public static void innerBox(GuiGraphics g, int x, int y, int w, int h, float visibility) {
+        if (w <= 0 || h <= 0) return;
+        g.fill(x, y, x + w, y + h, Anim.alpha(0xB8141720, visibility));
+        g.renderOutline(x, y, w, h, Anim.alpha(0xFF2E3345, visibility));
+    }
+
+    /** Subtle 7x9 indicator showing a binding has a source-mod comment/description. */
+    public static void commentBadge(GuiGraphics g, Font font, int x, int y, int h, int color) {
+        int bw = 8;
+        int bh = Math.min(h - 4, 9);
+        int by = y + (h - bh) / 2;
+        g.fill(x, by, x + bw, by + bh, Anim.alpha(0xFF232836, 1f));
+        g.renderOutline(x, by, bw, bh, Anim.alpha(0xFF3B4358, 1f));
+        g.fill(x + 3, by + 2, x + 5, by + 3, color);
+        g.fill(x + 3, by + 4, x + 5, by + bh - 2, color);
     }
 
     /** Short accent rule under a title. */

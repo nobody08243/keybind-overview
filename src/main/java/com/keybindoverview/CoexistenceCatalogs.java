@@ -205,9 +205,22 @@ public final class CoexistenceCatalogs {
         return GSON.toJson(root) + "\n";
     }
 
-    /** Expands function groups to exact binding pairs, regardless of the currently bound keys. */
+    /**
+     * Expands function groups to exact binding pairs, regardless of the currently bound keys.
+     * Indexes bindings once by normalized (modId, id) so lookup is O(B + G * F^2) instead of
+     * scanning all bindings for every pair of functions in every group.
+     */
     public static Set<CoexistencePair> activePairs(Collection<Catalog> catalogs,
                                                     Collection<CoexistenceFilter.Binding> bindings) {
+        if (catalogs == null || catalogs.isEmpty() || bindings == null || bindings.isEmpty()) {
+            return Set.of();
+        }
+        java.util.Map<String, List<CoexistenceFilter.Binding>> byRef = new java.util.HashMap<>();
+        for (CoexistenceFilter.Binding binding : bindings) {
+            if (binding == null) continue;
+            String key = normalizeModId(binding.modId()) + "\n" + binding.id();
+            byRef.computeIfAbsent(key, k -> new ArrayList<>(1)).add(binding);
+        }
         Set<CoexistencePair> out = new LinkedHashSet<>();
         for (Catalog catalog : catalogs) {
             if (catalog == null || !catalog.enabled()) continue;
@@ -215,11 +228,18 @@ public final class CoexistenceCatalogs {
                 if (!group.usable()) continue;
                 List<FunctionRef> functions = group.functions();
                 for (int i = 0; i < functions.size(); i++) {
+                    FunctionRef refA = functions.get(i);
+                    if (!refA.valid()) continue;
+                    List<CoexistenceFilter.Binding> matchesA = byRef.get(refA.key());
+                    if (matchesA == null) continue;
                     for (int j = i + 1; j < functions.size(); j++) {
-                        for (CoexistenceFilter.Binding a : bindings) {
-                            if (!functions.get(i).matches(a)) continue;
-                            for (CoexistenceFilter.Binding b : bindings) {
-                                if (a == b || !functions.get(j).matches(b)) continue;
+                        FunctionRef refB = functions.get(j);
+                        if (!refB.valid()) continue;
+                        List<CoexistenceFilter.Binding> matchesB = byRef.get(refB.key());
+                        if (matchesB == null) continue;
+                        for (CoexistenceFilter.Binding a : matchesA) {
+                            for (CoexistenceFilter.Binding b : matchesB) {
+                                if (a == b) continue;
                                 CoexistencePair pair = CoexistencePair.safe(a.id(), b.id());
                                 if (pair != null) out.add(pair);
                             }

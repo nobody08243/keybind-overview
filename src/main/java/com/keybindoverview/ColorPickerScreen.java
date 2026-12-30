@@ -168,12 +168,14 @@ public class ColorPickerScreen extends Screen {
         int previewColor = (Math.round(previewR.update((targetColor >> 16) & 0xFF, now, 18f)) << 16)
                 | (Math.round(previewG.update((targetColor >> 8) & 0xFF, now, 18f)) << 8)
                 | Math.round(previewB.update(targetColor & 0xFF, now, 18f));
-        g.drawString(this.font, ModLanguage.get("gui.keybindoverview.picker_preview"), x0, py, Ui.TEXT_DIM, false);
-        Ui.swatch(g, x0 + this.font.width(ModLanguage.get("gui.keybindoverview.picker_preview")) + Ui.S8,
-                py, 10, previewColor);
-        g.drawString(this.font, groupDisplay,
-                x0 + this.font.width(ModLanguage.get("gui.keybindoverview.picker_preview")) + Ui.S8 + 10 + Ui.S8,
-                py, Ui.TEXT, true);
+        String previewLabel = ModLanguage.get("gui.keybindoverview.picker_preview");
+        int previewLabelW = this.font.width(previewLabel);
+        int nameX = x0 + previewLabelW + Ui.S8 + 10 + Ui.S8;
+        int nameMaxW = Math.max(20, gridWidth() - (nameX - x0));
+        g.drawString(this.font, previewLabel, x0, py, Ui.TEXT_DIM, false);
+        Ui.swatch(g, x0 + previewLabelW + Ui.S8, py, 10, previewColor);
+        g.drawString(this.font, KeybindOverviewScreen.clip(this.font, groupDisplay, nameMaxW),
+                nameX, py, Ui.TEXT, true);
         int overlay = transition.overlayArgb();
         if (overlay != 0) {
             g.fill(0, 0, this.width, this.height, overlay);

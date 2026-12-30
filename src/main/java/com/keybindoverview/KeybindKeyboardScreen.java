@@ -497,6 +497,8 @@ public class KeybindKeyboardScreen extends Screen {
         super.render(g, mouseX, mouseY, delta);
         g.drawCenteredString(this.font, this.title, this.width / 2, Ui.S8,
                 Anim.alpha(Ui.TEXT, transition.visibility()));
+        Ui.accentRule(g, this.width / 2, Ui.S8 + this.font.lineHeight + 2,
+                Anim.alpha(Ui.ACCENT, transition.visibility()));
         if (focusSaveKey != null || soloSticky) {
             String hint = ModLanguage.get("gui.keybindoverview.kb_nav_hint");
             int titleW = this.font.width(this.title);
@@ -532,16 +534,19 @@ public class KeybindKeyboardScreen extends Screen {
         List<List<KeybindLayout.Key>> activeRows = KeybindLayout.rowsFor(SessionState.layoutMode);
         hiddenByLayout = countHiddenByLayout(activeRows);
         Set<String> litKeys = activeComboKeys();
+        boolean willPauseFreeKeys = SessionState.freeKeysOnly
+                && (soloSticky || !SessionState.keyboardGroupLocks().isEmpty() || litKeys != null);
+        int noticeCount = (hiddenByLayout > 0 ? 1 : 0) + (willPauseFreeKeys ? 1 : 0);
+        int noticeGap = noticeCount > 0 ? noticeCount * 11 + 8 : 0;
         double maxUnits = maxUnits(activeRows);
         boolean sideButtons = SessionState.mouseButtons.hasSideButtons();
-        // Size the keyboard first with only the minimum legend reserve. Extra height becomes
-        // useful legend rows instead of forcing the keyboard smaller or capping it at two rows.
-        int availH = Math.max(60, this.height - toolbarHeight - 46 - 12);
+        // Size the keyboard first with only the minimum legend reserve plus any active notice slot.
+        int availH = Math.max(60, this.height - toolbarHeight - 46 - 12 - noticeGap);
         int u = KeyboardLayoutMath.keyUnit(contentW, availH, maxUnits, activeRows.size(), sideButtons);
         int rowH = u;
         int kbY = toolbarHeight + 4;
         int keyboardBottom = kbY + rowH * activeRows.size();
-        int legendY = keyboardBottom + 12;
+        int legendY = keyboardBottom + 12 + noticeGap;
         int legendH = computeLegendHeight(Math.max(30, this.height - legendY));
         lastLegendY = legendY;
         lastLegendHeight = legendH;
@@ -556,13 +561,14 @@ public class KeybindKeyboardScreen extends Screen {
         renderMouse(g, mouseX, mouseY,
                 KeyboardLayoutMath.mouseX(contentX, contentW) + mouseOffset,
                 kbY, rowH, activeRows.size(), litKeys);
-        int noticeY = legendY - 2;
+        // Notices sit cleanly in their reserved slot between keyboardBottom and legendY.
+        int noticeY = keyboardBottom + 5;
         if (hiddenByLayout > 0) {
             g.drawCenteredString(this.font,
                     KeybindOverviewScreen.clip(this.font,
                             ModLanguage.get("gui.keybindoverview.layout_hidden", hiddenByLayout), this.width - 16),
                     this.width / 2, noticeY, 0xFFFFD97A);
-            noticeY -= 11;
+            noticeY += 11;
         }
         if (freeKeysPaused) {
             g.drawCenteredString(this.font,
@@ -577,15 +583,25 @@ public class KeybindKeyboardScreen extends Screen {
         }
 
         if (tooltip != null) {
-            List<String> lines = List.of(tooltip.split("\n"));
-            int lineH = 11;
+            int maxTooltipW = Math.min(340, Math.max(120, this.width - 20));
+            List<net.minecraft.util.FormattedCharSequence> lines = new ArrayList<>();
             int w = 0;
-            for (String s : lines) w = Math.max(w, this.font.width(s));
+            for (String raw : tooltip.split("\n")) {
+                if (raw.isEmpty()) {
+                    lines.add(net.minecraft.util.FormattedCharSequence.EMPTY);
+                    continue;
+                }
+                for (var part : this.font.split(Component.literal(raw), maxTooltipW)) {
+                    lines.add(part);
+                    w = Math.max(w, this.font.width(part));
+                }
+            }
+            int lineH = this.font.lineHeight + 2;
             int h = lines.size() * lineH;
-            int tx = Math.min(mouseX + 8, this.width - w - 10);
-            int ty = Math.min(mouseY + 12, this.height - h - 8);
-            g.fill(tx - 3, ty - 3, tx + w + 3, ty + h + 3, 0xF0101018);
-            g.renderOutline(tx - 3, ty - 3, w + 6, h + 6, 0xFF3B3F52);
+            int tx = Math.max(6, Math.min(mouseX + 8, this.width - w - 8));
+            int ty = Math.max(6, Math.min(mouseY + 12, this.height - h - 8));
+            g.fill(tx - 4, ty - 4, tx + w + 4, ty + h + 3, 0xF4101018);
+            g.renderOutline(tx - 4, ty - 4, w + 8, h + 7, 0xFF3B3F52);
             for (int i = 0; i < lines.size(); i++) {
                 g.drawString(this.font, lines.get(i), tx, ty + i * lineH, 0xFFE8E8E8, true);
             }
@@ -1001,8 +1017,10 @@ public class KeybindKeyboardScreen extends Screen {
             sb.append('[').append(modName).append("] ").append(l.display()).append(" : ").append(l.keyText());
             String description = l.entry().description();
             if (description != null && !description.isBlank()) {
-                String oneLine = description.replaceAll("\\s+", " ").trim();
-                sb.append("\n    ").append(clip(this.font, oneLine, Math.min(360, this.width - 32)));
+                for (String para : description.split("\n")) {
+                    String trimmed = para.trim();
+                    if (!trimmed.isEmpty()) sb.append("\n    ").append(trimmed);
+                }
             }
         }
         if (ls.size() > limit) {

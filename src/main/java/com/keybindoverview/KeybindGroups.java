@@ -246,14 +246,24 @@ public final class KeybindGroups {
 
         List<Raw> raws = new ArrayList<>();
         Map<String, String> groupNames = new HashMap<>();
+        // Precompute normalized mod-name -> modId once instead of scanning all mods per binding.
+        Map<String, String> modByNormName = new HashMap<>(byId.size() * 2);
+        for (Map.Entry<String, ModContainer> entry : byId.entrySet()) {
+            String id = entry.getKey();
+            modByNormName.putIfAbsent(normalizeId(id), id);
+            String meta = entry.getValue().getMetadata().getName();
+            if (meta != null && !meta.isBlank()) {
+                modByNormName.putIfAbsent(normalizeId(meta), id);
+            }
+        }
 
         // 1) vanilla registry
         for (KeyMapping km : all.values()) {
             Raw r = new Raw();
             r.baseId = "vanilla:" + km.getName();
             r.ruleId = uniqueId(usedRuleIds, r.baseId);
-            r.groupKey = resolveGroupKey(km, byId);
-            r.functionModId = resolveGroupKey(km, byId, false);
+            r.groupKey = resolveGroupKey(km, byId, modByNormName, true);
+            r.functionModId = resolveGroupKey(km, byId, modByNormName, false);
             r.rawName = km.getName();
             r.display = ModLanguage.bindingName(r.functionModId, km.getName());
             r.id = uniqueId(usedIds, r.baseId);
@@ -264,8 +274,7 @@ public final class KeybindGroups {
             AmecsCompat.Modifiers amecs = AmecsCompat.readBoundModifiers(km);
             r.modifierAware = amecs != null;
             r.extras = amecs == null ? List.of() : amecs.extraSaveKeys();
-            r.description = ModLanguage.optional(km.getName() + ".desc");
-            if (r.description.isEmpty()) r.description = ModLanguage.optional(km.getName() + ".description");
+            r.description = resolveVanillaDescription(km.getName());
             r.unbound = km.isUnbound();
             r.isDefault = km.isDefault();
             r.source = km;
@@ -279,13 +288,23 @@ public final class KeybindGroups {
             r.baseId = "malilib:" + h.modName() + "/" + h.categoryName() + "/" + h.configName();
             r.ruleId = uniqueId(usedRuleIds,
                     "malilib:" + h.modName() + "/" + h.categoryKey() + "/" + h.configName());
-            r.groupKey = resolveModNameToGroupKey(h.modName(), byId);
-            r.functionModId = resolveModNameToGroupKey(h.modName(), byId, false);
+            r.groupKey = resolveModNameToGroupKey(h.modName(), byId, modByNormName, true);
+            r.functionModId = resolveModNameToGroupKey(h.modName(), byId, modByNormName, false);
             String entryOverride = KeybindColors.groupOverride(r.baseId);
             if (entryOverride != null && !entryOverride.isBlank()) r.groupKey = entryOverride;
             r.rawName = h.configName();
-            r.display = ModLanguage.bindingName(r.functionModId, h.configName(), h.displayName());
+            // Prefer the source mod's live display string first so original colors/formatting
+            // (e.g. MiniHUD/Tweakeroo/Litematica/TweakerMore § codes) match the source GUI strictly.
+            if (h.displayName() != null && !h.displayName().isBlank()
+                    && !MalilibCompat.stripFormatting(h.displayName()).equals(h.configName())) {
+                r.display = h.displayName();
+            } else {
+                r.display = ModLanguage.bindingName(r.functionModId, h.configName(), h.displayName());
+            }
             r.description = h.description();
+            if (r.description == null || r.description.isBlank()) {
+                r.description = resolveMalilibCommentFallback(r.functionModId, h.modName(), h.configName());
+            }
             // Category matters: two hotkeys of the same mod can share a config name.
             r.id = uniqueId(usedIds, r.baseId);
             r.keyText = h.unbound()
@@ -367,7 +386,8 @@ public final class KeybindGroups {
                 // vanilla entries first, then malilib/adapter; each sorted alphabetically by name
                 if (a.source() == null && b.source() != null) return 1;
                 if (a.source() != null && b.source() == null) return -1;
-                return a.display().compareToIgnoreCase(b.display());
+                return MalilibCompat.stripFormatting(a.display())
+                        .compareToIgnoreCase(MalilibCompat.stripFormatting(b.display()));
             });
             boolean isAdapterOnly = e.getKey().equals("commandkeys")
                     && entries.stream().noneMatch(en -> en.source() != null);
@@ -552,11 +572,59 @@ public final class KeybindGroups {
      * mod metadata names, and finally the category path. Anything else falls back to
      * "minecraft" - add a {@code groupOverrides} entry in the config for those.
      */
-    static String resolveGroupKey(KeyMapping km, Map<String, ModContainer> byId) {
-        return resolveGroupKey(km, byId, true);
+    private static String resolveVanillaDescription(String keyName) {
+        if (keyName == null || keyName.isBlank()) return "";
+        for (String suffix : new String[]{".desc", ".description", ".comment", ".tooltip"}) {
+            String v = ModLanguage.optional(keyName + suffix);
+            if (!v.isEmpty()) return MalilibCompat.normalizeComment(v, keyName);
+        }
+        return "";
     }
 
-    private static String resolveGroupKey(KeyMapping km, Map<String, ModContainer> byId, boolean cosmeticOverride) {
+    /**
+     * Fallback comment lookup for Masa family (MaLiLib, MiniHUD, Tweakeroo, Litematica,
+     * ItemScroller, Syncmatica, etc.) and TweakerMore when live {@code getComment()} is blank.
+     */
+    private static String resolveMalilibCommentFallback(String modId, String modName, String configName) {
+        if (configName == null || configName.isBlank()) return "";
+        List<String> prefixes = new ArrayList<>(3);
+        if (modId != null && !modId.isBlank()) prefixes.add(modId.toLowerCase(Locale.ROOT));
+        String normMod = normalizeId(modName);
+        if (!normMod.isEmpty() && !prefixes.contains(normMod)) prefixes.add(normMod);
+        String lowerName = configName.toLowerCase(Locale.ROOT);
+        for (String p : prefixes) {
+            for (String candidate : new String[]{
+                    p + ".config.comment." + configName,
+                    p + ".config." + configName + ".comment",
+                    p + ".config.hotkey.comment." + configName,
+                    p + ".config.hotkeys.comment." + configName,
+                    p + ".config.generic.comment." + configName,
+                    p + ".config.tweak.comment." + configName,
+                    p + ".config.tweaks.comment." + configName,
+                    p + ".config.feature_toggle.comment." + configName,
+                    p + ".config.info_line.comment." + configName,
+                    p + ".config.renderer_toggle.comment." + configName,
+                    p + ".hotkey.comment." + configName,
+                    p + ".config.comment." + lowerName,
+                    p + ".config." + lowerName + ".comment"
+            }) {
+                String value = ModLanguage.optional(candidate);
+                if (!value.isEmpty()) {
+                    String normalized = MalilibCompat.normalizeComment(value, configName);
+                    if (!normalized.isEmpty()) return normalized;
+                }
+            }
+        }
+        String direct = ModLanguage.optional(configName + ".comment");
+        return direct.isEmpty() ? "" : MalilibCompat.normalizeComment(direct, configName);
+    }
+
+    static String resolveGroupKey(KeyMapping km, Map<String, ModContainer> byId) {
+        return resolveGroupKey(km, byId, null, true);
+    }
+
+    private static String resolveGroupKey(KeyMapping km, Map<String, ModContainer> byId,
+                                          Map<String, String> modByNormName, boolean cosmeticOverride) {
         String override = cosmeticOverride ? KeybindColors.groupOverride("vanilla:" + km.getName()) : null;
         if (override != null && !override.isBlank()) return override;
 
@@ -582,9 +650,14 @@ public final class KeybindGroups {
         for (String seg : segments) {
             String norm = normalizeId(seg);
             if (norm.isEmpty()) continue;
-            for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
-                String meta = e.getValue().getMetadata().getName();
-                if (meta != null && norm.equals(normalizeId(meta))) return e.getKey();
+            if (modByNormName != null) {
+                String matched = modByNormName.get(norm);
+                if (matched != null) return matched;
+            } else {
+                for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
+                    String meta = e.getValue().getMetadata().getName();
+                    if (meta != null && norm.equals(normalizeId(meta))) return e.getKey();
+                }
             }
         }
 
@@ -596,31 +669,12 @@ public final class KeybindGroups {
     }
 
     /** Map a malilib "mod name" (whatever the mod passed to addHotkeysForCategory) to a group key. */
-    private static String resolveModNameToGroupKey(String modName, Map<String, ModContainer> byId) {
-        return resolveModNameToGroupKey(modName, byId, true);
-    }
-
     private static String resolveModNameToGroupKey(String modName, Map<String, ModContainer> byId,
-                                                   boolean cosmeticOverride) {
+                                                   Map<String, String> modByNormName, boolean cosmeticOverride) {
         String override = cosmeticOverride ? KeybindColors.groupOverride("malilibmod:" + modName) : null;
         if (override != null && !override.isBlank()) return override;
-        for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
-            String metaName = e.getValue().getMetadata().getName();
-            if (modName.equalsIgnoreCase(e.getKey())
-                    || (metaName != null && metaName.equalsIgnoreCase(modName))) {
-                return e.getKey();
-            }
-        }
-        String norm = normalizeId(modName);
-        if (!norm.isEmpty()) {
-            for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
-                String metaName = e.getValue().getMetadata().getName();
-                if (norm.equals(normalizeId(e.getKey()))
-                        || (metaName != null && norm.equals(normalizeId(metaName)))) {
-                    return e.getKey();
-                }
-            }
-        }
+        String matched = matchModId(modName, byId, modByNormName);
+        if (matched != null) return matched;
         if (!cosmeticOverride) {
             String stable = normalizeId(modName);
             return stable.isEmpty() ? "unknown" : stable;
@@ -628,24 +682,35 @@ public final class KeybindGroups {
         return "malilib:" + modName.toLowerCase(Locale.ROOT);
     }
 
-    /** Display name for a malilib-only group: original metadata name when matchable, else raw modName. */
-    private static String modNameFallback(String modName, Map<String, ModContainer> byId) {
+    private static String matchModId(String modName, Map<String, ModContainer> byId,
+                                     Map<String, String> modByNormName) {
+        if (modName == null || modName.isBlank()) return null;
+        if (byId.containsKey(modName)) return modName;
+        String lower = modName.toLowerCase(Locale.ROOT);
+        if (byId.containsKey(lower)) return lower;
+        String norm = normalizeId(modName);
+        if (!norm.isEmpty() && modByNormName != null) {
+            String hit = modByNormName.get(norm);
+            if (hit != null) return hit;
+        }
         for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
             String metaName = e.getValue().getMetadata().getName();
             if (modName.equalsIgnoreCase(e.getKey())
-                    || (metaName != null && metaName.equalsIgnoreCase(modName))) {
-                return (metaName != null && !metaName.isBlank()) ? metaName : e.getKey();
+                    || (metaName != null && (metaName.equalsIgnoreCase(modName)
+                    || (!norm.isEmpty() && norm.equals(normalizeId(metaName)))))) {
+                return e.getKey();
             }
         }
-        String norm = normalizeId(modName);
-        if (!norm.isEmpty()) {
-            for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
-                String metaName = e.getValue().getMetadata().getName();
-                if (norm.equals(normalizeId(e.getKey()))
-                        || (metaName != null && norm.equals(normalizeId(metaName)))) {
-                    return (metaName != null && !metaName.isBlank()) ? metaName : e.getKey();
-                }
-            }
+        return null;
+    }
+
+    /** Display name for a malilib-only group: original metadata name when matchable, else raw modName. */
+    private static String modNameFallback(String modName, Map<String, ModContainer> byId) {
+        String id = matchModId(modName, byId, null);
+        if (id != null) {
+            ModContainer c = byId.get(id);
+            String metaName = c != null ? c.getMetadata().getName() : null;
+            return (metaName != null && !metaName.isBlank()) ? metaName : id;
         }
         return modName;
     }

@@ -333,6 +333,11 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
         private boolean rtl = false;
         private String rawName = "";
         private String ruleId = "";
+        private String modName = "";
+        private String description = "";
+        private KeybindGroups.ConflictLevel conflict = KeybindGroups.ConflictLevel.NONE;
+        private boolean unbound = false;
+        private boolean canRebind = true;
 
         public BindRow(String nameText, String keyText, int keyColor, int rowWidth,
                        Consumer<Void> onClick) {
@@ -378,6 +383,39 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             return nameText;
         }
 
+        public String keyText() {
+            return keyText;
+        }
+
+        public void setMetadata(String modName, String description, KeybindGroups.ConflictLevel conflict,
+                                boolean unbound, boolean canRebind) {
+            this.modName = modName == null ? "" : modName;
+            this.description = description == null ? "" : description;
+            this.conflict = conflict == null ? KeybindGroups.ConflictLevel.NONE : conflict;
+            this.unbound = unbound;
+            this.canRebind = canRebind;
+        }
+
+        public String modName() {
+            return modName;
+        }
+
+        public String description() {
+            return description;
+        }
+
+        public KeybindGroups.ConflictLevel conflict() {
+            return conflict;
+        }
+
+        public boolean unbound() {
+            return unbound;
+        }
+
+        public boolean canRebind() {
+            return canRebind;
+        }
+
         @Override
         public boolean isHeader() {
             return false;
@@ -412,9 +450,13 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
             }
 
             int chipH = Math.min(h - 2, font.lineHeight + 3);
-            int chipW = font.width(keyText) + Ui.S8;
+            int maxChipW = Math.max(40, rowWidth * 3 / 5);
+            String shownKey = KeybindOverviewScreen.clip(font, keyText, maxChipW - Ui.S8);
+            int chipW = font.width(shownKey) + Ui.S8;
             int badgeW = badge == null ? 0 : font.width(badge) + Ui.S4;
-            int nameMax = Math.max(1, rowWidth - chipW - badgeW - Ui.S16 - Ui.S12);
+            boolean hasComment = description != null && !description.isBlank();
+            int commentW = hasComment ? 12 : 0;
+            int nameMax = Math.max(1, rowWidth - chipW - badgeW - commentW - Ui.S16 - Ui.S12);
             String label = nameText;
             int fullNameW = font.width(label);
             int nameW = Math.min(fullNameW, nameMax);
@@ -435,8 +477,13 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
                 int nameX = scrollingName ? nameAreaLeft - nameOffset : nameRight - nameW;
                 drawName(g, font, label, nameAreaLeft, nameRight, nameX, textY,
                         displayNameColor, scrollingName);
-                Ui.leader(g, chipX + chipW + badgeW + Ui.S8, nameAreaLeft - Ui.S4, leaderY, leaderColor);
-                Ui.keycap(g, font, chipX, chipY, chipH, keyText, edge, keyCol, hover, press);
+                int commentEnd = nameAreaLeft;
+                if (hasComment && nameAreaLeft - 11 >= chipX + chipW + badgeW + Ui.S4) {
+                    Ui.commentBadge(g, font, nameAreaLeft - 11, y, h, Anim.alpha(Ui.ACCENT, a * 0.72f));
+                    commentEnd -= 11;
+                }
+                Ui.leader(g, chipX + chipW + badgeW + Ui.S8, commentEnd - Ui.S4, leaderY, leaderColor);
+                Ui.keycap(g, font, chipX, chipY, chipH, shownKey, edge, keyCol, hover, press);
                 if (badge != null) {
                     g.drawString(font, badge, chipX + chipW + Ui.S4, textY,
                             Anim.alpha(badgeColor, a), true);
@@ -446,11 +493,19 @@ public class KeybindListWidget extends AbstractSelectionList<KeybindListWidget.R
                 int nameX = x + Ui.S12;
                 drawName(g, font, label, nameX, nameX + nameMax, nameX - nameOffset, textY,
                         displayNameColor, scrollingName);
-                Ui.leader(g, nameX + nameW + Ui.S8, chipX - badgeW - Ui.S4, leaderY, leaderColor);
+                int leaderStart = nameX + nameW + Ui.S8;
+                if (hasComment) {
+                    int bx = nameX + nameW + Ui.S4;
+                    if (bx + 8 <= chipX - badgeW - Ui.S4) {
+                        Ui.commentBadge(g, font, bx, y, h, Anim.alpha(Ui.ACCENT, a * 0.72f));
+                        leaderStart = bx + 8 + Ui.S4;
+                    }
+                }
+                Ui.leader(g, leaderStart, chipX - badgeW - Ui.S4, leaderY, leaderColor);
                 if (badge != null) {
                     g.drawString(font, badge, chipX - badgeW, textY, Anim.alpha(badgeColor, a), true);
                 }
-                Ui.keycap(g, font, chipX, chipY, chipH, keyText, edge, keyCol, hover, press);
+                Ui.keycap(g, font, chipX, chipY, chipH, shownKey, edge, keyCol, hover, press);
             }
         }
 

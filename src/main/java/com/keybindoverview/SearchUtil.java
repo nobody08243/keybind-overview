@@ -43,6 +43,8 @@ public final class SearchUtil {
     public static final int KEY = 1;
     /** Generic marker (e.g. "macro"): only surfaces when nothing stronger matched. */
     public static final int WEAK = 2;
+    /** Description/comment haystack: substring & pinyin matching for tokens of length >= 2. */
+    public static final int DESC = 3;
 
     public record Hay(String text, int kind) {
         public static Hay name(String t) {
@@ -55,6 +57,10 @@ public final class SearchUtil {
 
         public static Hay weak(String t) {
             return new Hay(t, WEAK);
+        }
+
+        public static Hay desc(String t) {
+            return new Hay(t, DESC);
         }
     }
 
@@ -89,12 +95,15 @@ public final class SearchUtil {
                                 rm.getResourceStack(Identifier.fromNamespaceAndPath(ns, "lang/zh_cn.json"));
                         if (stack == null || stack.isEmpty()) continue;
                         Map<String, String> map = new HashMap<>();
-                        try (BufferedReader r = stack.get(0).openAsReader()) {
-                            JsonElement el = JsonParser.parseReader(r);
-                            if (el != null && el.isJsonObject()) {
-                                for (Map.Entry<String, JsonElement> e : el.getAsJsonObject().entrySet()) {
-                                    if (e.getValue().isJsonPrimitive()) {
-                                        map.put(e.getKey(), e.getValue().getAsString());
+                        // Resource stacks run base -> override, so reading all layers preserves pack overrides.
+                        for (Resource res : stack) {
+                            try (BufferedReader r = res.openAsReader()) {
+                                JsonElement el = JsonParser.parseReader(r);
+                                if (el != null && el.isJsonObject()) {
+                                    for (Map.Entry<String, JsonElement> e : el.getAsJsonObject().entrySet()) {
+                                        if (e.getValue().isJsonPrimitive()) {
+                                            map.put(e.getKey(), e.getValue().getAsString());
+                                        }
                                     }
                                 }
                             }
@@ -374,7 +383,9 @@ public final class SearchUtil {
         int best = 0;
         for (Hay h : hays) {
             if (h == null || h.text() == null || h.text().isEmpty()) continue;
-            String lower = h.text().toLowerCase(Locale.ROOT);
+            String clean = MalilibCompat.stripFormatting(h.text());
+            if (clean.isEmpty()) continue;
+            String lower = clean.toLowerCase(Locale.ROOT);
             int kind = h.kind();
             if (kind == KEY) {
                 if (containsBounded(lower, token)) return 2;
@@ -387,10 +398,21 @@ public final class SearchUtil {
                 // The generic marker only answers to the whole word: "m" or "ac" must not
                 // drag in every macro in the pack.
                 if (lower.equals(token) && best < 1) best = 1;
+            } else if (kind == DESC) {
+                // Skip single-character tokens on descriptions to avoid flooding results.
+                if (singleChar) continue;
+                boolean hit = shortToken ? containsBounded(lower, token) : lower.contains(token);
+                if (hit && best < 2) return 2;
+                PyVariant[] py = pinyinVariants(clean);
+                if (py != null) {
+                    for (PyVariant v : py) {
+                        if (pinyinMatch(v, token)) return 2;
+                    }
+                }
             } else {
                 boolean hit = shortToken ? containsBounded(lower, token) : lower.contains(token);
                 if (hit) return 2;
-                PyVariant[] py = pinyinVariants(h.text());
+                PyVariant[] py = pinyinVariants(clean);
                 if (py != null) {
                     for (PyVariant v : py) {
                         boolean ok = singleChar ? v.text().equals(token) : pinyinMatch(v, token);
@@ -424,13 +446,26 @@ public final class SearchUtil {
     }
 
     public static List<Hay> entryHaystacks(KeybindGroups.BindEntry e, KeybindGroups.Group g) {
-        List<Hay> h = new ArrayList<>(8);
+        List<Hay> h = new ArrayList<>(12);
         h.add(Hay.name(e.display()));
         h.add(Hay.name(e.rawName()));
         h.add(Hay.name(e.id()));
         // the Chinese name is indexed no matter which language the UI is in
+        String cleanDisplay = MalilibCompat.stripFormatting(e.display());
         String zh = zhText(e.rawName());
-        if (zh != null && !zh.isEmpty() && !zh.equals(e.display())) h.add(Hay.name(zh));
+        if (zh == null && e.functionModId() != null && !e.functionModId().isEmpty()
+                && e.rawName() != null && e.rawName().indexOf('.') < 0) {
+            zh = zhText(e.functionModId() + ".config." + e.rawName());
+            if (zh == null) zh = zhText(e.functionModId() + ".hotkey." + e.rawName());
+            if (zh == null) zh = zhText(e.functionModId() + ".config.name." + e.rawName());
+            if (zh == null) zh = zhText(e.functionModId() + ".config." + e.rawName() + ".name");
+        }
+        if (zh != null && !zh.isEmpty() && !MalilibCompat.stripFormatting(zh).equals(cleanDisplay)) {
+            h.add(Hay.name(zh));
+        }
+        if (e.description() != null && !e.description().isEmpty()) {
+            h.add(Hay.desc(e.description()));
+        }
         if (e.weakName() != null && !e.weakName().isEmpty()) h.add(Hay.weak(e.weakName()));
         h.add(Hay.key(e.keyText()));
         h.add(Hay.key(e.saveKey()));
@@ -478,7 +513,7 @@ public final class SearchUtil {
     /** Unicode-case and separator-insensitive mod identity, e.g. "Item-Scroller" = "item scroller". */
     static String normalizeModName(String value) {
         if (value == null) return "";
-        String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
+        String normalized = Normalizer.normalize(MalilibCompat.stripFormatting(value), Normalizer.Form.NFKC)
                 .toLowerCase(Locale.ROOT);
         StringBuilder out = new StringBuilder(normalized.length());
         for (int i = 0; i < normalized.length(); i++) {

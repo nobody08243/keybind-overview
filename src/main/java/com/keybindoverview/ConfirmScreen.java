@@ -43,13 +43,22 @@ public class ConfirmScreen extends Screen {
         this.danger = danger;
     }
 
+    private int panelTop() {
+        return Math.max(Ui.S8, (this.height - panelHeight()) / 2);
+    }
+
+    private int panelHeight() {
+        int linesH = messageLines().size() * (font.lineHeight + 2);
+        int wanted = 14 + font.lineHeight + 10 + linesH + 12 + Ui.BTN_H + 14;
+        return Math.min(this.height - 2 * Ui.S8, Math.max(108, wanted));
+    }
+
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.renderBackground(g, mouseX, mouseY, delta);
         int w = Ui.dialogW(this.width);
         int x = Ui.dialogX(this.width);
-        int h = Math.min(this.height - 2 * Ui.S16, 132);
-        Ui.panel(g, x, Math.max(Ui.S8, this.height / 2 - h / 2 - 8), w, h, transition.visibility());
+        Ui.panel(g, x, panelTop(), w, panelHeight(), transition.visibility());
     }
 
     @Override
@@ -72,8 +81,7 @@ public class ConfirmScreen extends Screen {
     }
 
     private int buttonY() {
-        int contentBottom = height / 2 - 30 + messageLines().size() * (font.lineHeight + 2);
-        return Math.min(height - Ui.BTN_H - Ui.S8, contentBottom + Ui.S8);
+        return Math.min(this.height - Ui.BTN_H - Ui.S12, panelTop() + panelHeight() - Ui.BTN_H - 12);
     }
 
     private void confirm() {
@@ -120,13 +128,14 @@ public class ConfirmScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         if (transition.tick()) return;
         super.render(g, mouseX, mouseY, delta);
-        g.drawCenteredString(this.font, this.title, this.width / 2, this.height / 2 - 50,
+        int top = panelTop();
+        g.drawCenteredString(this.font, this.title, this.width / 2, top + 12,
                 Anim.alpha(Ui.TEXT, transition.visibility()));
-        Ui.accentRule(g, this.width / 2, this.height / 2 - 50 + this.font.lineHeight + 2,
+        Ui.accentRule(g, this.width / 2, top + 12 + this.font.lineHeight + 2,
                 Anim.alpha(Ui.ACCENT, transition.visibility()));
         List<FormattedCharSequence> lines =
                 this.font.split(message, Math.max(80, Ui.dialogW(this.width) - 2 * Ui.S12));
-        int y = this.height / 2 - 30;
+        int y = top + 14 + this.font.lineHeight + 10;
         for (FormattedCharSequence line : lines) {
             g.drawCenteredString(this.font, line, this.width / 2, y, Ui.TEXT_DIM);
             y += this.font.lineHeight + 2;

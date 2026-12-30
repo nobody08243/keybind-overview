@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**[Download Keybind Overview 1.6.5](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.5/keybind-overview-1.6.5.jar)** · [Latest release](https://github.com/nobody08243/keybind-overview/releases/latest) · [All releases](https://github.com/nobody08243/keybind-overview/releases)
+**[Download Keybind Overview 1.6.6](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.6/keybind-overview-1.6.6.jar)** · [Latest release](https://github.com/nobody08243/keybind-overview/releases/latest) · [All releases](https://github.com/nobody08243/keybind-overview/releases)
 
 Minecraft **1.21.11** · Fabric · Java **21+** · Client-side · MIT
 
@@ -12,9 +12,9 @@ Minecraft **1.21.11** · Fabric · Java **21+** · Client-side · MIT
 
 Keybind Overview is a client-side keybinding manager for large Fabric modpacks. It groups registered keybindings by mod, supports rebinding and undo, grades conflicts instead of painting everything red, draws bindings on keyboard and three/five-button mouse diagrams, suggests free keys, and stores reusable profiles. It can also read MaLiLib hotkeys and read-only Command Keys macros.
 
-Its smart conflict filter uses explicit, shareable **function-level coexistence catalogs**. It does not call AI or a network service, and version 1.6.5 ships with no enabled built-in coexistence groups.
+Its smart conflict filter uses explicit, shareable **function-level coexistence catalogs**. It does not call AI or a network service, and version 1.6.6 ships with no enabled built-in coexistence groups.
 
-> **Verification boundary:** 1.6.5 passed 109 automated tests and a clean Java 21 test-JVM build. An independent clean copy produced a byte-identical main JAR. A complete live-game visual and input pass for 1.6.5 has not been performed; older in-game results are not presented as verification of the newest interface.
+> **Verification boundary:** 1.6.6 passed 112 automated tests and a clean Java 21 test-JVM build. A complete live-game visual and input pass for 1.6.6 has not been performed; older in-game results are not presented as verification of the newest interface.
 
 ## Requirements
 
@@ -30,7 +30,7 @@ Its smart conflict filter uses explicit, shareable **function-level coexistence 
 ## Installation
 
 1. Install Fabric Loader and Mod Menu for Minecraft 1.21.11. Use Java 21 or newer.
-2. Download [`keybind-overview-1.6.5.jar`](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.5/keybind-overview-1.6.5.jar) and put it in your `mods` folder. The `-sources.jar` file is source code, not the installable mod.
+2. Download [`keybind-overview-1.6.6.jar`](https://github.com/nobody08243/keybind-overview/releases/download/v1.6.6/keybind-overview-1.6.6.jar) and put it in your `mods` folder. The `-sources.jar` file is source code, not the installable mod.
 3. Open **Mod Menu → Keybind Overview → Configure**. The screen can be opened from the title screen or in a world.
 
 There is deliberately no built-in global hotkey for opening the screen. Mod Menu is the single entry point, so this mod does not reserve another key in your pack.
@@ -94,7 +94,7 @@ Smart conflict filtering is separate from this visual grading. Only explicit ena
 
 Smart conflict filtering hides repeated inputs only when their exact functions have been explicitly confirmed to coexist. It does not use AI, online lookups or a whole-mod allowlist.
 
-- **Default:** 1.6.5 contains zero enabled built-in catalog groups. The former packaged Litematica `easyPlace` / vanilla `use` default has been removed. With no existing personal rules, nothing is hidden until you create or import and enable a group.
+- **Default:** 1.6.6 contains zero enabled built-in catalog groups. The former packaged Litematica `easyPlace` / vanilla `use` default has been removed. With no existing personal rules, nothing is hidden until you create or import and enable a group.
 - **Function identity:** every member is identified by `modId` plus stable `keybindingId`, not by its display name or currently bound key.
 - **Groups:** a group needs at least two distinct concrete functions. Same-mod and cross-mod groups are both supported.
 - **Pairwise filtering:** every pair inside an enabled group may coexist. Conflicts with functions outside that group remain visible.
@@ -146,7 +146,7 @@ See the [complete catalog format and validation rules](docs/coexistence-catalogs
 
 ### Two different kinds of legacy data
 
-1. **Old catalog schema v1:** files whose groups contain only `mods` arrays cannot identify concrete functions. They remain visible in the manager but are not applied by 1.6.5. **Migrate to v2** creates a new, disabled metadata copy ending in `-v2`; choose functions manually. The original file is preserved and is not silently converted or deleted.
+1. **Old catalog schema v1:** files whose groups contain only `mods` arrays cannot identify concrete functions. They remain visible in the manager but are not applied by 1.6.6. **Migrate to v2** creates a new, disabled metadata copy ending in `-v2`; choose functions manually. The original file is preserved and is not silently converted or deleted.
 2. **Manually created pair rules:** `config/keybindoverview/coexistence-rules.json` is a different legacy format. Its existing pair rules are still supported and merged with enabled schema v2 catalogs. The file is not removed.
 
 ## Controls and common actions
@@ -188,15 +188,14 @@ Catalog import reads an existing local JSON file only when you provide its path.
 
 ## Verification
 
-For the published 1.6.5 JAR:
+For the published 1.6.6 JAR:
 
-- Java 21 test JVM: **109 tests, 0 failures, 0 errors, 0 skipped**.
+- Java 21 test JVM: **112 tests, 0 failures, 0 errors, 0 skipped**.
 - A clean `clean test build` completed successfully.
-- An independent clean copy without the original build caches produced a byte-identical main JAR.
-- Main JAR size: **467,872 bytes**.
-- SHA-256: `F7A1CB7D9C15A12682CF892B21053AD87BF6A0B5135AC23D931DB56C27F7D244`.
+- Main JAR size: **497,099 bytes**.
+- SHA-256: `316A90D2B4645EB555145315D16C26266588CB07C012367FDA0E4C58C9F5C5AC`.
 
-Earlier versions received various in-game checks, but those historical results do not establish full 1.6.5 coverage. In particular, the latest catalog UI, translated action names, real M4/M5 hardware and the complete current interaction flow still deserve live-game validation.
+Earlier versions received various in-game checks, but those historical results do not establish full 1.6.6 coverage. In particular, the latest quick coexistence group builder, source-mod colors/comments, translated action names, real M4/M5 hardware and the complete current interaction flow still deserve live-game validation.
 
 ## Building from source
 

@@ -46,11 +46,11 @@ public final class CatalogScreen extends Screen {
         selected = Math.max(0, Math.min(selected, views.size() - 1));
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
-        List<String> labels = List.of("catalog_new", "catalog_import", "catalog_open", "catalog_reload", "back");
+        List<String> labels = List.of("quick_group_btn", "catalog_new", "catalog_import", "catalog_open", "catalog_reload", "back");
         List<Integer> widths = labels.stream().map(k -> Ui.measuredWidth(font,
                 ModLanguage.text("gui.keybindoverview." + k))).toList();
         ButtonFlow.Result flow = ButtonFlow.flow(widths, x, 28, w, Ui.S4, Ui.BTN_H);
-        List<Runnable> actions = List.of(this::addCatalog, this::importCatalog, this::openFolder,
+        List<Runnable> actions = List.of(this::quickAddGroup, this::addCatalog, this::importCatalog, this::openFolder,
                 this::reload, this::onClose);
         for (int i = 0; i < labels.size(); i++) {
             final int index = i;
@@ -112,10 +112,15 @@ public final class CatalogScreen extends Screen {
         }
     }
 
+    private void quickAddGroup() {
+        minecraft.setScreen(CatalogGroupScreen.quickAdd(this, undoOwner(), null, this::refreshAfterEdit));
+    }
+
     private void addCatalog() {
         String id = "custom-" + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now());
+        // Default enabled=true so players don't wonder why their new catalog isn't filtering.
         minecraft.setScreen(new CatalogEditScreen(this, new CoexistenceCatalogs.Catalog(id,
-                ModLanguage.get("gui.keybindoverview.catalog_new_name"), "", "", false, List.of()), true));
+                ModLanguage.get("gui.keybindoverview.catalog_new_name"), "", "", true, List.of()), true));
     }
 
     private void editSelected() {
@@ -258,23 +263,28 @@ public final class CatalogScreen extends Screen {
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
         g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_list", views.size()), x, listTop - 12, Ui.TEXT_DIM, false);
+        Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), transition.visibility());
         int visible = Math.max(1, (listBottom - listTop) / ROW_H);
         scroll = Math.max(0, Math.min(Math.max(0, views.size() - visible), scroll));
         rowRects.clear();
         for (int slot = 0; slot < visible && scroll + slot < views.size(); slot++) {
             int index = scroll + slot;
             CoexistenceCatalogs.View view = views.get(index);
-            int y = listTop + slot * ROW_H;
-            ButtonFlow.Rect rect = new ButtonFlow.Rect(x, y, w - 6, ROW_H - 2);
+            int y = listTop + 1 + slot * ROW_H;
+            ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
             rowRects.add(rect);
             boolean hover = rect.contains(mouseX, mouseY);
             if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
-            if (index == selected) g.fill(x - 3, y, x - 1, y + ROW_H - 2, Ui.ACCENT);
-            else if (hover) g.fill(x, y, x + w - 6, y + ROW_H - 2, 0x18FFFFFF);
+            if (index == selected) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x2466CCFF);
+                g.fill(rect.x(), y, rect.x() + 2, rect.bottom(), Ui.ACCENT);
+            } else if (hover) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x18FFFFFF);
+            }
             if (view.error() != null) {
                 String detail = view.legacy() ? ModLanguage.get("gui.keybindoverview.catalog_legacy_v1") : view.error();
-                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + ": " + detail, w - 12),
-                        x + 4, y + 4, Ui.FAIL, false);
+                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + ": " + detail, w - 16),
+                        rect.x() + 6, y + 6, Ui.FAIL, false);
                 if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(detail)), mouseX, mouseY);
                 continue;
             }
@@ -284,10 +294,10 @@ public final class CatalogScreen extends Screen {
             String origin = ModLanguage.get(view.builtIn() ? view.personalOverride()
                     ? "gui.keybindoverview.catalog_origin_override" : "gui.keybindoverview.catalog_origin_builtin"
                     : "gui.keybindoverview.catalog_origin_personal");
-            g.drawString(font, KeybindOverviewScreen.clip(font, catalog.name(), w - 12), x + 4, y + 2, Ui.TEXT, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, catalog.name(), w - 16), rect.x() + 6, y + 2, Ui.TEXT, false);
             g.drawString(font, KeybindOverviewScreen.clip(font, catalog.id() + " · " + state + " · " + origin
-                    + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), w - 12),
-                    x + 4, y + 14, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);
+                    + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), w - 16),
+                    rect.x() + 6, y + 13, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);
             if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
         }
         if (views.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_empty"), x, listTop, Ui.TEXT_DIM, false);

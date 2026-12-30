@@ -45,4 +45,20 @@ class SearchScopeTest {
         assertTrue(SearchUtil.matchesGroup("replay mod", replay));
         assertFalse(SearchUtil.matchesGroup("Alt+I", replay));
     }
+
+    @Test
+    void entrySearchHandlesFormattingCodesCommentsAndKeys() {
+        KeybindGroups.BindEntry entry = new KeybindGroups.BindEntry(
+                "§e轻松放置", "easyPlace", "malilib:litematica/easyPlace", "malilib:litematica/easyPlace",
+                "litematica", "V", "key.keyboard.v", List.of(), false,
+                KeybindGroups.ConflictLevel.NONE, 1, Boolean.TRUE, null, null, "",
+                "§7快速放置投影中的方块", false);
+        KeybindGroups.Group group = new KeybindGroups.Group("litematica", "Litematica", List.of(entry), false);
+        assertEquals(2, SearchUtil.entryQuality("轻松放置", entry, group));
+        assertEquals(2, SearchUtil.entryQuality("qsfz", entry, group));
+        assertEquals(2, SearchUtil.entryQuality("投影", entry, group));
+        assertEquals(2, SearchUtil.entryQuality("v", entry, group));
+        assertEquals(0, SearchUtil.entryQuality("不相关词", entry, group));
+        assertTrue(SearchUtil.matchesGroup("§eLitematica", new KeybindGroups.Group("litematica", "§eLitematica", List.of(), false)));
+    }
 }

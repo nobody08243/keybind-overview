@@ -58,6 +58,9 @@ public class KeybindOverviewScreen extends Screen {
     private Button colorblindButton;
     private Button smartFilterButton;
     private Button hiddenCoexistenceButton;
+    private Button quickGroupButton;
+    private int toolbarBottom = 70;
+    private int baseListTop = 82;
     private KeybindListWidget list;
     private int rowWidth = 100;
     private int barX;
@@ -309,7 +312,8 @@ public class KeybindOverviewScreen extends Screen {
         });
         addRenderableWidget(colorblindButton);
 
-        List<Component> ruleLabels = List.of(smartFilterLabel(), hiddenCoexistenceLabel());
+        List<Component> ruleLabels = List.of(smartFilterLabel(), hiddenCoexistenceLabel(),
+                ModLanguage.text("gui.keybindoverview.quick_group_btn"));
         ButtonFlow.Result rules = ButtonFlow.flow(ruleLabels.stream().map(c -> Ui.measuredWidth(font, c)).toList(),
                 contentX, actions.bottom() + Ui.S4, contentW, Ui.S4, Ui.BTN_H);
         smartFilterButton = Ui.button(font, smartFilterLabel(), "gui.keybindoverview.tooltip.smart_filter",
@@ -322,6 +326,10 @@ public class KeybindOverviewScreen extends Screen {
                 rules.rects().get(1).x(), rules.rects().get(1).y(), rules.rects().get(1).width(), Ui.BTN_H,
                 b -> closeTo(new CoexistenceScreen(this, null)));
         addRenderableWidget(hiddenCoexistenceButton);
+        quickGroupButton = Ui.button(font, ruleLabels.get(2), "gui.keybindoverview.tooltip.quick_group_btn",
+                rules.rects().get(2).x(), rules.rects().get(2).y(), rules.rects().get(2).width(), Ui.BTN_H,
+                b -> closeTo(CatalogGroupScreen.quickAdd(this, this, null, this::refreshCoexistence)));
+        addRenderableWidget(quickGroupButton);
 
         unbindButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.unbind"),
                 "gui.keybindoverview.tooltip.unbind", 0, 0,
@@ -334,11 +342,13 @@ public class KeybindOverviewScreen extends Screen {
         });
         // Painted over the capture overlay; clicks use the exact same unbindRect().
 
-        int listTop = rules.bottom() + 12;
+        toolbarBottom = rules.bottom();
+        baseListTop = toolbarBottom + 8;
         int listWidth = Math.max(120, contentW - INDEX_BAR_WIDTH);
-        int listHeight = Math.max(20, this.height - listTop - 52);
-        list = new KeybindListWidget(this.minecraft, listWidth, listHeight, listTop, ITEM_HEIGHT);
-        list.setX(contentX);
+        int footerReserve = footerReservedHeight();
+        int listHeight = Math.max(20, this.height - baseListTop - footerReserve);
+        list = new KeybindListWidget(this.minecraft, listWidth, listHeight, baseListTop, ITEM_HEIGHT);
+        list.setX(rtl ? contentX + INDEX_BAR_WIDTH : contentX);
         list.setRtl(rtl);
         addRenderableWidget(list);
         rowWidth = list.getRowWidth();
@@ -468,7 +478,8 @@ public class KeybindOverviewScreen extends Screen {
         boolean queryActive = !q.trim().isEmpty();
         boolean findActive = findMode && findKeys != null && !findKeys.isEmpty();
         String rebuildKey = q + "|" + findActive + "|" + findKeys + "|" + SessionState.filterMode
-                + "|" + SessionState.hideUnbound + "|" + SessionState.collapsed.size()
+                + "|" + SessionState.hideUnbound + "|" + SessionState.collapsed.hashCode()
+                + "|" + SessionState.collapsed.size()
                 + "|" + SessionState.forceShow.size() + "|" + SessionState.pinned.size()
                 + "|" + groups.size() + "|" + groups.hashCode();
         if (!keepScroll && rebuildKey.equals(lastRebuildKey)) return;
@@ -486,15 +497,25 @@ public class KeybindOverviewScreen extends Screen {
         boolean narrowing = findActive || queryActive || SessionState.filterMode != 0;
 
         List<Cand> cands = new ArrayList<>();
+        boolean anyStrongMatch = false;
         for (KeybindGroups.Group g : groups) {
-            boolean groupMatches = !findActive && (!queryActive || SearchUtil.matchesGroup(q, g));
+            boolean groupMatches = !findActive && queryActive && SearchUtil.matchesGroup(q, g);
             for (KeybindGroups.BindEntry e : g.entries()) {
-                int quality = findActive ? (matchesFind(e) ? 2 : 0) : (groupMatches ? 2 : 0);
+                int quality;
+                if (findActive) {
+                    quality = matchesFind(e) ? 2 : 0;
+                } else if (!queryActive) {
+                    quality = 2;
+                } else if (groupMatches) {
+                    quality = 2;
+                } else {
+                    quality = SearchUtil.entryQuality(q, e, g);
+                }
                 boolean pinned = SessionState.pinned.contains(e.id());
 
                 boolean wanted = pinned || (findActive
                         ? quality > 0
-                        : (filterAccepts(e) && groupMatches));
+                        : (filterAccepts(e) && quality > 0));
                 if (!wanted) {
                     hiddenByFilter++;
                     continue;
@@ -509,11 +530,16 @@ public class KeybindOverviewScreen extends Screen {
                     if (queryActive || SessionState.filterMode != 0 || groupMatches) hiddenMatched++;
                     continue;
                 }
+                if (quality >= 2 && !pinned) anyStrongMatch = true;
                 cands.add(new Cand(g, e, quality, groupMatches));
             }
         }
 
-        // A non-empty query selects whole mod groups; Find is the separate key-name pathway.
+        // If any strong match exists during a text search, drop weak-only ("macro") matches.
+        if (queryActive && !findActive && anyStrongMatch) {
+            cands.removeIf(c -> c.quality() < 2 && !SessionState.pinned.contains(c.entry().id()));
+        }
+
         Map<KeybindGroups.Group, List<Cand>> byGroup = new java.util.LinkedHashMap<>();
         for (Cand c : cands) {
             byGroup.computeIfAbsent(c.group(), k -> new ArrayList<>()).add(c);
@@ -523,19 +549,18 @@ public class KeybindOverviewScreen extends Screen {
         for (KeybindGroups.Group g : groups) {
             List<Cand> list = byGroup.get(g);
             String dn = g.displayName();
-            boolean groupMatches = !findActive && SearchUtil.matchesGroup(q, g);
             if (list == null || list.isEmpty()) continue;
 
             int totalBound = 0;
             for (KeybindGroups.BindEntry e : g.entries()) {
                 if (!e.unbound()) totalBound++;
             }
-            int totalShown = list == null ? 0 : list.size();
+            int totalShown = list.size();
 
             boolean isCollapsed = SessionState.collapsed.contains(g.groupKey()) && !narrowing;
             List<KeybindListWidget.Row> groupRows = new ArrayList<>();
-            if (list != null && !isCollapsed) {
-                for (Cand c : list) groupRows.add(makeBindRow(c.entry()));
+            if (!isCollapsed) {
+                for (Cand c : list) groupRows.add(makeBindRow(c.entry(), dn));
             }
             String countText;
             if (narrowing) {
@@ -556,6 +581,7 @@ public class KeybindOverviewScreen extends Screen {
         }
         rowModel = rows;
         this.list.setRows(rows);
+        updateListBounds();
         indexMarqueeClocks.keySet().retainAll(visibleGroupKeys);
         restoreFocus();
         if (keepScroll) this.list.setScrollAmount(oldScroll);
@@ -578,7 +604,7 @@ public class KeybindOverviewScreen extends Screen {
         rebuild(true);
     }
 
-    private KeybindListWidget.BindRow makeBindRow(KeybindGroups.BindEntry e) {
+    private KeybindListWidget.BindRow makeBindRow(KeybindGroups.BindEntry e, String modDisplayName) {
         // Only the chip outline and the badge carry state; the text itself stays neutral so a
         // long list does not turn into a wall of coloured words.
         int keyColor = Ui.TEXT;
@@ -613,7 +639,29 @@ public class KeybindOverviewScreen extends Screen {
         row.setRowId(e.id());
         row.setRawName(e.rawName());
         row.setRuleId(e.ruleId());
+        row.setMetadata(modDisplayName, e.description(), e.conflict(), e.unbound(), e.canRebind());
         return row;
+    }
+
+    private boolean hasHintLine() {
+        return hiddenMatched > 0 || hiddenUnbound > 0;
+    }
+
+    private int footerReservedHeight() {
+        boolean hasNotice = KeybindColors.lastErrorCode() != null || !internalKeyMods.isEmpty();
+        return hasNotice ? 50 : 38;
+    }
+
+    /** Dynamically adjusts list bounds so hints above and notices/footer below never overlap rows. */
+    private void updateListBounds() {
+        if (list == null) return;
+        int top = baseListTop + (hasHintLine() ? 13 : 0);
+        int bottomReserve = footerReservedHeight();
+        int h = Math.max(20, this.height - top - bottomReserve);
+        if (list.getY() != top || list.getHeight() != h) {
+            list.setY(top);
+            list.setHeight(h);
+        }
     }
 
     private void showReadOnlyHint() {
@@ -1604,26 +1652,28 @@ public class KeybindOverviewScreen extends Screen {
         super.render(g, mouseX, mouseY, delta);
         tickSmoothScroll();
         renderTitle(g);
+        Ui.divider(g, Ui.wideX(this.width), toolbarBottom + 3, Ui.wideW(this.width), transition.visibility());
 
-        int listCenterX = (this.width - INDEX_BAR_WIDTH) / 2;
+        int listCenterX = list.getX() + list.getWidth() / 2;
         if (visibleGroupNames.isEmpty()) {
             String msg = ModLanguage.get("gui.keybindoverview.no_results")
                     + (hiddenByFilter > 0
                     ? "  (" + ModLanguage.get("gui.keybindoverview.no_results_filtered", hiddenByFilter) + ")"
                     : "");
-            g.drawCenteredString(this.font, clip(this.font, msg, this.width - 16),
+            g.drawCenteredString(this.font, clip(this.font, msg, Math.max(40, list.getWidth() - 16)),
                     listCenterX, list.getY() + Math.max(16, list.getHeight() / 2 - 4), 0xFF9A9A9A);
         }
+        // Hint sits cleanly in its reserved slot between toolbar divider and list top.
         if (hiddenMatched > 0) {
             g.drawCenteredString(this.font,
                     clip(this.font, ModLanguage.get("gui.keybindoverview.hidden_matched_hint", hiddenMatched),
-                            this.width - Ui.S16),
-                    listCenterX, list.getY() - 2, TOAST_WARN);
+                            Math.max(40, list.getWidth() - Ui.S8)),
+                    listCenterX, baseListTop + 1, TOAST_WARN);
         } else if (hiddenUnbound > 0) {
             g.drawCenteredString(this.font,
                     clip(this.font, ModLanguage.get("gui.keybindoverview.filtered_hint", hiddenUnbound),
-                            this.width - Ui.S16),
-                    listCenterX, list.getY() - 2, TOAST_WARN);
+                            Math.max(40, list.getWidth() - Ui.S8)),
+                    listCenterX, baseListTop + 1, TOAST_WARN);
         }
         renderIndexBar(g, mouseX, mouseY);
         renderFooter(g);
@@ -1632,7 +1682,48 @@ public class KeybindOverviewScreen extends Screen {
         if (overlay != 0) {
             g.fill(0, 0, this.width, this.height, overlay);
         }
+        if (capturing == null && !transition.closing()) {
+            renderHoveredRowTooltip(g, mouseX, mouseY);
+        }
         renderCaptureOverlay(g);
+    }
+
+    private void renderHoveredRowTooltip(GuiGraphics g, int mouseX, int mouseY) {
+        if (list == null || !list.isMouseOver(mouseX, mouseY)) return;
+        if (list.isScrollbarAt(mouseX, mouseY) || overIndexBar(mouseX, mouseY)) return;
+        for (KeybindListWidget.Row r : rowModel) {
+            if (r instanceof KeybindListWidget.BindRow br && br.isMouseOver(mouseX, mouseY)) {
+                List<Component> lines = new ArrayList<>();
+                lines.add(Component.literal(br.nameText()));
+                String meta = br.modName() + " · " + br.keyText();
+                if (br.conflict() == KeybindGroups.ConflictLevel.HARD) {
+                    meta += " · " + ModLanguage.get("gui.keybindoverview.tooltip_conflict_hard");
+                } else if (br.conflict() == KeybindGroups.ConflictLevel.POTENTIAL) {
+                    meta += " · " + ModLanguage.get("gui.keybindoverview.tooltip_conflict_potential");
+                } else if (br.conflict() == KeybindGroups.ConflictLevel.SOFT) {
+                    meta += " · " + ModLanguage.get("gui.keybindoverview.tooltip_conflict_soft");
+                }
+                lines.add(Component.literal(meta).withStyle(net.minecraft.ChatFormatting.GRAY));
+                String desc = br.description();
+                if (desc != null && !desc.isBlank()) {
+                    lines.add(Component.empty());
+                    int wrapW = Math.min(300, Math.max(120, this.width - 40));
+                    for (String para : desc.split("\n")) {
+                        if (para.isBlank()) continue;
+                        for (FormattedCharSequence seq : this.font.split(Component.literal(para.trim()), wrapW)) {
+                            lines.add(Component.literal(CatalogGroupScreen.seqToString(seq))
+                                    .withStyle(net.minecraft.ChatFormatting.GRAY));
+                        }
+                    }
+                }
+                lines.add(Component.empty());
+                lines.add(ModLanguage.text(br.canRebind()
+                        ? "gui.keybindoverview.tooltip_row_actions"
+                        : "gui.keybindoverview.tooltip_row_actions_readonly"));
+                g.setComponentTooltipForNextFrame(this.font, lines, mouseX, mouseY);
+                return;
+            }
+        }
     }
 
     private void renderTitle(GuiGraphics g) {
@@ -1641,9 +1732,15 @@ public class KeybindOverviewScreen extends Screen {
         String conf = hardConflicts > 0
                 ? ModLanguage.get("gui.keybindoverview.conflict_summary", hardConflicts, hardConflictEntries)
                 : "";
+        int maxW = Math.max(80, this.width - Ui.S16);
         int tw = this.font.width(title);
         int cw = conf.isEmpty() ? 0 : this.font.width(conf);
         int total = tw + (cw > 0 ? Ui.S12 + cw : 0);
+        if (total > maxW && cw > 0) {
+            conf = clip(this.font, conf, Math.max(24, maxW - tw - Ui.S12));
+            cw = this.font.width(conf);
+            total = tw + Ui.S12 + cw;
+        }
         int x = Math.max(Ui.S4, (this.width - total) / 2);
         g.drawString(this.font, title, x, Ui.S8, Anim.alpha(Ui.TEXT, v), true);
         if (cw > 0) {
@@ -1812,8 +1909,8 @@ public class KeybindOverviewScreen extends Screen {
         int bottom = list.getY() + list.getHeight();
         int arrowH = 10;
         int area = Math.max(8, bottom - top - arrowH * 2);
-        // Never smaller than the font, otherwise the initials overlap.
-        barRowHeight = Math.min(18, Math.max(this.font.lineHeight, area / n));
+        // Leave comfortable vertical breathing room between adjacent mod labels.
+        barRowHeight = Math.min(18, Math.max(this.font.lineHeight + 3, area / n));
         barVisibleRows = Math.max(1, area / barRowHeight);
         int maxScroll = Math.max(0, n - barVisibleRows);
 
@@ -1867,9 +1964,12 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     static String clip(Font font, String s, int maxWidth) {
+        if (s == null) return "";
         if (font.width(s) <= maxWidth) return s;
         String ell = "...";
         int keep = Math.max(1, maxWidth - font.width(ell));
-        return font.plainSubstrByWidth(s, keep) + ell;
+        String cut = font.plainSubstrByWidth(s, keep);
+        if (cut.endsWith("\u00A7")) cut = cut.substring(0, cut.length() - 1);
+        return cut + ell;
     }
 }

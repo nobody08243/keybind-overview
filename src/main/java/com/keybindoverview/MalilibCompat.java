@@ -49,10 +49,11 @@ public final class MalilibCompat {
                         try {
                             Object keybind = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
                             String configName = (String) hotkey.getClass().getMethod("getName").invoke(hotkey);
-                            String translatedName = readString(hotkey, "getTranslatedName");
-                            String prettyName = readString(hotkey, "getPrettyName");
-                            String displayName = preferredDisplayName(translatedName, prettyName, configName);
-                            String description = readString(hotkey, "getComment");
+                            String guiDisplayName = readDisplayText(hotkey, "getConfigGuiDisplayName");
+                            String translatedName = readDisplayText(hotkey, "getTranslatedName");
+                            String prettyName = readDisplayText(hotkey, "getPrettyName");
+                            String displayName = preferredDisplayName(guiDisplayName, translatedName, prettyName, configName);
+                            String description = normalizeComment(readComment(hotkey), configName);
                             List<?> keys = (List<?>) keybind.getClass().getMethod("getKeys").invoke(keybind);
                             String primary = null;
                             List<String> extras = new ArrayList<>();
@@ -87,7 +88,7 @@ public final class MalilibCompat {
         return out;
     }
 
-    /** Uses malilib's own current-language display pipeline, never a mod-owned translation table. */
+    /** Uses malilib's own current-language display pipeline, preserving any source color codes. */
     private static String readString(Object target, String method) {
         try {
             Object value = target.getClass().getMethod(method).invoke(target);
@@ -95,6 +96,153 @@ public final class MalilibCompat {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** Reads a String or Minecraft Component while preserving legacy/RGB color formatting. */
+    private static String readDisplayText(Object target, String method) {
+        try {
+            Object value = target.getClass().getMethod(method).invoke(target);
+            if (value instanceof String s) return s.isBlank() ? null : s;
+            if (value instanceof net.minecraft.network.chat.Component comp) {
+                String serialized = componentToLegacy(comp);
+                return serialized.isBlank() ? null : serialized;
+            }
+            return null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Reads comment text from malilib/masa/tweakermore config objects (String or Component). */
+    private static String readComment(Object hotkey) {
+        for (String method : new String[]{"getComment", "getTranslatedComment", "getCommentComponent"}) {
+            String value = readDisplayText(hotkey, method);
+            if (value != null && !value.isBlank()) return value;
+        }
+        return null;
+    }
+
+    /** Serializes a Component's inline style colors to legacy § codes for uniform list/tooltip rendering. */
+    static String componentToLegacy(net.minecraft.network.chat.Component component) {
+        if (component == null) return "";
+        StringBuilder out = new StringBuilder();
+        final String[] lastCode = {""};
+        component.visit((style, text) -> {
+            if (text == null || text.isEmpty()) return java.util.Optional.empty();
+            String code = styleToLegacyCode(style);
+            if (!code.equals(lastCode[0])) {
+                if (code.isEmpty() && !lastCode[0].isEmpty()) out.append("\u00A7r");
+                else if (!code.isEmpty()) {
+                    if (!lastCode[0].isEmpty()) out.append("\u00A7r");
+                    out.append(code);
+                }
+                lastCode[0] = code;
+            }
+            out.append(text);
+            return java.util.Optional.empty();
+        }, net.minecraft.network.chat.Style.EMPTY);
+        return out.toString();
+    }
+
+    private static String styleToLegacyCode(net.minecraft.network.chat.Style style) {
+        if (style == null || style.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        net.minecraft.network.chat.TextColor color = style.getColor();
+        if (color != null) {
+            String name = color.serialize();
+            String mapped = switch (name) {
+                case "black" -> "\u00A70";
+                case "dark_blue" -> "\u00A71";
+                case "dark_green" -> "\u00A72";
+                case "dark_aqua" -> "\u00A73";
+                case "dark_red" -> "\u00A74";
+                case "dark_purple" -> "\u00A75";
+                case "gold" -> "\u00A76";
+                case "gray" -> "\u00A77";
+                case "dark_gray" -> "\u00A78";
+                case "blue" -> "\u00A79";
+                case "green" -> "\u00A7a";
+                case "aqua" -> "\u00A7b";
+                case "red" -> "\u00A7c";
+                case "light_purple" -> "\u00A7d";
+                case "yellow" -> "\u00A7e";
+                case "white" -> "\u00A7f";
+                default -> nearestLegacyColor(color.getValue());
+            };
+            sb.append(mapped);
+        }
+        if (style.isBold()) sb.append("\u00A7l");
+        if (style.isItalic()) sb.append("\u00A7o");
+        if (style.isUnderlined()) sb.append("\u00A7n");
+        if (style.isStrikethrough()) sb.append("\u00A7m");
+        if (style.isObfuscated()) sb.append("\u00A7k");
+        return sb.toString();
+    }
+
+    /** Maps an arbitrary RGB TextColor to the closest standard Minecraft formatting code. */
+    private static String nearestLegacyColor(int rgb) {
+        int[] palette = {
+                0x000000, 0x0000AA, 0x00AA00, 0x00AAAA,
+                0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
+                0x555555, 0x5555FF, 0x55FF55, 0x55FFFF,
+                0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF
+        };
+        char[] codes = {'0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'};
+        int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        int best = 15;
+        int bestDist = Integer.MAX_VALUE;
+        for (int i = 0; i < palette.length; i++) {
+            int dr = r - ((palette[i] >> 16) & 0xFF);
+            int dg = g - ((palette[i] >> 8) & 0xFF);
+            int db = b - (palette[i] & 0xFF);
+            int d = dr * dr + dg * dg + db * db;
+            if (d < bestDist) {
+                bestDist = d;
+                best = i;
+            }
+        }
+        return "\u00A7" + codes[best];
+    }
+
+    /** Normalizes line endings and removes blank edges or obvious untranslated key placeholders. */
+    static String normalizeComment(String raw, String configName) {
+        if (raw == null || raw.isBlank()) return "";
+        String normalized = raw.replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (normalized.isEmpty()) return "";
+        String plain = stripFormatting(normalized);
+        if (configName != null && plain.equals(configName)) return "";
+        if (plain.indexOf(' ') < 0 && plain.indexOf('\n') < 0
+                && (plain.contains(".comment.") || plain.endsWith(".comment"))) {
+            return "";
+        }
+        return normalized;
+    }
+
+    /** Strips Minecraft legacy § formatting codes (including §x hex sequences). */
+    public static String stripFormatting(String s) {
+        if (s == null || s.isEmpty() || s.indexOf('\u00A7') < 0) return s == null ? "" : s;
+        StringBuilder out = new StringBuilder(s.length());
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c == '\u00A7' && i + 1 < len) {
+                char next = Character.toLowerCase(s.charAt(i + 1));
+                if (next == 'x' && i + 13 < len) {
+                    i += 13;
+                    continue;
+                }
+                i++;
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** Exact GUI display name first, translated name second, pretty name third, raw ID last. */
+    static String preferredDisplayName(String guiDisplayName, String translated, String pretty, String raw) {
+        if (guiDisplayName != null && !guiDisplayName.isBlank()) return guiDisplayName;
+        return preferredDisplayName(translated, pretty, raw);
     }
 
     /** Translation first, malilib's readable pretty name second, stable raw ID only as a last resort. */
