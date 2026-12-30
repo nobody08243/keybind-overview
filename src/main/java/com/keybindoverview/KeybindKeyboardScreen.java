@@ -77,6 +77,7 @@ public class KeybindKeyboardScreen extends Screen {
     private final Map<String, KeyMotion> motions = new HashMap<>();
     private String pressedKey;
     private long pressedUntilMs;
+    private String searchCacheLang;
 
     private KeyMotion motionFor(String id) {
         KeyMotion motion = motions.get(id);
@@ -115,13 +116,16 @@ public class KeybindKeyboardScreen extends Screen {
 
     public KeybindKeyboardScreen(Screen parent) {
         super(ModLanguage.text("gui.keybindoverview.title"));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
     }
 
     @Override
     protected void init() {
+        pressedKey = null;
+        pressedUntilMs = 0L;
         buildModel();
-        SearchUtil.invalidateCaches();
+        String searchLang = this.minecraft != null ? this.minecraft.getLanguageManager().getSelected() : "";
+        if (!searchLang.equals(searchCacheLang)) { searchCacheLang = searchLang; SearchUtil.invalidateCaches(); }
 
         int contentW = KeyboardLayoutMath.contentWidth(this.width);
         int contentX = (this.width - contentW) / 2;
@@ -389,6 +393,7 @@ public class KeybindKeyboardScreen extends Screen {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             for (int[] r : legendRects) {
                 if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                    if (r[4] < 0 || r[4] >= groups.size()) continue;
                     SessionState.toggleKeyboardGroupLock(groups.get(r[4]).groupKey());
                     return true;
                 }
@@ -410,6 +415,7 @@ public class KeybindKeyboardScreen extends Screen {
             }
             for (int[] r : legendRects) {
                 if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                    if (r[4] < 0 || r[4] >= groups.size()) continue;
                     KeybindGroups.Group g = groups.get(r[4]);
                     closeTo(new ColorPickerScreen(this, g.groupKey(), g.displayName()));
                     return true;
@@ -421,7 +427,7 @@ public class KeybindKeyboardScreen extends Screen {
                     // Hold the cap down until release. If the click opens another screen, the
                     // short exit transition still displays the press instead of snapping away.
                     pressedKey = kr.saveKey();
-                    pressedUntilMs = Long.MAX_VALUE;
+                    pressedUntilMs = net.minecraft.util.Util.getMillis() + 200L;
                     if (lightsByKey.containsKey(kr.saveKey())) {
                         closeTo(new KeybindOverviewScreen(this, kr.saveKey()));
                         return true;
@@ -692,7 +698,7 @@ public class KeybindKeyboardScreen extends Screen {
                         base = Ui.PANEL_INNER;
                         labelColor = Ui.TEXT_FAINT;
                     }
-                    overflowPattern = highlight && light.groupIdx() < groups.size()
+                    overflowPattern = highlight && light.groupIdx() >= 0 && light.groupIdx() < groups.size()
                             && KeybindColors.isOverflow(groups.get(light.groupIdx()).groupKey());
                     conflicting = highlight && anyConflict(ls);
                 }
@@ -898,7 +904,7 @@ public class KeybindKeyboardScreen extends Screen {
                 Light light = pickDisplayLight(ls, solo);
                 int color = light.color() & 0x00FFFFFF;
                 body = highlight ? 0xFF000000 | color : Ui.mix(0xFF262933, 0xFF000000 | color, 0.18f);
-                overflow = highlight && light.groupIdx() < groups.size()
+                overflow = highlight && light.groupIdx() >= 0 && light.groupIdx() < groups.size()
                         && KeybindColors.isOverflow(groups.get(light.groupIdx()).groupKey());
             }
             int displayBody = Ui.mix(0xFF262933, body, active);
@@ -1009,7 +1015,7 @@ public class KeybindKeyboardScreen extends Screen {
         int limit = Math.min(ls.size(), 8);
         for (int i = 0; i < limit; i++) {
             Light l = ls.get(i);
-            String modName = l.groupIdx() < groups.size()
+            String modName = l.groupIdx() >= 0 && l.groupIdx() < groups.size()
                     ? groups.get(l.groupIdx()).displayName() : "?";
             if (i > 0) sb.append('\n');
             // Not colour-only: conflicting rows are marked in text too.
@@ -1179,4 +1185,7 @@ public class KeybindKeyboardScreen extends Screen {
             x += totalW;
         }
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

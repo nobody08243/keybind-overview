@@ -181,7 +181,7 @@ public final class Anim {
             closing = false;
             Runnable r = onDone;
             onDone = null;
-            if (r != null) r.run();
+            if (r != null) { try { r.run(); } catch (RuntimeException e) { com.mojang.logging.LogUtils.getLogger().error("Transition callback failed", e); } }
             return true;
         }
 

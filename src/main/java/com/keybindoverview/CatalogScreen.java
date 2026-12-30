@@ -133,7 +133,7 @@ public final class CatalogScreen extends Screen {
                 var template = CoexistenceCatalogStore.migrationTemplate(view);
                 minecraft.setScreen(new CatalogEditScreen(this, template, true));
             } catch (Exception e) {
-                say(ModLanguage.get("gui.keybindoverview.catalog_migration_failed", e.getMessage()), Ui.FAIL);
+                say(ModLanguage.get("gui.keybindoverview.catalog_migration_failed", ModLanguage.get("gui.keybindoverview.coexistence_error.io")), Ui.FAIL);
             }
         }
     }
@@ -146,7 +146,7 @@ public final class CatalogScreen extends Screen {
             Util.getPlatform().openFile(CoexistenceCatalogStore.catalogDir().toFile());
             say(ModLanguage.get("gui.keybindoverview.catalog_opened"), Ui.OK);
         } catch (Exception e) {
-            say(ModLanguage.get("gui.keybindoverview.catalog_io", String.valueOf(e.getMessage())), Ui.FAIL);
+            say(ModLanguage.get("gui.keybindoverview.catalog_io"), Ui.FAIL);
         }
     }
 
@@ -166,7 +166,7 @@ public final class CatalogScreen extends Screen {
         if (view == null || !view.valid()) return;
         if (CoexistenceCatalogStore.setEnabled(view.catalog().id(), !view.catalog().enabled())) {
             parent.refreshCatalogs();
-            say(ModLanguage.get("gui.keybindoverview.catalog_saved"), Ui.OK);
+            say(ModLanguage.get("gui.keybindoverview.catalog_saved", view.catalog().name()), Ui.OK);
             rebuild();
         } else sayError();
     }
@@ -206,8 +206,12 @@ public final class CatalogScreen extends Screen {
 
     void sayError() {
         String detail = CoexistenceCatalogStore.lastErrorDetail();
+        String code = CoexistenceCatalogStore.lastError();
+        if ("exists".equals(code)) code = "conflict";
+        if (code == null || !List.of("parse", "type", "version", "io", "missing", "conflict").contains(code)) code = "io";
+        String safeDetail = detail == null ? "" : detail.replaceAll("[A-Za-z]:\\\\[^ \\u4e00-\\u9fff]+", "");
         say(ModLanguage.get("gui.keybindoverview.catalog_error",
-                detail == null ? CoexistenceCatalogStore.lastError() : detail), Ui.FAIL);
+                ModLanguage.get("gui.keybindoverview.coexistence_error." + code), safeDetail), Ui.FAIL);
     }
 
     void refreshAfterEdit() {
@@ -231,7 +235,9 @@ public final class CatalogScreen extends Screen {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int i = 0; i < rowRects.size(); i++) {
                 if (rowRects.get(i).contains(event.x(), event.y())) {
-                    selected = scroll + i;
+                    int idx = scroll + i;
+                    if (idx < 0 || idx >= views.size()) continue;
+                    selected = idx;
                     updateButtons();
                     return true;
                 }
@@ -262,7 +268,7 @@ public final class CatalogScreen extends Screen {
         Ui.accentRule(g, width / 2, Ui.S12 + font.lineHeight + 2, Ui.ACCENT);
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_list", views.size()), x, listTop - 12, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_list"), x, listTop - 12, Ui.TEXT_DIM, false);
         Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), transition.visibility());
         int visible = Math.max(1, (listBottom - listTop) / ROW_H);
         scroll = Math.max(0, Math.min(Math.max(0, views.size() - visible), scroll));
@@ -307,4 +313,7 @@ public final class CatalogScreen extends Screen {
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, width, height, overlay);
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

@@ -295,7 +295,6 @@ public final class KeybindColors {
     public static void assignGroupColors(List<String> groupKeys) {
         int[] base = palette0();
         activePalette = base;
-        ASSIGNED_CACHE.clear();
         OVERFLOW.clear();
 
         Set<Integer> taken = new HashSet<>();
@@ -303,7 +302,7 @@ public final class KeybindColors {
             Integer o = OVERRIDES.get(gk);
             if (o != null) {
                 int c = 0xFF000000 | o;
-                ASSIGNED_CACHE.put(gk, c);
+                ASSIGNED_CACHE.putIfAbsent(gk, c);
                 taken.add(c); // an override must not be handed out to anybody else
             }
         }
@@ -325,12 +324,12 @@ public final class KeybindColors {
             }
             if (chosen >= 0) {
                 taken.add(base[chosen]);
-                ASSIGNED_CACHE.put(gk, base[chosen]);
+                ASSIGNED_CACHE.putIfAbsent(gk, base[chosen]);
             } else {
                 int e = Math.floorMod(stableHash(gk) / base.length, extended.length);
                 int c = extended[e];
                 taken.add(c);
-                ASSIGNED_CACHE.put(gk, c);
+                ASSIGNED_CACHE.putIfAbsent(gk, c);
                 OVERFLOW.add(gk);
             }
         }
@@ -344,11 +343,13 @@ public final class KeybindColors {
         Integer cached = ASSIGNED_CACHE.get(groupKey);
         if (cached != null) return cached;
         if (groupKey != null) {
-            int h = groupKey.hashCode();
-            h ^= (h >>> 16);
-            h *= 0x7feb352d;
-            h ^= (h >>> 15);
-            return palette[Math.floorMod(h, palette.length)];
+            return ASSIGNED_CACHE.computeIfAbsent(groupKey, k -> {
+                int h = k.hashCode();
+                h ^= (h >>> 16);
+                h *= 0x7feb352d;
+                h ^= (h >>> 15);
+                return palette[Math.floorMod(h, palette.length)];
+            });
         }
         return defaultColor(groupIndex);
     }

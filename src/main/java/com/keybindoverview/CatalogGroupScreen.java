@@ -85,7 +85,7 @@ public final class CatalogGroupScreen extends Screen {
                               Consumer<CoexistenceCatalogs.Group> onSave) {
         super(ModLanguage.text(group == null ? "gui.keybindoverview.catalog_group_add"
                 : "gui.keybindoverview.catalog_group_edit"));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.onSave = onSave;
         this.quickUndoOwner = null;
         this.onQuickSaved = null;
@@ -110,7 +110,7 @@ public final class CatalogGroupScreen extends Screen {
     private CatalogGroupScreen(Screen parent, KeybindOverviewScreen undoOwner,
                                String initialRuleId, Runnable onSaved) {
         super(ModLanguage.text("gui.keybindoverview.quick_group_title"));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.onSave = null;
         this.quickUndoOwner = undoOwner;
         this.onQuickSaved = onSaved;
@@ -338,10 +338,13 @@ public final class CatalogGroupScreen extends Screen {
                 strong.add(c);
             }
         }
-        List<Choice> result = strong.isEmpty() ? weak : strong;
+        List<Choice> merged = new ArrayList<>(strong);
+        for (Choice w : weak) if (!merged.contains(w)) merged.add(w);
+        List<Choice> result = merged;
         // Sort same-key matches first, then conflicting entries, then bound, then alphabetically.
         result.sort(Comparator
-                .comparing((Choice c) -> !sharesKeyWithSelected(c, selKeys))
+                .comparing((Choice c) -> !strong.contains(c))
+                .thenComparing(c -> !sharesKeyWithSelected(c, selKeys))
                 .thenComparing(c -> !selectedMap.containsKey(c.key()))
                 .thenComparing(c -> !c.conflicting())
                 .thenComparing(c -> c.entry().unbound())
@@ -388,20 +391,15 @@ public final class CatalogGroupScreen extends Screen {
             Choice c = choiceByRefKey.get(refKey);
             if (c != null) sel.add(c);
         }
-        int pairs = 0;
-        for (int i = 0; i < sel.size(); i++) {
-            for (int j = i + 1; j < sel.size(); j++) {
-                Choice a = sel.get(i), b = sel.get(j);
-                if (a.keys().isEmpty() || b.keys().isEmpty()) continue;
-                for (String k : a.keys()) {
-                    if (b.keys().contains(k)) {
-                        pairs++;
-                        break;
-                    }
-                }
-            }
+        List<CoexistenceFilter.Binding> bindings = new ArrayList<>();
+        for (Choice c : sel) {
+            KeybindGroups.BindEntry e = c.entry();
+            if (e.unbound() || e.saveKey() == null || e.saveKey().isBlank()) continue;
+            bindings.add(new CoexistenceFilter.Binding(c.key(), c.group().groupKey(), e.keySet(),
+                    KeybindGroups.comboSignature(e.saveKey(), e.extraKeys()), e.source() != null,
+                    e.modifierAware(), e.functionModId() != null ? e.functionModId() : c.group().groupKey()));
         }
-        return pairs;
+        return CoexistenceFilter.countResolvedConflictPairs(bindings, CoexistenceStore.confirmedPairs());
     }
 
     private void toggleChoice(Choice choice) {
@@ -439,7 +437,11 @@ public final class CatalogGroupScreen extends Screen {
             KeybindOverviewScreen.recordCatalogUndo(saved.catalogId(), saved.before(), saved.beforePersonal());
             if (onQuickSaved != null) onQuickSaved.run();
             if (quickUndoOwner != null) {
-                quickUndoOwner.showMessage(ModLanguage.get("gui.keybindoverview.quick_group_saved", finalName), Ui.OK);
+                String savedMsg = ModLanguage.get("gui.keybindoverview.quick_group_saved", finalName);
+                if (!CoexistenceCatalogStore.catalogEnabled(saved.catalogId())) {
+                    savedMsg += " (" + ModLanguage.get("gui.keybindoverview.catalog_state_disabled") + ")";
+                }
+                quickUndoOwner.showMessage(savedMsg, Ui.OK);
             }
             closeBack();
             return;
@@ -645,7 +647,7 @@ public final class CatalogGroupScreen extends Screen {
 
         int resolved = countResolvedConflictPairs();
         String header = selectedMap.size() < 2
-                ? ModLanguage.get("gui.keybindoverview.quick_selected_need", selectedMap.size())
+                ? ModLanguage.get("gui.keybindoverview.quick_selected_need", selectedMap.size(), Math.max(0, 2 - selectedMap.size()))
                 : resolved > 0
                 ? ModLanguage.get("gui.keybindoverview.quick_selected_resolved", selectedMap.size(), resolved)
                 : ModLanguage.get("gui.keybindoverview.quick_selected_ready", selectedMap.size());
@@ -774,4 +776,7 @@ public final class CatalogGroupScreen extends Screen {
         if (style.isItalic()) sb.append("\u00A7o");
         return sb.toString();
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

@@ -248,6 +248,7 @@ public class ProfileScreen extends Screen {
             }
             for (int[] r : rowRects) {
                 if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                    if (r[4] < 0 || r[4] >= profiles.size()) continue;
                     selected = r[4];
                     String name = profiles.get(r[4]);
                     if (r[5] == 0) onLoad(name);
@@ -280,11 +281,11 @@ public class ProfileScreen extends Screen {
                 selected = Math.min(Math.max(0, profiles.size() - 1), selected + 1);
                 return true;
             }
-            if ((key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) && !profiles.isEmpty()) {
+            if ((key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) && selected >= 0 && selected < profiles.size()) {
                 onLoad(profiles.get(selected));
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_DELETE && !profiles.isEmpty()) {
+            if (key == GLFW.GLFW_KEY_DELETE && selected >= 0 && selected < profiles.size()) {
                 onDelete(profiles.get(selected));
                 return true;
             }
@@ -380,4 +381,7 @@ public class ProfileScreen extends Screen {
             g.fill(0, 0, this.width, this.height, overlay);
         }
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

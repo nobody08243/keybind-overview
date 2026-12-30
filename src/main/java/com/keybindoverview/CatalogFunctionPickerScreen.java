@@ -34,7 +34,7 @@ public final class CatalogFunctionPickerScreen extends Screen {
     public CatalogFunctionPickerScreen(Screen parent, List<CoexistenceCatalogs.FunctionRef> initial,
                                        Consumer<List<CoexistenceCatalogs.FunctionRef>> onDone) {
         super(ModLanguage.text("gui.keybindoverview.catalog_function_picker"));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.onDone = onDone;
         if (initial != null) for (var ref : initial) selected.put(ref.key(), ref);
     }
@@ -89,7 +89,9 @@ public final class CatalogFunctionPickerScreen extends Screen {
             if (q >= 2) strong.add(choice);
             else if (q == 1) weak.add(choice);
         }
-        filtered = List.copyOf(strong.isEmpty() ? weak : strong);
+        List<Choice> merged = new ArrayList<>(strong);
+        for (Choice w : weak) if (!merged.contains(w)) merged.add(w);
+        filtered = List.copyOf(merged);
         scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
     }
 
@@ -101,7 +103,9 @@ public final class CatalogFunctionPickerScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y())) {
-                Choice choice = filtered.get(scroll + i);
+                int idx = scroll + i;
+                if (idx < 0 || idx >= filtered.size()) continue;
+                Choice choice = filtered.get(idx);
                 String key = choice.ref().key();
                 if (selected.containsKey(key)) selected.remove(key);
                 else selected.put(key, choice.ref());
@@ -169,4 +173,7 @@ public final class CatalogFunctionPickerScreen extends Screen {
         if (filtered.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"),
                 x + 8, listTop + 8, Ui.TEXT_DIM, false);
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

@@ -68,7 +68,7 @@ public final class CoexistenceFilter {
         for (List<Binding> same : bySignature.values()) {
             if (same.size() < 2) continue;
             Set<String> groups = new HashSet<>();
-            for (Binding b : same) groups.add(b.groupKey());
+            for (Binding b : same) groups.add(b.modId() != null ? b.modId() : b.groupKey());
             Level level = groups.size() > 1 ? Level.HARD : Level.SOFT;
             for (int i = 0; i < same.size(); i++) {
                 for (int j = i + 1; j < same.size(); j++) {
@@ -84,17 +84,35 @@ public final class CoexistenceFilter {
                     Binding a = bucket.get(i);
                     Binding b = bucket.get(j);
                     if (a.signature().equals(b.signature())) continue;
-                    if (a.modifierAware() || b.modifierAware()) {
+                    if (a.modifierAware() && b.modifierAware()) {
                         // Amecs compares the complete chord, not a shared primary key/modifier.
                         continue;
                     }
-                    boolean sameGroup = a.groupKey().equals(b.groupKey());
+                    boolean sameGroup = java.util.Objects.equals(a.modId(), b.modId());
                     if (!sameGroup && modifier && !a.vanilla() && !b.vanilla()) continue;
                     put(out, a, b, sameGroup ? Level.SOFT : Level.POTENTIAL);
                 }
             }
         }
         return out.values().stream().sorted(Comparator.comparing(r -> r.pair())).toList();
+    }
+
+    /**
+     * Counts HARD/POTENTIAL conflict pairs among the selected bindings that would newly be
+     * suppressed by saving them in a coexistence group. Uses full chord signatures via
+     * {@link #relationships(List)} so Ctrl+K is never treated as bare K, skips modifier-only
+     * and same-source SOFT pairs, and excludes pairs already suppressed by existing rules.
+     */
+    public static int countResolvedConflictPairs(List<Binding> selected, Set<CoexistencePair> alreadyConfirmed) {
+        if (selected == null || selected.size() < 2) return 0;
+        Set<String> known = new HashSet<>();
+        if (alreadyConfirmed != null) for (CoexistencePair p : alreadyConfirmed) if (p != null) known.add(p.key());
+        int count = 0;
+        for (Relationship r : relationships(selected)) {
+            if (r.level() == Level.SOFT || r.level() == Level.NONE) continue;
+            if (!known.contains(r.pair().key())) count++;
+        }
+        return count;
     }
 
     private static void put(Map<String, Relationship> out, Binding a, Binding b, Level level) {

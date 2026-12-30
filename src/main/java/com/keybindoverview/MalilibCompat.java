@@ -54,6 +54,8 @@ public final class MalilibCompat {
                             String prettyName = readDisplayText(hotkey, "getPrettyName");
                             String displayName = preferredDisplayName(guiDisplayName, translatedName, prettyName, configName);
                             String description = normalizeComment(readComment(hotkey), configName);
+                            if (!description.isEmpty() && displayName != null
+                                    && description.equals(stripFormatting(displayName).trim())) description = "";
                             List<?> keys = (List<?>) keybind.getClass().getMethod("getKeys").invoke(keybind);
                             String primary = null;
                             List<String> extras = new ArrayList<>();
@@ -326,17 +328,21 @@ public final class MalilibCompat {
         try {
             Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
             Object v = kb.getClass().getMethod("getStringValue").invoke(kb);
-            return v instanceof String s ? s : "";
+            return v instanceof String s ? s : null;
         } catch (Throwable t) {
-            return "";
+            return null;
         }
     }
 
     /** Restores a malilib keybind to an exact storage string (used by Undo). */
     public static boolean setHotkeyStringValue(Object hotkey, String value) {
+        if (value == null) {
+            LOGGER.warn("Skipping malilib hotkey restore because raw snapshot value is unavailable");
+            return false;
+        }
         try {
             Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
-            kb.getClass().getMethod("setValueFromString", String.class).invoke(kb, value == null ? "" : value);
+            kb.getClass().getMethod("setValueFromString", String.class).invoke(kb, value);
             kb.getClass().getMethod("markDirty").invoke(kb);
             saveMalilibConfigs();
             return true;

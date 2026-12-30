@@ -43,7 +43,7 @@ public class GroupPickerScreen extends Screen {
 
     public GroupPickerScreen(KeybindOverviewScreen parent, String keybindName, String display, String entryId) {
         super(ModLanguage.text("gui.keybindoverview.regroup_title", display));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.keybindName = keybindName;
         this.display = display;
         this.entryId = entryId;
@@ -206,4 +206,7 @@ public class GroupPickerScreen extends Screen {
             g.fill(0, 0, this.width, this.height, overlay);
         }
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

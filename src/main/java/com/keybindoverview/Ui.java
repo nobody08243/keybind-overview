@@ -273,4 +273,36 @@ public final class Ui {
         g.drawString(font, text, x + S4 + 3 + S4, drawY + (h - font.lineHeight) / 2,
                 Anim.alpha(TEXT, visibility), false);
     }
+
+
+    /** Reads the parent link of our screens without reflection so parent chains can be collapsed. */
+    public static net.minecraft.client.gui.screens.Screen parentScreenOf(net.minecraft.client.gui.screens.Screen s) {
+        if (s instanceof KeybindOverviewScreen k) return k.kbo$parent();
+        if (s instanceof KeybindKeyboardScreen k) return k.kbo$parent();
+        if (s instanceof CoexistenceScreen k) return k.kbo$parent();
+        if (s instanceof CatalogScreen k) return k.kbo$parent();
+        if (s instanceof GroupPickerScreen k) return k.kbo$parent();
+        if (s instanceof ProfileScreen k) return k.kbo$parent();
+        if (s instanceof ConfirmScreen k) return k.kbo$parent();
+        if (s instanceof ColorPickerScreen k) return k.kbo$parent();
+        if (s instanceof CatalogGroupScreen k) return k.kbo$parent();
+        if (s instanceof CatalogFunctionPickerScreen k) return k.kbo$parent();
+        if (s instanceof CatalogEditScreen k) return k.kbo$parent();
+        return null;
+    }
+
+    /** If a same-type screen instance exists up the parent chain, collapse to its parent to break loops. */
+    @SuppressWarnings("unchecked")
+    public static <T extends net.minecraft.client.gui.screens.Screen> T collapseParent(T original, Class<?> selfType) {
+        if (original == null || selfType == null) return original;
+        net.minecraft.client.gui.screens.Screen cur = original;
+        for (int depth = 0; cur != null && depth < 8; depth++) {
+            if (cur != original && selfType.isInstance(cur)) {
+                net.minecraft.client.gui.screens.Screen gp = parentScreenOf(cur);
+                if (gp != null && gp != cur) return (T) gp;
+            }
+            cur = parentScreenOf(cur);
+        }
+        return original;
+    }
 }

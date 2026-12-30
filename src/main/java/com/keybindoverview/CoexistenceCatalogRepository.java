@@ -45,8 +45,7 @@ public final class CoexistenceCatalogRepository {
             byId.put(builtIn.id(), view);
         }
         try {
-            Files.createDirectories(catalogDir());
-            try (var stream = Files.list(catalogDir())) {
+            if (Files.isDirectory(catalogDir())) try (var stream = Files.list(catalogDir())) {
                 for (Path file : stream.filter(Files::isRegularFile)
                         .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".json"))
                         .sorted(Comparator.comparing(p -> p.getFileName().toString())).toList()) {
@@ -59,16 +58,16 @@ public final class CoexistenceCatalogRepository {
                             byId.put(catalog.id(), new CoexistenceCatalogs.View(catalog, file, true, true, null));
                         } else if (old != null) {
                             loaded.add(new CoexistenceCatalogs.View(null, file, false, false,
-                                    file + ": Duplicate catalog id '" + catalog.id() + "'"));
+                                    file.getFileName() + ": Duplicate catalog id '" + catalog.id() + "'"));
                         }
                     } catch (Exception e) {
                         loaded.add(new CoexistenceCatalogs.View(null, file, false, false,
-                                file + ": " + e.getMessage()));
+                                file.getFileName() + ": " + (e instanceof CoexistenceCatalogs.SchemaException ? e.getMessage() : "unreadable catalog")));
                     }
                 }
             }
         } catch (IOException e) {
-            error("io", catalogDir() + ": " + e.getMessage());
+            error("io", String.valueOf(catalogDir().getFileName()));
         }
         loaded.addAll(byId.values());
         loaded.sort(Comparator.comparing(CoexistenceCatalogs.View::displayName, String.CASE_INSENSITIVE_ORDER));
@@ -157,7 +156,7 @@ public final class CoexistenceCatalogRepository {
     public synchronized boolean importFile(Path source, boolean overwrite) {
         clearError();
         try {
-            if (source == null || !Files.isRegularFile(source)) return error("missing", String.valueOf(source));
+            if (source == null || !Files.isRegularFile(source)) return error("missing", source == null ? "" : String.valueOf(source.getFileName()));
             CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
                     Files.readString(source, StandardCharsets.UTF_8));
             CoexistenceCatalogs.View current = find(imported.id());
@@ -176,9 +175,9 @@ public final class CoexistenceCatalogRepository {
             }
             return write(imported, target, true);
         } catch (CoexistenceCatalogs.SchemaException e) {
-            return error("parse", source + ": " + e.getMessage());
+            return error("parse", source.getFileName() + ": " + e.getMessage());
         } catch (Exception e) {
-            return error("io", source + ": " + e.getMessage());
+            return error("io", String.valueOf(source.getFileName()));
         }
     }
 
@@ -190,7 +189,7 @@ public final class CoexistenceCatalogRepository {
         try {
             Files.createDirectories(catalogDir());
             if (Files.exists(target)) {
-                if (!replace) return error("exists", target.toString());
+                if (!replace) return error("exists", String.valueOf(target.getFileName()));
                 backup(target);
             }
             writeAtomic(target, CoexistenceCatalogs.write(catalog), replace);
@@ -198,9 +197,9 @@ public final class CoexistenceCatalogRepository {
             clearError();
             return true;
         } catch (IllegalArgumentException e) {
-            return error("type", e.getMessage());
+            return error("type", String.valueOf(target.getFileName()));
         } catch (Exception e) {
-            return error("io", target + ": " + e.getMessage());
+            return error("io", String.valueOf(target.getFileName()));
         }
     }
 

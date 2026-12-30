@@ -3,7 +3,7 @@
 	"id": "keybindoverview",
 	"version": "${version}",
 	"name": "Keybind Overview",
-	"description": "Client-side keybinding manager for Fabric modpacks. Lists vanilla and mod keybindings, MaLiLib hotkeys and read-only Command Keys macros. Includes mod-name search, press-to-find, conflict grading, keyboard/mouse diagrams, rebinding with undo, profiles, and local schema v2 coexistence catalogs. No AI or network requests at runtime.",
+	"description": "Client-side keybinding manager for Fabric modpacks. Lists vanilla and mod keybindings, MaLiLib hotkeys and Command Keys macros, with pinyin search, source-colored groups, Quick groups, conflict grading, keyboard/mouse diagrams, rebinding with undo, profiles, and local schema v2 coexistence catalogs. No AI or network requests at runtime.",
 	"authors": [
 		"nobody08243 & AI"
 	],

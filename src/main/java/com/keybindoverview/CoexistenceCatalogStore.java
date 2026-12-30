@@ -33,6 +33,13 @@ public final class CoexistenceCatalogStore {
 
     public static final String QUICK_CATALOG_ID = "local-coexistence";
 
+    public static boolean catalogEnabled(String id) {
+        for (CoexistenceCatalogs.View v : repo().views()) {
+            if (v.catalog() != null && v.catalog().id().equals(id)) return v.catalog().enabled();
+        }
+        return true;
+    }
+
     public static void reload() { repo().load(); }
     public static List<CoexistenceCatalogs.View> views() { return repo().views(); }
     public static CoexistenceCatalogs.View find(String id) { return repo().find(id); }
@@ -74,7 +81,7 @@ public final class CoexistenceCatalogStore {
         if (replaced < 0) groups.add(group);
         CoexistenceCatalogs.Catalog updated = before != null
                 ? new CoexistenceCatalogs.Catalog(before.id(), before.name(), before.author(),
-                        before.description(), true, groups)
+                        before.description(), before.enabled(), groups)
                 : new CoexistenceCatalogs.Catalog(QUICK_CATALOG_ID,
                         ModLanguage.get("gui.keybindoverview.quick_catalog_name"),
                         "", ModLanguage.get("gui.keybindoverview.quick_catalog_desc"),

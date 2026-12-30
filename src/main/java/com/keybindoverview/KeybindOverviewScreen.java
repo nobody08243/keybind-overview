@@ -108,8 +108,8 @@ public class KeybindOverviewScreen extends Screen {
                     : CoexistenceCatalogStore.saveExisting(before);
         }
     }
-    private record UndoBatch(List<UndoAction> bindings, CatalogUndo catalog) {
-        int size() { return bindings.size() + (catalog == null ? 0 : 1); }
+    private record UndoBatch(List<UndoAction> bindings, CatalogUndo catalog, CoexistenceRules.State rulesBefore) {
+        int size() { return bindings.size() + (catalog == null ? 0 : 1) + (rulesBefore == null ? 0 : 1); }
     }
     private static final UndoHistory<UndoBatch> UNDO_STACK = new UndoHistory<>(UNDO_LIMIT);
     private static List<UndoAction> openBatch = null;
@@ -136,6 +136,7 @@ public class KeybindOverviewScreen extends Screen {
     private int hardConflictEntries = 0;
     private boolean rtl = false;
     private String lastRebuildKey = null;
+    private String searchCacheLang = null;
 
     private int ovW;
     private int ovH;
@@ -170,7 +171,7 @@ public class KeybindOverviewScreen extends Screen {
 
     public KeybindOverviewScreen(Screen parent, String initialFindKey) {
         super(ModLanguage.text("gui.keybindoverview.title"));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.initialFindKey = initialFindKey;
         if (initialFindKey != null && !initialFindKey.isBlank()) {
             this.findMode = true;
@@ -213,7 +214,8 @@ public class KeybindOverviewScreen extends Screen {
     @Override
     protected void init() {
         groups = KeybindGroups.collect(this.minecraft);
-        SearchUtil.invalidateCaches(); // resource packs may have changed since last time
+        String searchLang = this.minecraft != null ? this.minecraft.getLanguageManager().getSelected() : "";
+        if (!searchLang.equals(searchCacheLang)) { searchCacheLang = searchLang; SearchUtil.invalidateCaches(); }
         if (freshOpen) {
             // added() runs just before init(), so this is a real open and not a resize
             freshOpen = false;
@@ -481,7 +483,8 @@ public class KeybindOverviewScreen extends Screen {
                 + "|" + SessionState.hideUnbound + "|" + SessionState.collapsed.hashCode()
                 + "|" + SessionState.collapsed.size()
                 + "|" + SessionState.forceShow.size() + "|" + SessionState.pinned.size()
-                + "|" + groups.size() + "|" + groups.hashCode();
+                + "|" + groups.size() + "|" + groups.hashCode()
+                + "|" + KeybindColors.isColorblind() + "|" + parentChainKey();
         if (!keepScroll && rebuildKey.equals(lastRebuildKey)) return;
         lastRebuildKey = rebuildKey;
 
@@ -535,10 +538,7 @@ public class KeybindOverviewScreen extends Screen {
             }
         }
 
-        // If any strong match exists during a text search, drop weak-only ("macro") matches.
-        if (queryActive && !findActive && anyStrongMatch) {
-            cands.removeIf(c -> c.quality() < 2 && !SessionState.pinned.contains(c.entry().id()));
-        }
+        // Strong matches stay ahead (quality sort below); weak/pinyin matches are kept after them.
 
         Map<KeybindGroups.Group, List<Cand>> byGroup = new java.util.LinkedHashMap<>();
         for (Cand c : cands) {
@@ -695,8 +695,8 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private Component hiddenCoexistenceLabel() {
-        return ModLanguage.text("gui.keybindoverview.coexistence_hidden",
-                KeybindGroups.hiddenCoexistencePairs());
+        return Component.literal(ModLanguage.get("gui.keybindoverview.coexistence_hidden",
+                KeybindGroups.hiddenCoexistencePairs())).withStyle(net.minecraft.ChatFormatting.AQUA);
     }
 
     private static String safeCoexistenceError() {
@@ -756,12 +756,17 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private static void pushUndo(List<UndoAction> batch) {
-        if (!batch.isEmpty()) UNDO_STACK.push(new UndoBatch(List.copyOf(batch), null));
+        if (!batch.isEmpty()) UNDO_STACK.push(new UndoBatch(List.copyOf(batch), null, null));
     }
 
     /** Records a successful catalog save as one chronological undo step. */
     public static void recordCatalogUndo(String id, CoexistenceCatalogs.Catalog before, boolean beforePersonal) {
-        UNDO_STACK.push(new UndoBatch(List.of(), new CatalogUndo(id, before, beforePersonal)));
+        UNDO_STACK.push(new UndoBatch(List.of(), new CatalogUndo(id, before, beforePersonal), null));
+    }
+
+    /** Records a coexistence rules edit as one chronological undo step. */
+    public static void recordCoexistenceUndo(CoexistenceRules.State before) {
+        if (before != null) UNDO_STACK.push(new UndoBatch(List.of(), null, before.copy()));
     }
 
     void beginUndoBatch() {
@@ -784,7 +789,7 @@ public class KeybindOverviewScreen extends Screen {
         }
     }
 
-    private void performUndo() {
+    void performUndo() {
         if (!UNDO_STACK.canUndo()) return;
         UndoBatch batch = UNDO_STACK.pop();
         List<UndoAction> bindings = batch.bindings();
@@ -799,13 +804,15 @@ public class KeybindOverviewScreen extends Screen {
                     if (!AmecsCompat.restoreBoundModifiers(act.vanilla(), act.oldAmecs())) failed = true;
                     vanillaTouched = true;
                 } else if (act.malilib() != null) {
-                    if (!MalilibCompat.setHotkeyStringValue(act.malilib(), act.oldMalilibStr())) failed = true;
+                    String rawValue = act.oldMalilibStr();
+                    if (rawValue != null && !rawValue.isBlank() && !MalilibCompat.setHotkeyStringValue(act.malilib(), rawValue)) failed = true;
                 }
             } catch (Throwable t) {
                 failed = true;
             }
         }
         if (batch.catalog() != null && !batch.catalog().restore()) failed = true;
+        if (batch.rulesBefore() != null && !CoexistenceStore.restoreState(batch.rulesBefore())) failed = true;
         if (vanillaTouched) {
             try {
                 KeyMapping.resetMapping();
@@ -815,7 +822,7 @@ public class KeybindOverviewScreen extends Screen {
             }
         }
         updateUndoButton();
-        if (batch.catalog() != null) refreshCoexistence();
+        if (batch.catalog() != null || batch.rulesBefore() != null) refreshCoexistence();
         else refreshModel();
         if (failed) fail("gui.keybindoverview.undo_failed");
         else toast("gui.keybindoverview.undo_done", batch.size());
@@ -1171,6 +1178,33 @@ public class KeybindOverviewScreen extends Screen {
                 barY, barRowHeight, barVisibleRows, barScroll, visibleGroupNames.size());
     }
 
+    private String shortIndexLabel(String full, int maxW) {
+        if (full == null || full.isEmpty()) return "?";
+        if (this.font.width(full) <= maxW) return full;
+        String t = full.trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[A-Za-z0-9]+").matcher(t);
+        StringBuilder initials = new StringBuilder();
+        while (m.find()) initials.append(Character.toUpperCase(m.group().charAt(0)));
+        String abbr;
+        if (initials.length() >= 2) abbr = initials.substring(0, Math.min(4, initials.length()));
+        else if (t.codePointCount(0, t.length()) <= 4) abbr = t;
+        else abbr = t.substring(0, t.offsetByCodePoints(0, 3));
+        while (abbr.length() > 1 && this.font.width(abbr) > maxW) {
+            abbr = abbr.substring(0, abbr.offsetByCodePoints(0, abbr.codePointCount(0, abbr.length()) - 1));
+        }
+        return clip(this.font, abbr, maxW);
+    }
+
+    private String parentChainKey() {
+        StringBuilder sb = new StringBuilder();
+        net.minecraft.client.gui.screens.Screen s = parent;
+        for (int i = 0; s != null && i < 8; i++) {
+            sb.append(s.getClass().getSimpleName()).append(">");
+            s = Ui.parentScreenOf(s);
+        }
+        return sb.toString();
+    }
+
     private int barNameTooltipAt(double mouseX, double mouseY) {
         int idx = barIndexAt(mouseX, mouseY);
         if (idx < 0) return -1;
@@ -1219,7 +1253,7 @@ public class KeybindOverviewScreen extends Screen {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             // Right click opens pair management; left click remains the existing rebind path.
             for (KeybindListWidget.Row r : rowModel) {
-                if (r instanceof KeybindListWidget.BindRow br && br.isMouseOver(mx, my)) {
+                if (r instanceof KeybindListWidget.BindRow br && my >= list.getY() && my < list.getY() + list.getHeight() && br.isMouseOver(mx, my)) {
                     closeTo(new CoexistenceScreen(this, br.ruleId()));
                     return true;
                 }
@@ -1228,7 +1262,7 @@ public class KeybindOverviewScreen extends Screen {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
             // Middle click a bind row to move it to another group.
             for (KeybindListWidget.Row r : rowModel) {
-                if (r instanceof KeybindListWidget.BindRow br && br.isMouseOver(mx, my)) {
+                if (r instanceof KeybindListWidget.BindRow br && my >= list.getY() && my < list.getY() + list.getHeight() && br.isMouseOver(mx, my)) {
                     closeTo(new GroupPickerScreen(this, br.rawName(), br.nameText(), br.rowId()));
                     return true;
                 }
@@ -1249,7 +1283,7 @@ public class KeybindOverviewScreen extends Screen {
             }
             if (overIndexBar(mx, my)) {
                 int idx = barIndexAt(mx, my);
-                if (idx >= 0) jumpToVisible(idx);
+                if (idx >= 0 && idx < headerRowByGroup.size() && idx < visibleGroupKeys.size()) jumpToVisible(idx);
                 // Track, arrows and blank/clipped space never activate a mod or a list row.
                 return true;
             }
@@ -1315,6 +1349,10 @@ public class KeybindOverviewScreen extends Screen {
         if (transition.closing()) return capturing != null && handleCaptureKey(event);
         if (capturing != null) {
             return handleCaptureKey(event);
+        }
+        if (key == GLFW.GLFW_KEY_Z && (event.modifiers() & 2) != 0 && !searchBox.isFocused()) {
+            performUndo();
+            return true;
         }
         if (findMode && !searchBox.isFocused()) {
             if (key == GLFW.GLFW_KEY_ESCAPE) {
@@ -1944,7 +1982,7 @@ public class KeybindOverviewScreen extends Screen {
         for (int i = 0; i < barVisibleRows; i++) {
             int idx = i + barScroll;
             if (idx >= n) break;
-            String label = visibleGroupNames.get(idx);
+            String label = shortIndexLabel(visibleGroupNames.get(idx), INDEX_BAR_WIDTH - 18);
             int color = idx == current ? Ui.ACCENT : (idx == hoveredBarIndex ? Ui.TEXT : Ui.TEXT_DIM);
             int textY = barY + i * barRowHeight + (barRowHeight - this.font.lineHeight) / 2;
             int textWidth = this.font.width(label);
@@ -1972,4 +2010,7 @@ public class KeybindOverviewScreen extends Screen {
         if (cut.endsWith("\u00A7")) cut = cut.substring(0, cut.length() - 1);
         return cut + ell;
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

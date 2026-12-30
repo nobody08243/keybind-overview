@@ -126,6 +126,7 @@ public final class KeybindGroups {
     private static volatile List<Group> cache;
     private static volatile Map<String, ModContainer> containerCache;
     private static volatile String cacheLanguage;
+    private static volatile long cacheAtMs;
     private static volatile int lastHiddenCoexistencePairs;
 
     public static int hiddenCoexistencePairs() {
@@ -135,6 +136,7 @@ public final class KeybindGroups {
     /** Call after anything that can change bindings (rebind, undo, import, profile load). */
     public static void invalidate() {
         cache = null;
+        cacheAtMs = 0L;
     }
 
     public static boolean isModifierKey(String saveKey) {
@@ -229,10 +231,11 @@ public final class KeybindGroups {
     public static List<Group> collect(Minecraft mc) {
         String language = ModLanguage.currentId();
         List<Group> local = cache;
-        if (local != null && language.equals(cacheLanguage)) return local;
+        if (local != null && language.equals(cacheLanguage) && System.currentTimeMillis() - cacheAtMs < 500L) return local;
         List<Group> built = build(mc);
         cache = built;
         cacheLanguage = language;
+        cacheAtMs = System.currentTimeMillis();
         return built;
     }
 
@@ -469,7 +472,7 @@ public final class KeybindGroups {
         for (List<Raw> group : bySignature.values()) {
             if (group.size() < 2) continue;
             Set<String> groups = new HashSet<>();
-            for (Raw r : group) groups.add(r.groupKey);
+            for (Raw r : group) groups.add(r.functionModId != null ? r.functionModId : r.groupKey);
             ConflictLevel level = groups.size() > 1 ? ConflictLevel.HARD : ConflictLevel.SOFT;
             for (Raw r : group) {
                 r.sigCount = group.size();
@@ -486,12 +489,12 @@ public final class KeybindGroups {
                 for (int j = i + 1; j < bucket.size(); j++) {
                     Raw b = bucket.get(j);
                     if (a.sig.equals(b.sig)) continue; // already handled above
-                    if (a.modifierAware || b.modifierAware) {
+                    if (a.modifierAware && b.modifierAware) {
                         // Amecs matches the complete chord. Different chords sharing either a main
                         // key or only a modifier (Alt+I / I, Alt+I / Ctrl+I) are not collisions.
                         continue;
                     }
-                    boolean sameGroup = a.groupKey.equals(b.groupKey);
+            boolean sameGroup = java.util.Objects.equals(a.functionModId != null ? a.functionModId : a.groupKey, b.functionModId != null ? b.functionModId : b.groupKey);
                     if (!sameGroup && sharedKeyIsModifier && a.source == null && b.source == null) {
                         // Two combos that merely both use Ctrl are not a collision.
                         continue;

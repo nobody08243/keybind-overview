@@ -35,7 +35,7 @@ public class ConfirmScreen extends Screen {
     public ConfirmScreen(Screen parent, Component title, Component message,
                          Component yesLabel, Component noLabel, Runnable onConfirm, boolean danger) {
         super(title);
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.message = message;
         this.yesLabel = yesLabel;
         this.noLabel = noLabel;
@@ -88,7 +88,16 @@ public class ConfirmScreen extends Screen {
         if (settled) return;
         settled = true;
         leave(() -> {
-            if (onConfirm != null) onConfirm.run();
+            try {
+                if (onConfirm != null) onConfirm.run();
+            } catch (Exception e) {
+                com.mojang.logging.LogUtils.getLogger().error("Confirm action failed", e);
+            } finally {
+                if (this.minecraft != null && this.minecraft.screen == this) {
+                    settled = false;
+                    this.minecraft.setScreen(parent);
+                }
+            }
         });
     }
 
@@ -145,4 +154,7 @@ public class ConfirmScreen extends Screen {
             g.fill(0, 0, this.width, this.height, overlay);
         }
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

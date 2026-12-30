@@ -31,7 +31,7 @@ public final class CatalogEditScreen extends Screen {
 
     public CatalogEditScreen(CatalogScreen parent, CoexistenceCatalogs.Catalog catalog, boolean isNew) {
         super(ModLanguage.text(isNew ? "gui.keybindoverview.catalog_new" : "gui.keybindoverview.catalog_edit"));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.draft = catalog;
         this.originalId = catalog.id();
         this.isNew = isNew;
@@ -67,8 +67,10 @@ public final class CatalogEditScreen extends Screen {
             };
             Button button = Ui.measuredButton(font, "gui.keybindoverview." + key,
                     "gui.keybindoverview.tooltip." + key, actions.rects().get(i), b -> action.run());
-            if (key.equals("catalog_enable")) button.setMessage(ModLanguage.text(draft.enabled()
-                    ? "gui.keybindoverview.catalog_disable" : "gui.keybindoverview.catalog_enable"));
+            if (key.equals("catalog_enable")) {
+                enableButton = button;
+                updateEnableButtonLabel(button);
+            }
             addRenderableWidget(button);
         }
         listTop = 160;
@@ -91,11 +93,21 @@ public final class CatalogEditScreen extends Screen {
                 descriptionBox.getValue(), draft.enabled(), draft.groups());
     }
 
+    private Button enableButton;
+
     private void toggleEnabled() {
         updateDraft();
         draft = draft.enabled(!draft.enabled());
+        updateEnableButtonLabel(enableButton);
         clearWidgets();
         init();
+    }
+
+    private void updateEnableButtonLabel(Button b) {
+        if (b == null) return;
+        String key = draft.enabled() ? "gui.keybindoverview.catalog_disable" : "gui.keybindoverview.catalog_enable";
+        b.setMessage(net.minecraft.network.chat.Component.literal(ModLanguage.get(key))
+                .withStyle(draft.enabled() ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.GRAY));
     }
 
     private void addGroup() {
@@ -104,7 +116,7 @@ public final class CatalogEditScreen extends Screen {
     }
 
     private void editGroup() {
-        if (draft.groups().isEmpty()) return;
+        if (selected < 0 || selected >= draft.groups().size()) return;
         updateDraft();
         minecraft.setScreen(new CatalogGroupScreen(this, draft.groups().get(selected), group -> {
             List<CoexistenceCatalogs.Group> groups = new ArrayList<>(draft.groups());
@@ -125,7 +137,7 @@ public final class CatalogEditScreen extends Screen {
     }
 
     private void deleteGroup() {
-        if (draft.groups().isEmpty()) return;
+        if (selected < 0 || selected >= draft.groups().size()) return;
         int index = selected;
         minecraft.setScreen(new ConfirmScreen(this, ModLanguage.text("gui.keybindoverview.confirm_title"),
                 ModLanguage.text("gui.keybindoverview.catalog_confirm_group_delete", draft.groups().get(index).name()),
@@ -151,9 +163,14 @@ public final class CatalogEditScreen extends Screen {
         CoexistenceCatalogs.Catalog before = beforeView == null ? null : beforeView.catalog();
         boolean ok = isNew ? CoexistenceCatalogStore.saveNew(draft) : CoexistenceCatalogStore.saveExisting(draft);
         if (!ok) {
-            String detail = CoexistenceCatalogStore.lastErrorDetail();
-            error = ModLanguage.get("gui.keybindoverview.catalog_error",
-                    detail == null ? CoexistenceCatalogStore.lastError() : detail, "");
+            String code = CoexistenceCatalogStore.lastError();
+            if ("exists".equals(code)) code = "conflict";
+            if (code == null || !List.of("parse", "type", "version", "io", "missing", "conflict", "schema", "path").contains(code)) code = "io";
+            String shortReason = ModLanguage.get("gui.keybindoverview.coexistence_error." + code);
+            String cleanDetail = sanitizeErrorDetail(CoexistenceCatalogStore.lastErrorDetail());
+            error = cleanDetail.isEmpty()
+                    ? shortReason
+                    : ModLanguage.get("gui.keybindoverview.catalog_error", shortReason, cleanDetail);
             return;
         }
         error = null;
@@ -174,11 +191,29 @@ public final class CatalogEditScreen extends Screen {
     @Override
     public void onClose() { minecraft.setScreen(parent); }
 
+    Screen kbo$parent() { return parent; }
+
+    /** Keeps only a short human-readable detail: no absolute paths and no Java exception class names. */
+    private static String sanitizeErrorDetail(String detail) {
+        if (detail == null) return "";
+        String s = detail.trim();
+        if (s.isEmpty()) return "";
+        s = s.replaceAll("(?:[A-Za-z_$][A-Za-z0-9_$]*\\.)+[A-Za-z_$][A-Za-z0-9_$]*(?:Exception|Error)\\b", "");
+        s = s.replaceAll("\\b[A-Za-z_$][A-Za-z0-9_$]*(?:Exception|Error)\\b", "");
+        s = s.replaceAll("[A-Za-z]:[\\\\/][^\\s:：,，;；]*", "");
+        s = s.replaceAll("(^|\\s)/(?:[^\\s/]+/)*[^\\s]*", "$1");
+        s = s.replaceAll("^[\\s:：\\-–—]+", "").replaceAll("[\\s:：\\-–—]+$", "");
+        if (s.contains("\\") || s.contains(":/") || s.contains("java.")) return "";
+        return s;
+    }
+
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y())) {
-                selected = scroll + i;
+                int idx = scroll + i;
+                if (idx < 0 || idx >= draft.groups().size()) continue;
+                selected = idx;
                 return true;
             }
         }

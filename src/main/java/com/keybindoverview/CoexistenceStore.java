@@ -103,6 +103,21 @@ public final class CoexistenceStore {
         }
     }
 
+    /** Session-safe snapshot of coexistence rules for undo. */
+    public static synchronized CoexistenceRules.State snapshotState() {
+        return state.copy();
+    }
+
+    /** Restores a previous coexistence rule state (used by the shared undo stack). */
+    public static synchronized boolean restoreState(CoexistenceRules.State snapshot) {
+        if (snapshot == null || readOnly) return false;
+        CoexistenceRules.State before = state;
+        state = snapshot.copy();
+        if (save()) return true;
+        state = before;
+        return false;
+    }
+
     private static boolean change(Consumer<CoexistenceRules.State> action) {
         if (readOnly) {
             lastError = "version";

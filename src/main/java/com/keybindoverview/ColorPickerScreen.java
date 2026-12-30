@@ -41,7 +41,7 @@ public class ColorPickerScreen extends Screen {
 
     public ColorPickerScreen(Screen parent, String groupKey, String groupDisplay) {
         super(ModLanguage.text("gui.keybindoverview.picker_title", groupDisplay));
-        this.parent = parent;
+        this.parent = Ui.collapseParent(parent, getClass());
         this.groupKey = groupKey;
         this.groupDisplay = groupDisplay;
     }
@@ -229,4 +229,7 @@ public class ColorPickerScreen extends Screen {
         }
         return super.mouseClicked(event, doubled);
     }
+
+
+    Screen kbo$parent() { return parent; }
 }

@@ -345,5 +345,9 @@
   "gui.keybindoverview.tooltip.quick_group_save": "Save to your personal quick catalog and enable filtering immediately (undoable).",
   "gui.keybindoverview.tooltip.quick_group_clear": "Clear all currently selected functions.",
   "gui.keybindoverview.tooltip.quick_click_add": "§aClick to add to this group",
-  "gui.keybindoverview.tooltip.quick_click_remove": "§cClick to remove from this group"
+  "gui.keybindoverview.tooltip.quick_click_remove": "§cClick to remove from this group",
+  "gui.keybindoverview.catalog_reload": "Reload",
+  "gui.keybindoverview.catalog_toggle": "Toggle",
+  "gui.keybindoverview.catalog_export": "Export",
+  "gui.keybindoverview.catalog_archive": "Archive"
 }

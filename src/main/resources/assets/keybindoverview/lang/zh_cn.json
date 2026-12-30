@@ -345,5 +345,9 @@
   "gui.keybindoverview.tooltip.quick_group_save": "保存到个人快捷共存目录并立即启用冲突过滤（可撤销）。",
   "gui.keybindoverview.tooltip.quick_group_clear": "清空当前已选功能列表。",
   "gui.keybindoverview.tooltip.quick_click_add": "§a点击加入当前共存组",
-  "gui.keybindoverview.tooltip.quick_click_remove": "§c点击从当前共存组移除"
+  "gui.keybindoverview.tooltip.quick_click_remove": "§c点击从当前共存组移除",
+  "gui.keybindoverview.catalog_reload": "\u91cd\u8f7d",
+  "gui.keybindoverview.catalog_toggle": "\u5207\u6362",
+  "gui.keybindoverview.catalog_export": "\u5bfc\u51fa",
+  "gui.keybindoverview.catalog_archive": "\u5f52\u6863"
 }
