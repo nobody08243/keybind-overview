@@ -293,6 +293,7 @@ public final class KeybindColors {
      * key (or by a user override) can change.
      */
     public static void assignGroupColors(List<String> groupKeys) {
+        ASSIGNED_CACHE.clear();
         int[] base = palette0();
         activePalette = base;
         OVERFLOW.clear();
@@ -348,6 +349,14 @@ public final class KeybindColors {
                 h ^= (h >>> 16);
                 h *= 0x7feb352d;
                 h ^= (h >>> 15);
+                int step = 0;
+                while (step < palette.length) {
+                    int candidate = palette[Math.floorMod(h + step * 7, palette.length)];
+                    if (!ASSIGNED_CACHE.containsValue(candidate) && !OVERRIDES.containsValue(candidate)) {
+                        return candidate;
+                    }
+                    step++;
+                }
                 return palette[Math.floorMod(h, palette.length)];
             });
         }

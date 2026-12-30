@@ -522,4 +522,11 @@ public final class SearchUtil {
         }
         return out.toString();
     }
-}
+
+    /** Stable ordering of match positions from strongest (name/pinyin) to weakest (comment-only). */
+    public static List<Integer> qualityOrder(List<Integer> qualities) {
+        List<Integer> idx = new ArrayList<>();
+        for (int i = 0; i < qualities.size(); i++) idx.add(i);
+        idx.sort((a, b) -> Integer.compare(qualities.get(b), qualities.get(a)));
+        return idx;
+    }}

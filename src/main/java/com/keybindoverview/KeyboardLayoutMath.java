@@ -86,4 +86,13 @@ final class KeyboardLayoutMath {
     static int sideButtonX(int mouseX) {
         return mouseX - Math.round(MOUSE_BODY_W * 0.28f);
     }
+
+    /** Topmost hit box index for a point, or -1; boxes are {x0,y0,x1,y1}. */
+    public static int hitBoxIndex(java.util.List<int[]> boxes, double mx, double my) {
+        for (int i = boxes.size() - 1; i >= 0; i--) {
+            int[] b = boxes.get(i);
+            if (b.length >= 4 && mx >= b[0] && mx < b[2] && my >= b[1] && my < b[3]) return i;
+        }
+        return -1;
+    }
 }

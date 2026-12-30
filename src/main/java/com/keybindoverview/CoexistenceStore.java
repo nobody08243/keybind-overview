@@ -27,11 +27,14 @@ public final class CoexistenceStore {
     private static CoexistenceRules.State state = new CoexistenceRules.State(false, List.of());
     private static Path file;
     private static String lastError;
+    private static String fallbackNotice;
+    public static synchronized String consumeFallbackNotice() { String s = fallbackNotice; fallbackNotice = null; return s; }
     private static boolean readOnly;
 
     private CoexistenceStore() {}
 
     public static synchronized void load() {
+        fallbackNotice = null;
         lastError = null;
         readOnly = false;
         List<CoexistenceRule> builtIns = List.of();
@@ -58,10 +61,12 @@ public final class CoexistenceStore {
             // A newer schema must stay untouched; an older build cannot safely rewrite it.
             readOnly = "version".equals(e.code());
             if (!readOnly) backupBroken(file);
+            fallbackNotice = e.code();
             LOGGER.warn("Unable to load coexistence config; using safe defaults", e);
         } catch (Exception e) {
             lastError = "io";
             LOGGER.warn("Unable to read coexistence config; using safe defaults", e);
+            fallbackNotice = "io";
         }
     }
 

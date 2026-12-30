@@ -58,11 +58,11 @@ public final class CoexistenceCatalogRepository {
                             byId.put(catalog.id(), new CoexistenceCatalogs.View(catalog, file, true, true, null));
                         } else if (old != null) {
                             loaded.add(new CoexistenceCatalogs.View(null, file, false, false,
-                                    file.getFileName() + ": Duplicate catalog id '" + catalog.id() + "'"));
+                                    "Duplicate catalog id '" + catalog.id() + "'"));
                         }
                     } catch (Exception e) {
                         loaded.add(new CoexistenceCatalogs.View(null, file, false, false,
-                                file.getFileName() + ": " + (e instanceof CoexistenceCatalogs.SchemaException ? e.getMessage() : "unreadable catalog")));
+                                CatalogErrorText.cleanDetail(e instanceof CoexistenceCatalogs.SchemaException ? e.getMessage() : null)));
                     }
                 }
             }

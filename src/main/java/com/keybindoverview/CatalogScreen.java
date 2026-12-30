@@ -163,7 +163,7 @@ public final class CatalogScreen extends Screen {
 
     private void toggleSelected() {
         CoexistenceCatalogs.View view = selected();
-        if (view == null || !view.valid()) return;
+        if (view == null || !view.valid()) { say(ModLanguage.get("gui.keybindoverview.catalog_error_select_hint"), Ui.FAIL); return; }
         if (CoexistenceCatalogStore.setEnabled(view.catalog().id(), !view.catalog().enabled())) {
             parent.refreshCatalogs();
             say(ModLanguage.get("gui.keybindoverview.catalog_saved", view.catalog().name()), Ui.OK);
@@ -173,10 +173,10 @@ public final class CatalogScreen extends Screen {
 
     private void exportSelected() {
         CoexistenceCatalogs.View view = selected();
-        if (view == null || !view.valid()) return;
+        if (view == null || !view.valid()) { say(ModLanguage.get("gui.keybindoverview.catalog_error_select_hint"), Ui.FAIL); return; }
         var out = CoexistenceCatalogStore.export(view.catalog().id());
         if (out == null) sayError();
-        else say(ModLanguage.get("gui.keybindoverview.catalog_exported", out.toString()), Ui.OK);
+        else say(ModLanguage.get("gui.keybindoverview.catalog_exported", out.getFileName().toString() + " \u00b7 " + view.catalog().groups().size()), Ui.OK);
     }
 
     private void archiveSelected() {
@@ -205,13 +205,14 @@ public final class CatalogScreen extends Screen {
     }
 
     void sayError() {
-        String detail = CoexistenceCatalogStore.lastErrorDetail();
         String code = CoexistenceCatalogStore.lastError();
         if ("exists".equals(code)) code = "conflict";
         if (code == null || !List.of("parse", "type", "version", "io", "missing", "conflict").contains(code)) code = "io";
-        String safeDetail = detail == null ? "" : detail.replaceAll("[A-Za-z]:\\\\[^ \\u4e00-\\u9fff]+", "");
-        say(ModLanguage.get("gui.keybindoverview.catalog_error",
-                ModLanguage.get("gui.keybindoverview.coexistence_error." + code), safeDetail), Ui.FAIL);
+        String reason = ModLanguage.get("gui.keybindoverview.coexistence_error." + code);
+        CoexistenceCatalogs.View sel = selected();
+        String fileName = sel != null && sel.file() != null ? sel.file().getFileName().toString()
+                : CatalogErrorText.fileNameOf(CoexistenceCatalogStore.lastErrorDetail());
+        say(ModLanguage.get("gui.keybindoverview.catalog_error", reason, fileName), Ui.FAIL);
     }
 
     void refreshAfterEdit() {
@@ -238,6 +239,9 @@ public final class CatalogScreen extends Screen {
                     int idx = scroll + i;
                     if (idx < 0 || idx >= views.size()) continue;
                     selected = idx;
+                    if (views.get(idx).error() != null && !views.get(idx).legacy()) {
+                        say(ModLanguage.get("gui.keybindoverview.catalog_error_select_hint"), Ui.FAIL);
+                    }
                     updateButtons();
                     return true;
                 }
@@ -288,10 +292,14 @@ public final class CatalogScreen extends Screen {
                 g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x18FFFFFF);
             }
             if (view.error() != null) {
-                String detail = view.legacy() ? ModLanguage.get("gui.keybindoverview.catalog_legacy_v1") : view.error();
-                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + ": " + detail, w - 16),
-                        rect.x() + 6, y + 6, Ui.FAIL, false);
-                if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(detail)), mouseX, mouseY);
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), index == selected ? 0x55331111 : 0x38331111);
+                g.fill(rect.x(), y, rect.x() + 2, rect.bottom(), Ui.FAIL);
+                String clean = view.legacy() ? "" : CatalogErrorText.cleanDetail(view.error());
+                String reason = view.legacy() ? ModLanguage.get("gui.keybindoverview.catalog_legacy_v1")
+                        : clean.isEmpty() ? ModLanguage.get("gui.keybindoverview.coexistence_error.parse") : clean;
+                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + " \u00b7 " + reason, w - 16),
+                        rect.x() + 6, y + 8, Ui.FAIL, false);
+                if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(reason)), mouseX, mouseY);
                 continue;
             }
             var catalog = view.catalog();
@@ -308,7 +316,7 @@ public final class CatalogScreen extends Screen {
         }
         if (views.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_empty"), x, listTop, Ui.TEXT_DIM, false);
         if (message != null && Util.getMillis() < messageUntil) {
-            Ui.pill(g, font, width / 2, height - 24, KeybindOverviewScreen.clip(font, message, width - 32), messageColor);
+            Ui.pill(g, font, x + w / 2, listBottom + 4, KeybindOverviewScreen.clip(font, message, w - Ui.S16), messageColor);
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, width, height, overlay);

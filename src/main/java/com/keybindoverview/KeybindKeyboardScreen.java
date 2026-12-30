@@ -421,18 +421,17 @@ public class KeybindKeyboardScreen extends Screen {
                     return true;
                 }
             }
-            for (KeyRect kr : keyRects) {
-                if (event.x() >= kr.x0() && event.x() < kr.x1()
-                        && event.y() >= kr.y0() && event.y() < kr.y1()) {
-                    // Hold the cap down until release. If the click opens another screen, the
-                    // short exit transition still displays the press instead of snapping away.
-                    pressedKey = kr.saveKey();
-                    pressedUntilMs = net.minecraft.util.Util.getMillis() + 200L;
-                    if (lightsByKey.containsKey(kr.saveKey())) {
-                        closeTo(new KeybindOverviewScreen(this, kr.saveKey()));
-                        return true;
-                    }
+            List<int[]> boxes = new ArrayList<>();
+            for (KeyRect kr : keyRects) boxes.add(new int[]{kr.x0(), kr.y0(), kr.x1(), kr.y1()});
+            int hit = KeyboardLayoutMath.hitBoxIndex(boxes, event.x(), event.y());
+            if (hit >= 0) {
+                KeyRect kr = keyRects.get(hit);
+                pressedKey = kr.saveKey();
+                pressedUntilMs = net.minecraft.util.Util.getMillis() + 200L;
+                if (lightsByKey.containsKey(kr.saveKey())) {
+                    closeTo(new KeybindOverviewScreen(this, kr.saveKey()));
                 }
+                return true;
             }
         }
         return super.mouseClicked(event, doubled);
@@ -933,7 +932,7 @@ public class KeybindKeyboardScreen extends Screen {
             }
             if (!p.label().isEmpty()) {
                 g.drawCenteredString(this.font, p.label(), px + pw / 2,
-                        py + Math.max(0, (ph - this.font.lineHeight) / 2),
+                        py + Math.max(1, (ph - this.font.lineHeight) / 2),
                         Anim.alpha(Ui.TEXT_DIM, mouseAlpha));
             }
 

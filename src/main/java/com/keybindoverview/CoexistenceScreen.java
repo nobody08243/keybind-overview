@@ -2,6 +2,7 @@ package com.keybindoverview;
 
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -26,6 +27,9 @@ public class CoexistenceScreen extends Screen {
     private final String focusRuleId;
     private final Anim.Transition transition = new Anim.Transition(220, 110);
     private final List<RowModel> rows = new ArrayList<>();
+    private final List<RowModel> allRows = new ArrayList<>();
+    private EditBox searchBox;
+    private String searchQuery = "";
     private final List<Button> rowButtons = new ArrayList<>();
     private final Map<String, String> pairLevels = new HashMap<>();
     private final Map<String, IndexMarquee.Clock> modMarqueeClocks = new HashMap<>();
@@ -87,10 +91,25 @@ public class CoexistenceScreen extends Screen {
                     "gui.keybindoverview.tooltip." + key, flow.rects().get(i), b -> action.run()));
         }
 
-        listTop = flow.bottom() + 20;
+        searchBox = new EditBox(this.font, x, flow.bottom() + 6, Math.min(w, 260), Ui.BTN_H,
+                ModLanguage.text("gui.keybindoverview.coexistence_search_hint"));
+        searchBox.setMaxLength(80);
+        searchBox.setValue(searchQuery);
+        searchBox.setResponder(q -> {
+            searchQuery = q;
+            scroll = 0;
+            applyFilter();
+            rebuildRowWidgets();
+        });
+        addRenderableWidget(searchBox);
+        listTop = searchBox.getY() + Ui.BTN_H + 20;
         visibleRows = Math.max(1, (this.height - listTop - 28) / ROW_H);
         scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows)));
         rowButtons.clear();
+        String fallback = CoexistenceStore.consumeFallbackNotice();
+        if (fallback != null) {
+            say(ModLanguage.get("gui.keybindoverview.coexistence_fallback_notice"), Ui.FAIL);
+        }
         addRowWidgets();
     }
 
@@ -150,8 +169,20 @@ public class CoexistenceScreen extends Screen {
                 + ModLanguage.get("gui.keybindoverview.smart_filter"));
     }
 
-    private void rebuildRows() {
+    private void applyFilter() {
         rows.clear();
+        String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        for (RowModel r : allRows) {
+            if (q.isEmpty()) { rows.add(r); continue; }
+            String hay = (r.firstName() + " " + r.secondName() + " " + r.firstMod() + " " + r.secondMod()
+                    + " " + r.pair().firstId() + " " + r.pair().secondId() + " " + r.firstKeys() + " " + r.secondKeys()).toLowerCase(java.util.Locale.ROOT);
+            if (hay.contains(q)) rows.add(r);
+        }
+        scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows)));
+    }
+
+    private void rebuildRows() {
+        allRows.clear();
         Map<String, String> names = new LinkedHashMap<>();
         Map<String, String> mods = new LinkedHashMap<>();
         Map<String, String> keyTexts = new LinkedHashMap<>();
@@ -183,7 +214,7 @@ public class CoexistenceScreen extends Screen {
         for (CoexistencePair pair : pairs.values().stream().sorted().toList()) {
             if (focusRuleId != null && !pair.contains(focusRuleId)) continue;
             String signature = signatures.getOrDefault(pair.firstId(), signatures.getOrDefault(pair.secondId(), ""));
-            rows.add(new RowModel(pair,
+            allRows.add(new RowModel(pair,
                     names.getOrDefault(pair.firstId(), ModLanguage.get("gui.keybindoverview.coexistence_missing_endpoint")),
                     names.getOrDefault(pair.secondId(), ModLanguage.get("gui.keybindoverview.coexistence_missing_endpoint")),
                     mods.getOrDefault(pair.firstId(), ModLanguage.get("gui.keybindoverview.coexistence_unknown_mod")),
@@ -191,7 +222,8 @@ public class CoexistenceScreen extends Screen {
                     keyTexts.getOrDefault(pair.firstId(), ""), keyTexts.getOrDefault(pair.secondId(), ""),
                     signature, CoexistenceStore.find(pair)));
         }
-        rows.sort(Comparator.comparing(RowModel::pair));
+        allRows.sort(Comparator.comparing(RowModel::pair));
+        applyFilter();
     }
 
     private void onQuickAddGroup() {
@@ -306,6 +338,10 @@ public class CoexistenceScreen extends Screen {
     private void rebuildRowWidgets() {
         for (Button b : new ArrayList<>(rowButtons)) removeWidget(b);
         rowButtons.clear();
+        String fallback = CoexistenceStore.consumeFallbackNotice();
+        if (fallback != null) {
+            say(ModLanguage.get("gui.keybindoverview.coexistence_fallback_notice"), Ui.FAIL);
+        }
         addRowWidgets();
     }
 
@@ -366,11 +402,11 @@ public class CoexistenceScreen extends Screen {
             boolean hasPrimary = row.view() == null || !builtIn || !row.view().active();
             int reserved = (hasPrimary ? actionWidth(row) : 0) + (hasDelete ? deleteWidth() + Ui.S4 : 0);
             int textW = Math.max(60, w - reserved - Ui.S12);
-            int colW = Math.max(30, (textW - 16) / 2);
+            int colW = Math.max(30, (textW - 28) / 2);
             if (i % 2 == 0) g.fill(x - 2, y, x + w, y + ROW_H - 2, 0x18FFFFFF);
             renderEndpoint(g, row, true, x, y + 2, colW, mouseX, mouseY);
-            renderEndpoint(g, row, false, x + colW + 16, y + 2, colW, mouseX, mouseY);
-            g.drawCenteredString(this.font, "vs", x + colW + 8, y + 16, Ui.TEXT_DIM);
+            renderEndpoint(g, row, false, x + colW + 28, y + 2, colW, mouseX, mouseY);
+            g.drawCenteredString(this.font, " vs ", x + colW + 14, y + 16, Ui.TEXT_DIM);
             String origin = row.view() == null
                     ? ModLanguage.get("gui.keybindoverview.coexistence_status_unconfirmed")
                     : ModLanguage.get(builtIn ? "gui.keybindoverview.coexistence_origin_builtin"
@@ -379,7 +415,7 @@ public class CoexistenceScreen extends Screen {
                     ? "gui.keybindoverview.coexistence_state_enabled"
                     : "gui.keybindoverview.coexistence_state_disabled");
             String levelTag = pairLevels.getOrDefault(row.pair().key(), "");
-            String levelPart = levelTag.isEmpty() ? "" : " \u00b7 " + levelTag;
+            String levelPart = levelTag.isEmpty() ? "" : " \u00b7 " + ModLanguage.get(CoexistenceRules.levelLabelKey(levelTag));
             String fullLine2 = origin + levelPart + enabled;
             g.drawString(this.font, KeybindOverviewScreen.clip(this.font, fullLine2, textW),
                     x, y + 49, row.view() != null && row.view().active() ? Ui.OK : Ui.TEXT_DIM, false);
@@ -389,9 +425,16 @@ public class CoexistenceScreen extends Screen {
                         List.of(Component.literal(fullLine2)), mouseX, mouseY);
             }
         }
+        if (rows.size() > visibleRows) {
+            int trackH = visibleRows * ROW_H;
+            int thumbH = Math.max(16, trackH * visibleRows / rows.size());
+            int thumbY = listTop + (trackH - thumbH) * scroll / Math.max(1, rows.size() - visibleRows);
+            g.fill(x + w - 4, listTop, x + w - 1, listTop + trackH, 0x44000000);
+            g.fill(x + w - 4, thumbY, x + w - 1, thumbY + thumbH, Ui.ACCENT);
+        }
         if (message != null && Util.getMillis() < messageUntil) {
-            Ui.pill(g, this.font, this.width / 2, this.height - Ui.S12 - (this.font.lineHeight + Ui.S4),
-                    KeybindOverviewScreen.clip(this.font, message, this.width - 4 * Ui.S16), messageColor,
+            Ui.pill(g, this.font, this.width / 2, this.height - Ui.S16 - this.font.lineHeight - Ui.S4 - Ui.S8,
+                    KeybindOverviewScreen.clip(this.font, message, w - Ui.S16), messageColor,
                     Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L));
         } else {
             g.drawCenteredString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_footer"),
@@ -439,7 +482,7 @@ public class CoexistenceScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         if (transition.closing() || !transition.inputReady()) return true;
-        if (event.key() == GLFW.GLFW_KEY_Z && (event.modifiers() & 2) != 0) {
+        if (event.key() == GLFW.GLFW_KEY_Z && (event.modifiers() & 2) != 0 && !(searchBox != null && searchBox.isFocused())) {
             parent.performUndo();
             refreshCatalogs();
             refreshWidgets();

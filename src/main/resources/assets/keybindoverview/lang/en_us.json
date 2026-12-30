@@ -349,5 +349,11 @@
   "gui.keybindoverview.catalog_reload": "Reload",
   "gui.keybindoverview.catalog_toggle": "Toggle",
   "gui.keybindoverview.catalog_export": "Export",
-  "gui.keybindoverview.catalog_archive": "Archive"
+  "gui.keybindoverview.catalog_archive": "Archive",
+  "gui.keybindoverview.coexistence_search_hint": "Search keys or mods...",
+  "gui.keybindoverview.coexistence_level_hard": "HARD",
+  "gui.keybindoverview.coexistence_level_soft": "SOFT",
+  "gui.keybindoverview.coexistence_level_potential": "POTENTIAL",
+  "gui.keybindoverview.coexistence_fallback_notice": "Coexistence rules were damaged; defaults are used. A backup was saved for recovery.",
+  "gui.keybindoverview.catalog_error_select_hint": "This catalog file is invalid. Fix or re-import it before editing or enabling."
 }

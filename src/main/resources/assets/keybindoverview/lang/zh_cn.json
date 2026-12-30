@@ -349,5 +349,11 @@
   "gui.keybindoverview.catalog_reload": "\u91cd\u8f7d",
   "gui.keybindoverview.catalog_toggle": "\u5207\u6362",
   "gui.keybindoverview.catalog_export": "\u5bfc\u51fa",
-  "gui.keybindoverview.catalog_archive": "\u5f52\u6863"
+  "gui.keybindoverview.catalog_archive": "\u5f52\u6863",
+  "gui.keybindoverview.coexistence_search_hint": "搜索按键或模组...",
+  "gui.keybindoverview.coexistence_level_hard": "硬冲突",
+  "gui.keybindoverview.coexistence_level_soft": "软冲突",
+  "gui.keybindoverview.coexistence_level_potential": "可能冲突",
+  "gui.keybindoverview.coexistence_fallback_notice": "共存规则配置已损坏，已使用默认配置；原文件已备份，可恢复。",
+  "gui.keybindoverview.catalog_error_select_hint": "该配置已损坏，请先修复或重新导入后再编辑、启用。"
 }

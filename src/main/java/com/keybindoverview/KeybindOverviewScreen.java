@@ -32,7 +32,7 @@ import java.util.Set;
  */
 public class KeybindOverviewScreen extends Screen {
 
-    private static final int INDEX_BAR_WIDTH = 56;
+    private static final int INDEX_BAR_WIDTH = 80;
     private static final int ITEM_HEIGHT = 18;
     /** Ignores the click that opened a capture, so a double click cannot rebind. */
     private static final long CAPTURE_CLICK_GUARD_MS = 350;
@@ -497,7 +497,7 @@ public class KeybindOverviewScreen extends Screen {
         hiddenByFilter = 0;
         hiddenMatched = 0;
 
-        boolean narrowing = findActive || queryActive || SessionState.filterMode != 0;
+        boolean narrowing = findActive || queryActive || SessionState.filterMode != 0 || SessionState.hideUnbound;
 
         List<Cand> cands = new ArrayList<>();
         boolean anyStrongMatch = false;
@@ -526,7 +526,7 @@ public class KeybindOverviewScreen extends Screen {
                 // "Hide unbound" is an explicit toggle and always wins - no query and no filter
                 // may quietly bring unbound entries back. Matches it swallows are counted so the
                 // UI can say so instead of leaving the player wondering.
-                boolean hide = SessionState.hideUnbound && e.unbound() && !findActive && !pinned
+                boolean hide = SessionState.hideUnbound && e.unbound() && !pinned
                         && !SessionState.forceShow.contains(e.id());
                 if (hide) {
                     hiddenUnbound++;
@@ -550,6 +550,7 @@ public class KeybindOverviewScreen extends Screen {
             List<Cand> list = byGroup.get(g);
             String dn = g.displayName();
             if (list == null || list.isEmpty()) continue;
+            list.sort((a, b) -> Integer.compare(b.quality(), a.quality()));
 
             int totalBound = 0;
             for (KeybindGroups.BindEntry e : g.entries()) {
@@ -649,7 +650,7 @@ public class KeybindOverviewScreen extends Screen {
 
     private int footerReservedHeight() {
         boolean hasNotice = KeybindColors.lastErrorCode() != null || !internalKeyMods.isEmpty();
-        return hasNotice ? 50 : 38;
+        return hasNotice ? 56 : 44;
     }
 
     /** Dynamically adjusts list bounds so hints above and notices/footer below never overlap rows. */
@@ -1180,19 +1181,7 @@ public class KeybindOverviewScreen extends Screen {
 
     private String shortIndexLabel(String full, int maxW) {
         if (full == null || full.isEmpty()) return "?";
-        if (this.font.width(full) <= maxW) return full;
-        String t = full.trim();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[A-Za-z0-9]+").matcher(t);
-        StringBuilder initials = new StringBuilder();
-        while (m.find()) initials.append(Character.toUpperCase(m.group().charAt(0)));
-        String abbr;
-        if (initials.length() >= 2) abbr = initials.substring(0, Math.min(4, initials.length()));
-        else if (t.codePointCount(0, t.length()) <= 4) abbr = t;
-        else abbr = t.substring(0, t.offsetByCodePoints(0, 3));
-        while (abbr.length() > 1 && this.font.width(abbr) > maxW) {
-            abbr = abbr.substring(0, abbr.offsetByCodePoints(0, abbr.codePointCount(0, abbr.length()) - 1));
-        }
-        return clip(this.font, abbr, maxW);
+        return clip(this.font, full.trim(), maxW);
     }
 
     private String parentChainKey() {
@@ -1790,7 +1779,7 @@ public class KeybindOverviewScreen extends Screen {
 
     private void renderFooter(GuiGraphics g) {
         int lineStep = this.font.lineHeight + 2;
-        int baseY = this.height - Ui.S12;
+        int baseY = this.height - Ui.S12 - Ui.S4;
 
         // The navigation help is permanent - a toast must never push it off screen.
         boolean finding = findMode && (findKeys == null || findKeys.isEmpty());

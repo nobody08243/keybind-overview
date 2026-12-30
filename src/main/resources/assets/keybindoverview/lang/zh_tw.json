@@ -349,5 +349,11 @@
   "gui.keybindoverview.catalog_reload": "重載",
   "gui.keybindoverview.catalog_toggle": "切換",
   "gui.keybindoverview.catalog_export": "匯出",
-  "gui.keybindoverview.catalog_archive": "封存"
+  "gui.keybindoverview.catalog_archive": "封存",
+  "gui.keybindoverview.coexistence_search_hint": "搜尋按鍵或模組...",
+  "gui.keybindoverview.coexistence_level_hard": "硬衝突",
+  "gui.keybindoverview.coexistence_level_soft": "軟衝突",
+  "gui.keybindoverview.coexistence_level_potential": "可能衝突",
+  "gui.keybindoverview.coexistence_fallback_notice": "共存規則檔案已損壞，已使用預設設定；原檔案已備份，可復原。",
+  "gui.keybindoverview.catalog_error_select_hint": "此設定檔已損壞，請先修復或重新匯入後再修改。"
 }

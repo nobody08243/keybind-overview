@@ -339,4 +339,10 @@ public final class CoexistenceRules {
     private static boolean isBoolean(JsonElement element) {
         return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean();
     }
+
+    /** Language key for a relationship level tag (HARD/SOFT/POTENTIAL). */
+    public static String levelLabelKey(String level) {
+        String s = level == null ? "" : level.toLowerCase(java.util.Locale.ROOT);
+        return "gui.keybindoverview.coexistence_level_" + (List.of("hard", "soft", "potential").contains(s) ? s : "soft");
+    }
 }
