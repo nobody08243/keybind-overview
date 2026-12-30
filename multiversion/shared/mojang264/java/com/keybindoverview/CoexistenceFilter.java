@@ -1,0 +1,140 @@
+package com.keybindoverview;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Pure, deterministic pairwise conflict model. No Minecraft, file, network or AI dependency. */
+public final class CoexistenceFilter {
+    private CoexistenceFilter() {}
+
+    public enum Level { NONE, SOFT, POTENTIAL, HARD }
+
+    /** signature is the existing order-independent combo signature. */
+    public record Binding(String id, String groupKey, List<String> keys,
+                          String signature, boolean vanilla, boolean modifierAware, String modId) {
+        public Binding(String id, String groupKey, List<String> keys,
+                       String signature, boolean vanilla, boolean modifierAware) {
+            this(id, groupKey, keys, signature, vanilla, modifierAware, groupKey);
+        }
+
+        public Binding(String id, String groupKey, List<String> keys,
+                       String signature, boolean vanilla) {
+            this(id, groupKey, keys, signature, vanilla, false, groupKey);
+        }
+
+        public Binding {
+            keys = keys == null ? List.of() : List.copyOf(keys);
+            signature = signature == null ? "" : signature;
+            modId = modId == null ? groupKey : modId;
+        }
+
+        boolean bound() {
+            return !signature.isBlank();
+        }
+    }
+
+    public record Relationship(CoexistencePair pair, Level level) {}
+
+    public record Result(Map<String, Level> levels, List<Relationship> hidden) {
+        public Result {
+            levels = Map.copyOf(levels);
+            hidden = List.copyOf(hidden);
+        }
+
+        public Level level(String id) {
+            return levels.getOrDefault(id, Level.NONE);
+        }
+    }
+
+    /** Reproduces the existing HARD/POTENTIAL/SOFT classification before filtering. */
+    public static List<Relationship> relationships(List<Binding> bindings) {
+        Map<String, List<Binding>> bySignature = new LinkedHashMap<>();
+        Map<String, List<Binding>> byKey = new LinkedHashMap<>();
+        for (Binding b : bindings) {
+            if (!b.bound()) continue;
+            bySignature.computeIfAbsent(b.signature(), k -> new ArrayList<>()).add(b);
+            for (String key : b.keys()) {
+                if (key != null && !key.isBlank()) byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(b);
+            }
+        }
+        Map<String, Relationship> out = new HashMap<>();
+        for (List<Binding> same : bySignature.values()) {
+            if (same.size() < 2) continue;
+            Set<String> groups = new HashSet<>();
+            for (Binding b : same) groups.add(b.groupKey());
+            Level level = groups.size() > 1 ? Level.HARD : Level.SOFT;
+            for (int i = 0; i < same.size(); i++) {
+                for (int j = i + 1; j < same.size(); j++) {
+                    put(out, same.get(i), same.get(j), level);
+                }
+            }
+        }
+        for (Map.Entry<String, List<Binding>> entry : byKey.entrySet()) {
+            List<Binding> bucket = entry.getValue();
+            boolean modifier = isModifier(entry.getKey());
+            for (int i = 0; i < bucket.size(); i++) {
+                for (int j = i + 1; j < bucket.size(); j++) {
+                    Binding a = bucket.get(i);
+                    Binding b = bucket.get(j);
+                    if (a.signature().equals(b.signature())) continue;
+                    if (a.modifierAware() || b.modifierAware()) {
+                        // Amecs compares the complete chord, not a shared primary key/modifier.
+                        continue;
+                    }
+                    boolean sameGroup = a.groupKey().equals(b.groupKey());
+                    if (!sameGroup && modifier && !a.vanilla() && !b.vanilla()) continue;
+                    put(out, a, b, sameGroup ? Level.SOFT : Level.POTENTIAL);
+                }
+            }
+        }
+        return out.values().stream().sorted(Comparator.comparing(r -> r.pair())).toList();
+    }
+
+    private static void put(Map<String, Relationship> out, Binding a, Binding b, Level level) {
+        CoexistencePair pair = CoexistencePair.safe(a.id(), b.id());
+        if (pair == null) return;
+        Relationship old = out.get(pair.key());
+        if (old == null || old.level().ordinal() < level.ordinal()) {
+            out.put(pair.key(), new Relationship(pair, level));
+        }
+    }
+
+    /** Hides only confirmed relationships, then recomputes each entry from remaining pairs. */
+    public static Result apply(List<Binding> bindings, Collection<CoexistencePair> confirmed) {
+        Set<String> confirmedKeys = new HashSet<>();
+        for (CoexistencePair pair : confirmed) confirmedKeys.add(pair.key());
+        Map<String, Level> levels = new HashMap<>();
+        List<Relationship> hidden = new ArrayList<>();
+        for (Relationship relation : relationships(bindings)) {
+            if (confirmedKeys.contains(relation.pair().key())) {
+                hidden.add(relation);
+                continue;
+            }
+            for (String id : List.of(relation.pair().firstId(), relation.pair().secondId())) {
+                levels.merge(id, relation.level(), CoexistenceFilter::stronger);
+            }
+        }
+        return new Result(levels, hidden);
+    }
+
+    private static Level stronger(Level a, Level b) {
+        return a.ordinal() >= b.ordinal() ? a : b;
+    }
+
+    private static boolean isModifier(String key) {
+        return switch (key) {
+            case "key.keyboard.left.control", "key.keyboard.right.control",
+                    "key.keyboard.left.shift", "key.keyboard.right.shift",
+                    "key.keyboard.left.alt", "key.keyboard.right.alt",
+                    "key.keyboard.left.win", "key.keyboard.right.win" -> true;
+            default -> false;
+        };
+    }
+}

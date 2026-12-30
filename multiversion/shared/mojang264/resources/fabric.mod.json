@@ -1,0 +1,39 @@
+{
+	"schemaVersion": 1,
+	"id": "keybindoverview",
+	"version": "${version}",
+	"name": "Keybind Overview",
+	"description": "Client-side keybinding manager for Fabric modpacks. Lists vanilla and mod keybindings, MaLiLib hotkeys and read-only Command Keys macros. Includes mod-name search, press-to-find, conflict grading, keyboard/mouse diagrams, rebinding with undo, profiles, and local schema v2 coexistence catalogs. No AI or network requests at runtime.",
+	"authors": [
+		"nobody08243 & AI"
+	],
+	"license": "MIT",
+	"contact": {
+		"homepage": "https://github.com/nobody08243/keybind-overview",
+		"sources": "https://github.com/nobody08243/keybind-overview",
+		"issues": "https://github.com/nobody08243/keybind-overview/issues"
+	},
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.keybindoverview.KeybindOverviewClient"
+		],
+		"modmenu": [
+			"com.keybindoverview.compat.ModMenuEntry"
+		]
+	},
+	"mixins": [
+		"keybindoverview.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.18.0",
+		"minecraft": "1.21.11",
+		"java": ">=21",
+		"modmenu": "*"
+	},
+	"icon": "assets/keybindoverview/icon.png",
+	"suggests": {
+		"malilib": "*",
+		"commandkeys": "*"
+	}
+}

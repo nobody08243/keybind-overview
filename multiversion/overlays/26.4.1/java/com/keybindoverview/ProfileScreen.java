@@ -1,0 +1,391 @@
+package com.keybindoverview;
+
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Snapshot import/export and named presets.
+ *
+ * <p>Presets and exported snapshots share one JSON schema, so loading a preset and importing
+ * a snapshot are the same operation. Every destructive or bulk action asks first, and the
+ * screen reports its own results instead of writing a toast on the parent screen that is
+ * usually gone by the time the player comes back.
+ */
+public class ProfileScreen extends Screen {
+
+    private static final int ROW_H = 14;
+
+    private final KeybindOverviewScreen parent;
+    private final Anim.Transition transition = new Anim.Transition(260, 120);
+    private EditBox nameBox;
+    private String pendingName = "";
+    private String message = null;
+    private int messageColor = 0xFFA0E8A0;
+    private long messageUntil = 0;
+    private long messageStartMs = 0;
+    private List<String> profiles = new ArrayList<>();
+    private int selected = 0;
+    private int lastSelected = -1;
+    private int scroll = 0;
+    private int visibleRows = 1;
+    private int listTop = 104;
+    /** {x0, y0, x1, y1, index, action} where action 0 = load, 1 = delete. */
+    private final List<int[]> rowRects = new ArrayList<>();
+    private final List<int[]> arrowRects = new ArrayList<>();
+
+    public ProfileScreen(KeybindOverviewScreen parent) {
+        super(ModLanguage.text("gui.keybindoverview.presets_title"));
+        this.parent = parent;
+    }
+
+    @Override
+    protected void init() {
+        profiles = KeybindSnapshots.listProfiles();
+        if (selected >= profiles.size()) selected = Math.max(0, profiles.size() - 1);
+
+        int w = Ui.narrowW(this.width);
+        int x = Ui.narrowX(this.width);
+        nameBox = new EditBox(this.font, x, 28, w, Ui.BTN_H, Component.empty());
+        nameBox.setHint(ModLanguage.text("gui.keybindoverview.preset_name_hint"));
+        nameBox.setMaxLength(40);
+        nameBox.setValue(pendingName);
+        nameBox.setResponder(s -> pendingName = s);
+        Ui.tooltip(nameBox, "gui.keybindoverview.tooltip.profile_name");
+        addRenderableWidget(nameBox);
+
+        List<Component> labels = List.of(ModLanguage.text("gui.keybindoverview.preset_save"),
+                ModLanguage.text("gui.keybindoverview.import_btn"), ModLanguage.text("gui.keybindoverview.export_short"),
+                ModLanguage.text("gui.keybindoverview.back"));
+        ButtonFlow.Result flow = ButtonFlow.flow(labels.stream().map(c -> Ui.measuredWidth(font, c)).toList(),
+                x, 52, w, Ui.S4, Ui.BTN_H);
+        addRenderableWidget(Ui.button(font, labels.get(0), "gui.keybindoverview.tooltip.profile_save",
+                flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> onSave()));
+        addRenderableWidget(Ui.button(font, labels.get(1), "gui.keybindoverview.tooltip.profile_import",
+                flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> onImport()));
+        addRenderableWidget(Ui.button(font, labels.get(2), "gui.keybindoverview.tooltip.profile_export",
+                flow.rects().get(2).x(), flow.rects().get(2).y(), flow.rects().get(2).width(), Ui.BTN_H, b -> {
+            if (parent.exportSnapshot()) say(ModLanguage.get("gui.keybindoverview.export_done_here"), Ui.OK);
+            else say(ModLanguage.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
+        }));
+        listTop = flow.bottom() + 24;
+        addRenderableWidget(Ui.button(font, labels.get(3), "gui.keybindoverview.tooltip.back",
+                flow.rects().get(3).x(), flow.rects().get(3).y(), flow.rects().get(3).width(), Ui.BTN_H, b -> onClose()));
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor g) {
+        int mouseX = (int) this.minecraft.mouseHandler.getScaledXPos(this.minecraft.getWindow());
+        int mouseY = (int) this.minecraft.mouseHandler.getScaledYPos(this.minecraft.getWindow());
+        float delta = this.minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+
+        super.extractBackground(g);
+        int w = Ui.narrowW(this.width);
+        int x = Ui.narrowX(this.width);
+        // the panel stretches with the screen so a long preset list is not cramped
+        Ui.panel(g, Math.max(0, x - Ui.S12), Ui.S8, Math.min(this.width, w + 2 * Ui.S12),
+                this.height - 2 * Ui.S8, transition.visibility());
+    }
+
+    private void say(String msg, int color) {
+        message = msg;
+        messageColor = color;
+        messageStartMs = Util.getMillis();
+        messageUntil = messageStartMs + 4000;
+        // hand it to the parent too, so it survives the exit animation and the screen switch
+        if (parent != null) parent.showMessage(msg, color);
+    }
+
+    private void refreshList() {
+        profiles = KeybindSnapshots.listProfiles();
+        if (selected >= profiles.size()) selected = Math.max(0, profiles.size() - 1);
+    }
+
+    // ------------------------------------------------------------------ actions
+
+    private void onSave() {
+        String typed = nameBox.getValue();
+        if (KeybindSnapshots.sanitize(typed) == null) {
+            // Keep what the player typed so they can fix it.
+            say(ModLanguage.get("gui.keybindoverview.preset_name_invalid"), 0xFFFF7777);
+            return;
+        }
+        if (KeybindSnapshots.profileExists(typed)) {
+            String safe = KeybindSnapshots.sanitize(typed);
+            this.minecraft.gui.setScreen(new ConfirmScreen(this,
+                    ModLanguage.text("gui.keybindoverview.confirm_title"),
+                    ModLanguage.text("gui.keybindoverview.confirm_overwrite", safe),
+                    ModLanguage.text("gui.keybindoverview.confirm_action_overwrite"),
+                    ModLanguage.text("gui.keybindoverview.cancel"),
+                    () -> doSave(typed), true));
+            return;
+        }
+        doSave(typed);
+    }
+
+    private void doSave(String typed) {
+        this.minecraft.gui.setScreen(this);
+        String saved = parent.saveProfile(typed);
+        refreshList();
+        if (saved != null) {
+            // jump to the preset that was just written instead of leaving the list where it was
+            int i = profiles.indexOf(saved);
+            if (i >= 0) {
+                selected = i;
+                lastSelected = -1;
+            }
+        }
+        if (saved == null) {
+            say(ModLanguage.get("gui.keybindoverview.preset_save_failed_here"), 0xFFFF7777);
+        } else {
+            say(ModLanguage.get("gui.keybindoverview.preset_saved", saved), 0xFFA0E8A0);
+            nameBox.setValue("");
+            pendingName = "";
+        }
+    }
+
+    private void onLoad(String name) {
+        this.minecraft.gui.setScreen(new ConfirmScreen(this,
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.confirm_load", name),
+                ModLanguage.text("gui.keybindoverview.confirm_action_load"),
+                ModLanguage.text("gui.keybindoverview.cancel"),
+                () -> {
+                    this.minecraft.gui.setScreen(this);
+                    var res = parent.loadProfile(name);
+                    if (!res.ok()) {
+                        say(ModLanguage.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
+                    } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
+                            || res.missing() > 0 || res.backup() == null) {
+                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", name,
+                                res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFFFD97A);
+                    } else {
+                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", name,
+                                res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFA0E8A0);
+                    }
+                }, true));
+    }
+
+    private void onDelete(String name) {
+        this.minecraft.gui.setScreen(new ConfirmScreen(this,
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.confirm_delete", name),
+                ModLanguage.text("gui.keybindoverview.confirm_action_delete"),
+                ModLanguage.text("gui.keybindoverview.cancel"),
+                () -> {
+                    this.minecraft.gui.setScreen(this);
+                    boolean gone = parent.deleteProfile(name);
+                    refreshList();
+                    if (gone) {
+                        say(ModLanguage.get("gui.keybindoverview.preset_deleted", name), 0xFFA0E8A0);
+                    } else {
+                        say(ModLanguage.get("gui.keybindoverview.preset_delete_failed", name), 0xFFFF7777);
+                    }
+                }, true));
+    }
+
+    private void onImport() {
+        List<java.nio.file.Path> candidates = KeybindSnapshots.importCandidates();
+        if (candidates.isEmpty()) {
+            // no confirm dialog with a meaningless target - just say there is nothing to import
+            say(ModLanguage.get("gui.keybindoverview.import_none"), 0xFFFF7777);
+            return;
+        }
+        String target = KeybindSnapshots.displayName(candidates.get(0));
+        this.minecraft.gui.setScreen(new ConfirmScreen(this,
+                ModLanguage.text("gui.keybindoverview.confirm_title"),
+                ModLanguage.text("gui.keybindoverview.confirm_import", target),
+                ModLanguage.text("gui.keybindoverview.confirm_action_import"),
+                ModLanguage.text("gui.keybindoverview.cancel"),
+                () -> {
+                    this.minecraft.gui.setScreen(this);
+                    var res = parent.importSnapshot();
+                    if (!res.ok()) {
+                        say(ModLanguage.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
+                    } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
+                            || res.missing() > 0 || res.backup() == null) {
+                        say(ModLanguage.get("gui.keybindoverview.import_done_here", res.source(),
+                                res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFFFD97A);
+                    } else {
+                        say(ModLanguage.get("gui.keybindoverview.import_done_here", res.source(),
+                                res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFA0E8A0);
+                    }
+                }, true));
+    }
+
+    private void closeTo(Screen target) {
+        if (transition.closing()) return;
+        transition.startClose(() -> {
+            if (this.minecraft != null && this.minecraft.gui.screen() == this) {
+                this.minecraft.gui.setScreen(target);
+            }
+        });
+    }
+
+    @Override
+    public void onClose() {
+        closeTo(parent);
+    }
+
+    // ------------------------------------------------------------------ input
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        if (transition.tick() || !transition.inputReady()) return true;
+        if (doubled) return true; // a double click must not delete two presets
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            for (int[] r : arrowRects) {
+                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                    scroll += r[4];
+                    return true;
+                }
+            }
+            for (int[] r : rowRects) {
+                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                    selected = r[4];
+                    String name = profiles.get(r[4]);
+                    if (r[5] == 0) onLoad(name);
+                    else onDelete(name);
+                    return true;
+                }
+            }
+        }
+        return super.mouseClicked(event, doubled);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        // the wheel must not reach the list while a transition is running
+        if (transition.tick() || !transition.inputReady()) return true;
+        scroll += scrollY > 0 ? -1 : 1;
+        return true;
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (transition.tick() || !transition.inputReady()) return true;
+        int key = event.key();
+        if (!nameBox.isFocused()) {
+            if (key == GLFW.GLFW_KEY_UP) {
+                selected = Math.max(0, selected - 1);
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_DOWN) {
+                selected = Math.min(Math.max(0, profiles.size() - 1), selected + 1);
+                return true;
+            }
+            if ((key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) && !profiles.isEmpty()) {
+                onLoad(profiles.get(selected));
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_DELETE && !profiles.isEmpty()) {
+                onDelete(profiles.get(selected));
+                return true;
+            }
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = (int) this.minecraft.mouseHandler.getScaledXPos(this.minecraft.getWindow());
+        int mouseY = (int) this.minecraft.mouseHandler.getScaledYPos(this.minecraft.getWindow());
+        float delta = this.minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+
+        transition.tick();
+        super.extractRenderState(g);
+        g.centeredText(this.font, this.title, this.width / 2, Ui.S12,
+                Anim.alpha(Ui.TEXT, transition.visibility()));
+        Ui.accentRule(g, this.width / 2, Ui.S12 + this.font.lineHeight + 2,
+                Anim.alpha(Ui.ACCENT, transition.visibility()));
+
+        int w = Ui.narrowW(this.width);
+        int x = Ui.narrowX(this.width);
+        int y = listTop;
+        rowRects.clear();
+        arrowRects.clear();
+
+        g.text(this.font,
+                KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.presets_list"),
+                        Math.max(40, w - 28)), x, y, Ui.TEXT_DIM, false);
+        y += Ui.S12;
+
+        int bottom = this.height - 26;
+        visibleRows = Math.max(1, (bottom - y) / ROW_H);
+        int maxScroll = Math.max(0, profiles.size() - visibleRows);
+        scroll = Math.max(0, Math.min(maxScroll, scroll));
+        if (selected != lastSelected) {
+            lastSelected = selected;
+            if (selected < scroll) scroll = selected;
+            if (selected >= scroll + visibleRows) scroll = selected - visibleRows + 1;
+        }
+
+        if (maxScroll > 0) {
+            Ui.triangle(g, x + w - 18, y - 9, false, scroll > 0 ? Ui.TEXT : Ui.TEXT_FAINT);
+            Ui.triangle(g, x + w - 8, y - 9, true, scroll < maxScroll ? Ui.TEXT : Ui.TEXT_FAINT);
+            arrowRects.add(new int[]{x + w - 22, y - 13, x + w - 11, y - 1, -1});
+            arrowRects.add(new int[]{x + w - 12, y - 13, x + w - 1, y - 1, 1});
+        }
+
+        if (profiles.isEmpty()) {
+            g.text(this.font, ModLanguage.get("gui.keybindoverview.presets_empty"), x, y, 0xFF707070, false);
+        } else {
+            int loadW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_load")) + 6;
+            int delW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_delete")) + 6;
+            for (int i = scroll; i < Math.min(profiles.size(), scroll + visibleRows); i++) {
+                String name = profiles.get(i);
+                int rowY = y + (i - scroll) * ROW_H;
+                boolean hovered = mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
+                if (i == selected) {
+                    // selected: solid left marker, no fill
+                    g.fill(x - 3, rowY - 1, x - 1, rowY + ROW_H, Ui.ACCENT);
+                } else if (hovered) {
+                    g.fill(x - 2, rowY - 1, x + w, rowY + ROW_H, 0x18FFFFFF);
+                }
+                g.text(this.font,
+                        KeybindOverviewScreen.clip(this.font, name, w - loadW - delW - Ui.S12),
+                        x, rowY + 2, Ui.TEXT, true);
+
+                int lx0 = x + w - loadW - delW - Ui.S4;
+                int dx0 = x + w - delW - 2;
+                g.text(this.font, ModLanguage.get("gui.keybindoverview.preset_load"), lx0, rowY + 2, Ui.ACCENT, true);
+                g.text(this.font, ModLanguage.get("gui.keybindoverview.preset_delete"), dx0, rowY + 2, Ui.FAIL, true);
+                rowRects.add(new int[]{lx0 - 2, rowY, lx0 + loadW, rowY + ROW_H, i, 0});
+                rowRects.add(new int[]{dx0 - 2, rowY, dx0 + delW, rowY + ROW_H, i, 1});
+                if (mouseY >= rowY && mouseY < rowY + ROW_H) {
+                    if (mouseX >= lx0 - 2 && mouseX <= lx0 + loadW) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_load", mouseX, mouseY);
+                    if (mouseX >= dx0 - 2 && mouseX <= dx0 + delW) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_delete", mouseX, mouseY);
+                }
+            }
+        }
+
+        boolean showMsg = message != null && Util.getMillis() < messageUntil;
+        if (showMsg) {
+            // a pill inside the panel, not a line that can be half cut by the panel edge
+            String text = KeybindOverviewScreen.clip(this.font, message,
+                    Math.max(60, this.width - 4 * Ui.S16));
+            Ui.pill(g, this.font, this.width / 2,
+                    this.height - Ui.S12 - (this.font.lineHeight + Ui.S4), text, messageColor,
+                    Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L));
+        } else {
+            g.centeredText(this.font,
+                    KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.presets_footer"),
+                            this.width - 2 * Ui.S8),
+                    this.width / 2, this.height - Ui.S16, Ui.TEXT_DIM);
+        }
+        int overlay = transition.overlayArgb();
+        if (overlay != 0) {
+            g.fill(0, 0, this.width, this.height, overlay);
+        }
+    }
+}

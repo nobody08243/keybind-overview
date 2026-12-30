@@ -1,0 +1,180 @@
+package com.keybindoverview;
+
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/** Searchable multi-select picker for concrete runtime functions, independent of their keys. */
+public final class CatalogFunctionPickerScreen extends Screen {
+    private static final int ROW_H = 28;
+    private final Screen parent;
+    private final Consumer<List<CoexistenceCatalogs.FunctionRef>> onDone;
+    private final Map<String, CoexistenceCatalogs.FunctionRef> selected = new LinkedHashMap<>();
+    private final List<Choice> all = new ArrayList<>();
+    private List<Choice> filtered = List.of();
+    private final List<ButtonFlow.Rect> rows = new ArrayList<>();
+    private EditBox search;
+    private int scroll;
+    private int listTop;
+    private int listBottom;
+
+    private record Choice(CoexistenceCatalogs.FunctionRef ref, KeybindGroups.Group group,
+                          KeybindGroups.BindEntry entry, int modColor) {}
+
+    public CatalogFunctionPickerScreen(Screen parent, List<CoexistenceCatalogs.FunctionRef> initial,
+                                       Consumer<List<CoexistenceCatalogs.FunctionRef>> onDone) {
+        super(ModLanguage.text("gui.keybindoverview.catalog_function_picker"));
+        this.parent = parent;
+        this.onDone = onDone;
+        if (initial != null) for (var ref : initial) selected.put(ref.key(), ref);
+    }
+
+    @Override
+    protected void init() {
+        int x = Ui.wideX(width);
+        int w = Ui.wideW(width);
+        all.clear();
+        List<KeybindGroups.Group> groups = KeybindGroups.collect(minecraft);
+        KeybindColors.assignGroupColors(groups.stream().map(KeybindGroups.Group::groupKey).toList());
+        for (int i = 0; i < groups.size(); i++) {
+            KeybindGroups.Group group = groups.get(i);
+            int color = KeybindColors.colorFor(group.groupKey(), i);
+            for (KeybindGroups.BindEntry entry : group.entries()) {
+                var ref = new CoexistenceCatalogs.FunctionRef(entry.functionModId(), entry.ruleId());
+                all.add(new Choice(ref, group, entry, color));
+            }
+        }
+        search = new EditBox(font, x, 30, w, Ui.BTN_H, Component.empty());
+        search.setMaxLength(128);
+        search.setHint(ModLanguage.text("gui.keybindoverview.catalog_function_search_hint"));
+        search.setResponder(value -> applyFilter());
+        Ui.tooltip(search, "gui.keybindoverview.tooltip.catalog_function_search");
+        addRenderableWidget(search);
+        List<String> keys = List.of("catalog_function_done", "cancel");
+        List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
+                ModLanguage.text("gui.keybindoverview." + k))).toList();
+        ButtonFlow.Result actions = ButtonFlow.flow(widths, x, height - Ui.BTN_H - Ui.S8,
+                w, Ui.S4, Ui.BTN_H);
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_function_done",
+                "gui.keybindoverview.tooltip.catalog_function_done", actions.rects().get(0),
+                b -> onDone.accept(List.copyOf(selected.values()))));
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.cancel",
+                "gui.keybindoverview.tooltip.cancel", actions.rects().get(1), b -> onClose()));
+        listTop = 58;
+        listBottom = Math.max(listTop + ROW_H, actions.rects().get(0).y() - 20);
+        applyFilter();
+    }
+
+    private void applyFilter() {
+        String query = search == null ? "" : search.getValue().trim();
+        boolean active = !query.isEmpty();
+        List<Choice> strong = new ArrayList<>();
+        List<Choice> weak = new ArrayList<>();
+        for (Choice choice : all) {
+            if (!active) {
+                strong.add(choice);
+                continue;
+            }
+            int q = SearchUtil.entryQuality(query, choice.entry(), choice.group());
+            if (q >= 2) strong.add(choice);
+            else if (q == 1) weak.add(choice);
+        }
+        filtered = List.copyOf(strong.isEmpty() ? weak : strong);
+        scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
+    }
+
+    private int visible() { return Math.max(1, (listBottom - listTop) / ROW_H); }
+
+    @Override public void onClose() { minecraft.gui.setScreen(parent); }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y())) {
+                Choice choice = filtered.get(scroll + i);
+                String key = choice.ref().key();
+                if (selected.containsKey(key)) selected.remove(key);
+                else selected.put(key, choice.ref());
+                return true;
+            }
+        }
+        return super.mouseClicked(event, doubled);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        scroll = Math.max(0, Math.min(Math.max(0, filtered.size() - visible()),
+                scroll + (scrollY > 0 ? -1 : 1)));
+        return true;
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor g) {
+        int mouseX = (int) this.minecraft.mouseHandler.getScaledXPos(this.minecraft.getWindow());
+        int mouseY = (int) this.minecraft.mouseHandler.getScaledYPos(this.minecraft.getWindow());
+        float delta = this.minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+
+        super.extractBackground(g);
+        int x = Math.max(0, Ui.wideX(width) - Ui.S8);
+        int w = Math.min(width - x, Ui.wideW(width) + 2 * Ui.S8);
+        Ui.panel(g, x, Ui.S4, w, height - 2 * Ui.S4, 1f);
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = (int) this.minecraft.mouseHandler.getScaledXPos(this.minecraft.getWindow());
+        int mouseY = (int) this.minecraft.mouseHandler.getScaledYPos(this.minecraft.getWindow());
+        float delta = this.minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+
+        super.extractRenderState(g);
+        int x = Ui.wideX(width);
+        int w = Ui.wideW(width);
+        g.centeredText(font, title, width / 2, Ui.S8, Ui.TEXT);
+        Ui.accentRule(g, width / 2, Ui.S8 + font.lineHeight + 2, Ui.ACCENT);
+        g.text(font, ModLanguage.get("gui.keybindoverview.catalog_function_selected", selected.size()),
+                x, listTop - 10, Ui.TEXT_DIM, false);
+        Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), 1f);
+        rows.clear();
+        scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
+        for (int slot = 0; slot < visible() && scroll + slot < filtered.size(); slot++) {
+            int index = scroll + slot;
+            Choice choice = filtered.get(index);
+            int y = listTop + slot * ROW_H;
+            ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
+            rows.add(rect);
+            boolean checked = selected.containsKey(choice.ref().key());
+            if (checked) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x2666CCFF);
+                g.fill(rect.x(), y, rect.x() + 2, rect.bottom(), Ui.ACCENT);
+            } else if (rect.contains(mouseX, mouseY)) {
+                g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x18FFFFFF);
+            }
+            g.text(font, checked ? "✓" : "+", rect.x() + 6, y + 7, checked ? Ui.OK : Ui.TEXT_DIM, false);
+            Ui.swatch(g, rect.x() + 18, y + 9, 6, choice.modColor());
+            int chipW = font.width(choice.entry().keyText()) + Ui.S8;
+            int chipX = rect.right() - chipW - 4;
+            Ui.keycap(g, font, chipX, y + 5, font.lineHeight + 3, choice.entry().keyText(),
+                    choice.entry().hasConflict() ? Ui.HARD : Ui.CHIP_EDGE,
+                    choice.entry().unbound() ? Ui.TEXT_FAINT : Ui.TEXT);
+            int textMax = Math.max(20, chipX - (rect.x() + 28) - 6);
+            g.text(font, KeybindOverviewScreen.clip(font, choice.entry().display(), textMax),
+                    rect.x() + 28, y + 2, Ui.functionNameColor(), true);
+            g.text(font, KeybindOverviewScreen.clip(font, choice.group().displayName() + " · "
+                    + choice.ref().keybindingId(), textMax), rect.x() + 28, y + 14, Ui.TEXT_DIM, false);
+            if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
+                    "gui.keybindoverview.tooltip.catalog_function_row", mouseX, mouseY);
+        }
+        if (filtered.isEmpty()) g.text(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"),
+                x + 8, listTop + 8, Ui.TEXT_DIM, false);
+    }
+}

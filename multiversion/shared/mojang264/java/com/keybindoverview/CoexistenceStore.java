@@ -1,0 +1,218 @@
+package com.keybindoverview;
+
+import com.mojang.logging.LogUtils;
+import net.fabricmc.loader.api.FabricLoader;
+import org.slf4j.Logger;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/** Local-only rule store. Built-ins come from the jar; user changes live under the config dir. */
+public final class CoexistenceStore {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final String RESOURCE = "/assets/keybindoverview/coexistence-rules.json";
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+
+    private static CoexistenceRules.State state = new CoexistenceRules.State(false, List.of());
+    private static Path file;
+    private static String lastError;
+    private static boolean readOnly;
+
+    private CoexistenceStore() {}
+
+    public static synchronized void load() {
+        lastError = null;
+        readOnly = false;
+        List<CoexistenceRule> builtIns = List.of();
+        try (InputStream in = CoexistenceStore.class.getResourceAsStream(RESOURCE)) {
+            builtIns = CoexistenceRules.readBuiltIns(in);
+        } catch (Exception e) {
+            lastError = e instanceof CoexistenceRules.SchemaException se ? se.code() : "io";
+            LOGGER.warn("Unable to load built-in coexistence rules; using no built-ins", e);
+        }
+        state = new CoexistenceRules.State(false, builtIns);
+        file = baseDir().resolve("coexistence-rules.json");
+        if (!Files.isRegularFile(file)) return;
+        try {
+            CoexistenceRules.ParseResult parsed = CoexistenceRules.readUser(
+                    Files.readString(file), builtIns, false);
+            state = parsed.state();
+            if (!parsed.warnings().isEmpty()) {
+                lastError = "type";
+                backupBroken(file);
+                LOGGER.warn("Ignored invalid coexistence fields: {}", parsed.warnings());
+            }
+        } catch (CoexistenceRules.SchemaException e) {
+            lastError = e.code();
+            // A newer schema must stay untouched; an older build cannot safely rewrite it.
+            readOnly = "version".equals(e.code());
+            if (!readOnly) backupBroken(file);
+            LOGGER.warn("Unable to load coexistence config; using safe defaults", e);
+        } catch (Exception e) {
+            lastError = "io";
+            LOGGER.warn("Unable to read coexistence config; using safe defaults", e);
+        }
+    }
+
+    private static Path baseDir() {
+        return FabricLoader.getInstance().getConfigDir().resolve("keybindoverview");
+    }
+
+    private static void backupBroken(Path source) {
+        try {
+            Path target = source.resolveSibling("coexistence-rules.bad-" + STAMP.format(LocalDateTime.now()) + ".json");
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception backupError) {
+            LOGGER.warn("Unable to back up unreadable coexistence config", backupError);
+        }
+    }
+
+    private static boolean save() {
+        if (readOnly || file == null) return false;
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(tmp, CoexistenceRules.writeUser(state));
+            if (Files.isRegularFile(file)) {
+                Files.copy(file, file.resolveSibling(file.getFileName() + ".bak"),
+                        StandardCopyOption.REPLACE_EXISTING);
+            }
+            try {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+            lastError = null;
+            return true;
+        } catch (Exception e) {
+            lastError = "io";
+            LOGGER.warn("Unable to save coexistence rules", e);
+            try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            return false;
+        }
+    }
+
+    private static boolean change(Consumer<CoexistenceRules.State> action) {
+        if (readOnly) {
+            lastError = "version";
+            return false;
+        }
+        CoexistenceRules.State before = state.copy();
+        try {
+            action.accept(state);
+            if (save()) return true;
+        } catch (RuntimeException e) {
+            lastError = "type";
+        }
+        state = before;
+        return false;
+    }
+
+    public static synchronized boolean isEnabled() { return state.smartFilterEnabled(); }
+    public static synchronized boolean setEnabled(boolean enabled) {
+        return change(s -> s.smartFilterEnabled(enabled));
+    }
+    public static synchronized Set<CoexistencePair> confirmedPairs() { return state.confirmedPairs(); }
+    public static synchronized List<CoexistenceRules.RuleView> allRules() { return state.allRules(); }
+    public static synchronized CoexistenceRules.RuleView find(CoexistencePair pair) {
+        return state.find(pair).orElse(null);
+    }
+    public static synchronized boolean mark(String firstId, String secondId) {
+        return change(s -> s.mark(firstId, secondId));
+    }
+    public static synchronized boolean disable(CoexistencePair pair) {
+        return change(s -> s.disable(pair));
+    }
+    public static synchronized boolean restore(CoexistencePair pair) {
+        return change(s -> s.restore(pair));
+    }
+    public static synchronized boolean deleteUser(CoexistencePair pair) {
+        return change(s -> s.deleteUser(pair));
+    }
+    public static synchronized boolean deleteRule(CoexistencePair pair) {
+        return change(s -> s.deleteRule(pair));
+    }
+    public static synchronized boolean resetRules() {
+        return change(CoexistenceRules.State::resetRules);
+    }
+
+    public static synchronized Path exportFile() {
+        if (readOnly) {
+            lastError = "version";
+            return null;
+        }
+        try {
+            Path dir = baseDir().resolve("coexistence-exports");
+            Files.createDirectories(dir);
+            Path out = dir.resolve("coexistence-" + STAMP.format(LocalDateTime.now()) + ".json");
+            int suffix = 1;
+            while (Files.exists(out)) out = dir.resolve("coexistence-" + STAMP.format(LocalDateTime.now())
+                    + "-" + suffix++ + ".json");
+            Files.writeString(out, CoexistenceRules.writeUser(state));
+            lastError = null;
+            return out;
+        } catch (Exception e) {
+            lastError = "io";
+            LOGGER.warn("Unable to export coexistence rules", e);
+            return null;
+        }
+    }
+
+    /** Import replaces user rules and built-in overrides only after the whole file validates. */
+    public static synchronized boolean importFile(Path source) {
+        if (readOnly || source == null) {
+            lastError = source == null ? "missing" : "version";
+            return false;
+        }
+        try {
+            CoexistenceRules.ParseResult parsed = CoexistenceRules.readUser(
+                    Files.readString(source), state.builtIns(), true);
+            CoexistenceRules.State before = state;
+            state = parsed.state();
+            if (save()) return true;
+            state = before;
+            return false;
+        } catch (CoexistenceRules.SchemaException e) {
+            lastError = e.code();
+        } catch (Exception e) {
+            lastError = Files.isRegularFile(source) ? "io" : "missing";
+        }
+        return false;
+    }
+
+    public static synchronized List<Path> importCandidates() {
+        List<Path> out = new ArrayList<>();
+        Path direct = baseDir().resolve("coexistence-import.json");
+        if (Files.isRegularFile(direct)) out.add(direct);
+        Path exports = baseDir().resolve("coexistence-exports");
+        if (Files.isDirectory(exports)) {
+            try (var stream = Files.list(exports)) {
+                stream.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
+                        .sorted(Comparator.comparing(CoexistenceStore::modified).reversed())
+                        .forEach(out::add);
+            } catch (IOException e) {
+                LOGGER.debug("Unable to list coexistence imports", e);
+            }
+        }
+        return out;
+    }
+
+    private static long modified(Path path) {
+        try { return Files.getLastModifiedTime(path).toMillis(); }
+        catch (IOException e) { return 0; }
+    }
+
+    public static synchronized String lastError() { return lastError; }
+    public static synchronized Path configFile() { return file; }
+}

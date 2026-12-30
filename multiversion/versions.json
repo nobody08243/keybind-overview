@@ -1,0 +1,26 @@
+{
+	"1.21.11": {
+		"mc": "1.21.11",
+		"mc_out": "1.21.11",
+		"loader": "0.20.1",
+		"group": "mojang",
+		"yarn": "",
+		"mcdep": "1.21.11",
+		"loom": "1.19-SNAPSHOT",
+		"javav": 21,
+		"modmenu": "17.0.1",
+		"loaderdep": ">=0.18.0"
+	},
+	"26.4.1": {
+		"mc": "26.4.1",
+		"mc_out": "26.4.1",
+		"loader": "0.20.1",
+		"group": "mojang264",
+		"yarn": "",
+		"mcdep": "26.4.1",
+		"loom": "1.19-SNAPSHOT",
+		"javav": 25,
+		"modmenu": "22.0.0-rc.3",
+		"loaderdep": ">=0.18.0"
+	}
+}
