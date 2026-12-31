@@ -19,7 +19,7 @@ public final class CoexistenceCatalogStore {
     public static synchronized void load() {
         // The packaged JSON is documentation only. New installs have no built-in coexistence groups.
         repository = new CoexistenceCatalogRepository(
-                FabricLoader.getInstance().getConfigDir().resolve("keybind-overview"), List.of(), ModLanguage.get("gui.keybindoverview.default_catalog_name"));
+                FabricLoader.getInstance().getConfigDir().resolve("keybind-overview"), List.of(), "Default Coexistence Catalog");
         repository.load();
         for (CoexistenceCatalogs.View view : repository.views()) {
             if (view.error() != null) LOGGER.warn("Coexistence catalog ignored: {}", view.error());

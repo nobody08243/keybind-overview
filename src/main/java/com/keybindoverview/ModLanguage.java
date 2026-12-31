@@ -58,4 +58,15 @@ public final class ModLanguage {
     public static String currentId() {
         return Minecraft.getInstance().getLanguageManager().getSelected();
     }
+
+    /** Pure String.format wrapper matching I18n placeholder formatting without I18n fallback strings. */
+    public static String formatMessage(String template, Object... args) {
+        if (template == null) return "";
+        if (args == null || args.length == 0) return template;
+        try {
+            return String.format(java.util.Locale.ROOT, template, args);
+        } catch (RuntimeException e) {
+            return template;
+        }
+    }
 }

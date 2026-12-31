@@ -264,8 +264,9 @@ public final class CatalogEditScreen extends Screen {
                     "gui.keybindoverview.tooltip.catalog_group_row", mouseX, mouseY);
         }
         if (error != null) {
-            Ui.pill(g, font, width / 2, Math.max(10, listBottom - 16),
-                    KeybindOverviewScreen.clip(font, error, Math.max(60, w - 8)), Ui.FAIL, 1f);
+            int toastMaxW = Math.min(w, width - Ui.S16);
+            Ui.pill(g, font, width / 2, Math.max(24, Math.min(listBottom - 16, Ui.toastY(height, font.lineHeight))),
+                    KeybindOverviewScreen.clip(font, error, toastMaxW - Ui.S16 - Ui.S8), Ui.FAIL, 1f, toastMaxW);
         }
     }
 }

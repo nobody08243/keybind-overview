@@ -152,7 +152,6 @@ public class CoexistenceGroupWizardScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        super.renderBackground(g, mouseX, mouseY, delta);
         int contentW = Ui.wideW(this.width);
         int x = Ui.wideX(this.width);
         g.fill(x - 6, 52, x + contentW + 6, this.height - 42, 0x7014181E);
@@ -163,7 +162,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
         } else {
             CoexistenceCatalogs.Catalog cat = CoexistenceCatalogStore.find(catalogId) != null
                     ? CoexistenceCatalogStore.find(catalogId).catalog() : null;
-            sub = cat != null ? ModLanguage.get("gui.keybindoverview.wizard_catalog_info", cat.name(),
+            sub = cat != null ? ModLanguage.get("gui.keybindoverview.wizard_catalog_info", (CoexistenceCatalogStore.find(catalogId) != null && CoexistenceCatalogStore.find(catalogId).file() == null ? ModLanguage.get("gui.keybindoverview.default_catalog_name") : cat.name()),
                     ModLanguage.get(cat.enabled() ? "gui.keybindoverview.coexistence_state_enabled"
                             : "gui.keybindoverview.coexistence_state_disabled")) : "";
         }

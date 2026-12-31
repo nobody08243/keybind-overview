@@ -176,7 +176,7 @@ public final class CatalogScreen extends Screen {
         if (view == null || !view.valid()) { say(ModLanguage.get("gui.keybindoverview.catalog_error_select_hint"), Ui.FAIL); return; }
         var out = CoexistenceCatalogStore.export(view.catalog().id());
         if (out == null) sayError();
-        else say(ModLanguage.get("gui.keybindoverview.catalog_exported", out.getFileName().toString() + " \u00b7 " + view.catalog().groups().size()), Ui.OK);
+        else say(ModLanguage.get("gui.keybindoverview.catalog_exported", CatalogErrorText.relativeConfigPath(out, net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir())), Ui.OK);
     }
 
     private void archiveSelected() {
@@ -191,8 +191,9 @@ public final class CatalogScreen extends Screen {
             minecraft.setScreen(this);
             if (CoexistenceCatalogStore.archive(view.catalog().id())) {
                 parent.refreshCatalogs();
-                say(ModLanguage.get(restore ? "gui.keybindoverview.catalog_restored"
-                        : "gui.keybindoverview.catalog_archived"), Ui.OK);
+                String nameArg = view.catalog() != null ? view.displayName() : CatalogErrorText.fileNameOf(view.error());
+                say(ModLanguage.text(restore ? "gui.keybindoverview.catalog_restored"
+                        : "gui.keybindoverview.catalog_archived", nameArg).getString(), Ui.OK);
                 rebuild();
             } else sayError();
         }, true));
@@ -294,9 +295,10 @@ public final class CatalogScreen extends Screen {
             if (view.error() != null) {
                 g.fill(rect.x(), y, rect.right(), rect.bottom(), index == selected ? 0x55331111 : 0x38331111);
                 g.fill(rect.x(), y, rect.x() + 2, rect.bottom(), Ui.FAIL);
-                String clean = view.legacy() ? "" : CatalogErrorText.cleanDetail(view.error());
-                String reason = view.legacy() ? ModLanguage.get("gui.keybindoverview.catalog_legacy_v1")
-                        : clean.isEmpty() ? ModLanguage.get("gui.keybindoverview.coexistence_error.parse") : clean;
+                String reason = CatalogErrorText.rowReason(view.legacy(), view.error(),
+                        ModLanguage.get("gui.keybindoverview.catalog_legacy_v1"),
+                        ModLanguage.get("gui.keybindoverview.coexistence_error.conflict"),
+                        ModLanguage.get("gui.keybindoverview.catalog_row_invalid"));
                 g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + " \u00b7 " + reason, w - 16),
                         rect.x() + 6, y + 8, Ui.FAIL, false);
                 if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(reason)), mouseX, mouseY);
@@ -308,7 +310,7 @@ public final class CatalogScreen extends Screen {
             String origin = ModLanguage.get(view.builtIn() ? view.personalOverride()
                     ? "gui.keybindoverview.catalog_origin_override" : "gui.keybindoverview.catalog_origin_builtin"
                     : "gui.keybindoverview.catalog_origin_personal");
-            g.drawString(font, KeybindOverviewScreen.clip(font, catalog.name(), w - 16), rect.x() + 6, y + 2, Ui.TEXT, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, (view.file() == null && "local-coexistence".equals(catalog.id())) ? ModLanguage.get("gui.keybindoverview.default_catalog_name") : catalog.name(), w - 16), rect.x() + 6, y + 2, Ui.TEXT, false);
             g.drawString(font, KeybindOverviewScreen.clip(font, catalog.id() + " · " + state + " · " + origin
                     + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), w - 16),
                     rect.x() + 6, y + 13, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);
@@ -316,7 +318,7 @@ public final class CatalogScreen extends Screen {
         }
         if (views.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_empty"), x, listTop, Ui.TEXT_DIM, false);
         if (message != null && Util.getMillis() < messageUntil) {
-            Ui.pill(g, font, x + w / 2, listBottom + 4, KeybindOverviewScreen.clip(font, message, w - Ui.S16), messageColor);
+            int toastMaxW = Math.min(w, this.width - Ui.S16); Ui.pill(g, font, x + w / 2, Math.max(24, Math.min(listBottom + 4, Ui.toastY(this.height, font.lineHeight))), KeybindOverviewScreen.clip(font, message, toastMaxW - Ui.S16 - Ui.S8), messageColor, 1f, toastMaxW);
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, width, height, overlay);

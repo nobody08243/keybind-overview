@@ -383,13 +383,16 @@ public final class KeybindSnapshots {
                         vanillaTouched = true;
                         applied++;
                     } else if (entry.liveHotkey() != null) {
-                        // A blank raw value means "could not read it" - never unbind on that.
-                        if (op.raw() == null || op.raw().isBlank()) {
-                            skipped++;
+                        RestoreAction action = restoreAction(op.unbound(), op.primary(), op.raw(), false, true);
+                        if (action == RestoreAction.SKIP) {
+                            skipped++; // blank raw on a non-unbound snapshot means "could not read it"
                             continue;
                         }
                         if (undo != null) undo.record(entry);
-                        if (MalilibCompat.setHotkeyStringValue(entry.liveHotkey(), op.raw())) applied++;
+                        if (action == RestoreAction.UNBIND) {
+                            if (MalilibCompat.unbindLive(entry.liveHotkey())) applied++;
+                            else failed++;
+                        } else if (MalilibCompat.setHotkeyStringValue(entry.liveHotkey(), op.raw())) applied++;
                         else failed++;
                     } else {
                         skipped++; // read-only entry (Command Keys adapter)
@@ -444,5 +447,16 @@ public final class KeybindSnapshots {
     /** File name only - never the full path, which leaks the OS user name. */
     public static String displayName(Path file) {
         return file == null ? null : file.getFileName().toString();
+    }
+
+    public enum RestoreAction { UNBIND, REBIND, SKIP }
+
+    /** Pure decision: explicit unbound snapshots always unbind (never skip on blank raw). */
+    public static RestoreAction restoreAction(boolean unbound, String primary, String raw,
+                                              boolean hasVanillaSource, boolean hasLiveHotkey) {
+        if (!hasVanillaSource && !hasLiveHotkey) return RestoreAction.SKIP;
+        if (unbound) return RestoreAction.UNBIND;
+        if (hasVanillaSource) return (primary == null || primary.isBlank()) ? RestoreAction.SKIP : RestoreAction.REBIND;
+        return (raw == null || raw.isBlank()) ? RestoreAction.SKIP : RestoreAction.REBIND;
     }
 }

@@ -365,11 +365,10 @@ public class ProfileScreen extends Screen {
         boolean showMsg = message != null && Util.getMillis() < messageUntil;
         if (showMsg) {
             // a pill inside the panel, not a line that can be half cut by the panel edge
-            String text = KeybindOverviewScreen.clip(this.font, message,
-                    Math.max(60, this.width - 4 * Ui.S16));
-            Ui.pill(g, this.font, this.width / 2,
-                    this.height - Ui.S12 - (this.font.lineHeight + Ui.S4), text, messageColor,
-                    Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L));
+            int toastMaxW = Math.min(Ui.narrowW(this.width), this.width - Ui.S16);
+            String text = KeybindOverviewScreen.clip(this.font, message, toastMaxW - Ui.S16 - Ui.S8);
+            Ui.pill(g, this.font, this.width / 2, Ui.toastY(this.height, this.font.lineHeight), text, messageColor,
+                    Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L), toastMaxW);
         } else {
             g.drawCenteredString(this.font,
                     KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.presets_footer"),

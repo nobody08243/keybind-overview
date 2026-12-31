@@ -91,9 +91,10 @@ public class CoexistenceScreen extends Screen {
                     "gui.keybindoverview.tooltip." + key, flow.rects().get(i), b -> action.run()));
         }
 
-        searchBox = new EditBox(this.font, x, flow.bottom() + 6, Math.min(w, 260), Ui.BTN_H,
+        searchBox = new EditBox(this.font, x, flow.bottom() + 6, Math.min(w, Math.max(160, Math.round(this.width * 0.43f))), Ui.BTN_H,
                 ModLanguage.text("gui.keybindoverview.coexistence_search_hint"));
         searchBox.setMaxLength(80);
+        searchBox.setHint(ModLanguage.text("gui.keybindoverview.coexistence_search_hint"));
         searchBox.setValue(searchQuery);
         searchBox.setResponder(q -> {
             searchQuery = q;
@@ -286,7 +287,7 @@ public class CoexistenceScreen extends Screen {
     private void onExport() {
         var exported = CoexistenceStore.exportFile();
         if (exported == null) sayError();
-        else say(ModLanguage.get("gui.keybindoverview.coexistence_exported", exported.getFileName().toString()), Ui.OK);
+        else say(ModLanguage.get("gui.keybindoverview.coexistence_exported", CatalogErrorText.relativeConfigPath(exported, net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir())), Ui.OK);
     }
 
     private void onImport() {
@@ -428,9 +429,10 @@ public class CoexistenceScreen extends Screen {
             g.fill(x + w - 4, thumbY, x + w - 1, thumbY + thumbH, Ui.ACCENT);
         }
         if (message != null && Util.getMillis() < messageUntil) {
-            Ui.pill(g, this.font, this.width / 2, this.height - Ui.S16 - this.font.lineHeight - Ui.S4 - Ui.S8,
-                    KeybindOverviewScreen.clip(this.font, message, w - Ui.S16), messageColor,
-                    Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L));
+            int toastMaxW = Math.min(w, this.width - Ui.S16);
+            Ui.pill(g, this.font, this.width / 2, Ui.toastY(this.height, this.font.lineHeight),
+                    KeybindOverviewScreen.clip(this.font, message, toastMaxW - Ui.S16 - Ui.S8), messageColor,
+                    Anim.window(Util.getMillis(), messageStartMs, messageUntil, 100L, 180L), toastMaxW);
         } else {
             g.drawCenteredString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_footer"),
                     this.width / 2, this.height - Ui.S16, Ui.TEXT_DIM);

@@ -541,8 +541,9 @@ public final class CatalogGroupScreen extends Screen {
         renderRightPane(g, mouseX, mouseY, v);
 
         if (error != null) {
-            Ui.pill(g, font, width / 2, Math.max(10, height - Ui.BTN_H - 28),
-                    KeybindOverviewScreen.clip(font, error, Math.max(60, width - 32)), Ui.FAIL, 1f);
+            int toastMaxW = Math.max(60, width - 4 * Ui.S16);
+            Ui.pill(g, font, width / 2, Math.max(24, Math.min(height - Ui.BTN_H - 28, Ui.toastY(height, font.lineHeight))),
+                    KeybindOverviewScreen.clip(font, error, toastMaxW - Ui.S16 - Ui.S8), Ui.FAIL, 1f, toastMaxW);
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, width, height, overlay);

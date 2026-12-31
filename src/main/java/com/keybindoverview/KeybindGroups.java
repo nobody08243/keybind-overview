@@ -536,15 +536,37 @@ public final class KeybindGroups {
         }
     }
 
-    /** "key.keyboard.z" + ["key.keyboard.c"] -> "Z + C" (translated key labels). */
+    /** Combo label with modifiers first (Ctrl, Shift, Alt, Super), display only; signature unchanged. */
     public static String comboDisplay(String primary, List<String> extras) {
-        StringBuilder sb = new StringBuilder(keyDisplay(primary));
-        for (String extra : extras) {
-            sb.append(" + ").append(keyDisplay(extra));
+        StringBuilder sb = new StringBuilder();
+        for (String key : orderedComboKeys(primary, extras)) {
+            if (sb.length() > 0) sb.append(" + ");
+            sb.append(keyDisplay(key));
         }
         return sb.toString();
     }
 
+    /** Pure, order-independent display order of combo saveKeys. */
+    public static List<String> orderedComboKeys(String primary, List<String> extras) {
+        List<String> all = new ArrayList<>();
+        if (primary != null && !primary.isBlank()) all.add(primary);
+        if (extras != null) for (String e : extras) {
+            if (e != null && !e.isBlank() && !all.contains(e)) all.add(e);
+        }
+        List<String> sorted = new ArrayList<>(all);
+        sorted.sort(java.util.Comparator.comparingInt(KeybindGroups::modifierRank));
+        return List.copyOf(sorted);
+    }
+
+    static int modifierRank(String key) {
+        if (key == null) return 4;
+        String s = key.toLowerCase(java.util.Locale.ROOT);
+        if (s.endsWith(".control") || s.endsWith(".ctrl") || s.equals("control") || s.equals("ctrl")) return 0;
+        if (s.endsWith(".shift") || s.equals("shift")) return 1;
+        if (s.endsWith(".alt") || s.equals("alt")) return 2;
+        if (s.endsWith(".super") || s.endsWith(".win") || s.endsWith(".meta") || s.endsWith(".gui")) return 3;
+        return 4;
+    }
     /** Original mod name from its metadata, never translated; falls back to the mod id. */
     public static String displayName(String modId, Map<String, ModContainer> byId) {
         if (modId.equals("minecraft")) return ModLanguage.get("gui.keybindoverview.vanilla");

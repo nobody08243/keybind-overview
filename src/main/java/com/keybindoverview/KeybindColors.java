@@ -128,65 +128,35 @@ public final class KeybindColors {
         try {
             Path f = FabricLoader.getInstance().getConfigDir().resolve("keybindoverview.json");
             file = f;
-            OVERRIDES.clear();
-            GROUP_OVERRIDES.clear();
-            ASSIGNED_CACHE.clear();
             if (!Files.isRegularFile(f)) return;
-
-            JsonObject root;
-            try {
-                root = JsonParser.parseString(Files.readString(f)).getAsJsonObject();
-            } catch (Throwable parseError) {
-                // Never destroy a broken config: keep a timestamped copy so the player can fix it.
+            String raw = Files.readString(f);
+            KeybindConfigParser.Parsed parsed = KeybindConfigParser.parse(raw);
+            if (parsed.parseFailed()) {
                 backup(f);
                 lastErrorCode = "parse";
-                lastErrorDetail = parseError.getClass().getSimpleName();
-                LOGGER.warn("KeybindOverview config is unreadable; backed up", parseError);
+                lastErrorDetail = parsed.detail();
+                LOGGER.warn("KeybindOverview config is unreadable; backed up without wiping in-memory overrides");
+                activePalette = palette0();
                 return;
             }
-            document = root;
-
-            dpiButton = readBoolean(root, "dpiButton");
-            colorblind = readBoolean(root, "colorblind");
-            JsonElement colorsEl = root.get("colorOverrides");
-            if (colorsEl != null && colorsEl.isJsonObject()) {
-                for (Map.Entry<String, JsonElement> e : colorsEl.getAsJsonObject().entrySet()) {
-                    if (!e.getValue().isJsonPrimitive() || !e.getValue().getAsJsonPrimitive().isString()) {
-                        // Keep every valid entry; only note that something was wrong.
-                        lastErrorCode = "type";
-                        lastErrorDetail = "colorOverrides." + e.getKey();
-                        LOGGER.warn("Ignoring non-string color override for group '{}'", e.getKey());
-                        continue;
-                    }
-                    Integer parsed = parseHexColor(e.getValue().getAsString());
-                    if (parsed == null) {
-                        lastErrorCode = "type";
-                        lastErrorDetail = "colorOverrides." + e.getKey();
-                        LOGGER.warn("Ignoring invalid color override '{}' for group '{}'",
-                                e.getValue().getAsString(), e.getKey());
-                        continue;
-                    }
-                    OVERRIDES.put(e.getKey(), parsed);
-                }
-            } else if (colorsEl != null) {
-                lastErrorCode = "type";
-                lastErrorDetail = "colorOverrides";
+            document = parsed.document();
+            if (parsed.dpiButtonPresent()) dpiButton = parsed.dpiButton();
+            if (parsed.colorblindPresent()) colorblind = parsed.colorblind();
+            if (parsed.colorOverridesOk()) {
+                OVERRIDES.clear();
+                OVERRIDES.putAll(parsed.colorOverrides());
             }
-
-            JsonElement groupsEl = root.get("groupOverrides");
-            if (groupsEl != null && groupsEl.isJsonObject()) {
-                for (Map.Entry<String, JsonElement> e : groupsEl.getAsJsonObject().entrySet()) {
-                    if (e.getValue().isJsonPrimitive() && e.getValue().getAsJsonPrimitive().isString()) {
-                        String modId = e.getValue().getAsString().trim();
-                        if (!modId.isEmpty()) GROUP_OVERRIDES.put(e.getKey(), modId);
-                    }
-                }
-            } else if (groupsEl != null) {
-                lastErrorCode = "type";
-                lastErrorDetail = "groupOverrides";
+            if (parsed.groupOverridesOk()) {
+                GROUP_OVERRIDES.clear();
+                GROUP_OVERRIDES.putAll(parsed.groupOverrides());
             }
-
-            if (lastErrorCode != null) backup(f);
+            if (!parsed.badFields().isEmpty()) {
+                lastErrorCode = "type";
+                lastErrorDetail = parsed.badFields().get(0);
+                for (String bad : parsed.badFields()) LOGGER.warn("Ignoring malformed config field '{}'", bad);
+                backup(f);
+            }
+            ASSIGNED_CACHE.clear();
         } catch (Throwable t) {
             lastErrorCode = "io";
             lastErrorDetail = t.getClass().getSimpleName();
@@ -194,19 +164,27 @@ public final class KeybindColors {
         }
         activePalette = palette0();
     }
-
     /** Timestamped backup so a second failure does not overwrite the first one. */
     private static void backup(Path f) {
         try {
+            byte[] current = Files.readAllBytes(f);
+            Path parent = f.getParent();
+            String prefix = f.getFileName() + ".bad";
+            if (parent != null && Files.isDirectory(parent)) try (var stream = Files.list(parent)) {
+                for (Path existing : stream.filter(p -> p.getFileName().toString().startsWith(prefix)).toList()) {
+                    if (java.util.Arrays.equals(current, Files.readAllBytes(existing))) return;
+                }
+            }
             String ts = java.time.LocalDateTime.now()
                     .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-            Path target = f.resolveSibling(f.getFileName() + ".bad-" + ts);
-            Files.copy(f, target, StandardCopyOption.REPLACE_EXISTING);
+            Path target = f.resolveSibling(prefix + "-" + ts);
+            int n = 1;
+            while (Files.exists(target)) target = f.resolveSibling(prefix + "-" + ts + "-" + (n++));
+            Files.write(target, current);
         } catch (IOException ignored) {
             // best effort
         }
     }
-
     private static boolean readBoolean(JsonObject root, String key) {
         return root.has(key) && root.get(key).isJsonPrimitive() && root.get(key).getAsBoolean();
     }
@@ -293,76 +271,26 @@ public final class KeybindColors {
      * key (or by a user override) can change.
      */
     public static void assignGroupColors(List<String> groupKeys) {
+        activePalette = palette0();
         ASSIGNED_CACHE.clear();
-        int[] base = palette0();
-        activePalette = base;
         OVERFLOW.clear();
-
-        Set<Integer> taken = new HashSet<>();
-        for (String gk : groupKeys) {
-            Integer o = OVERRIDES.get(gk);
-            if (o != null) {
-                int c = 0xFF000000 | o;
-                ASSIGNED_CACHE.putIfAbsent(gk, c);
-                taken.add(c); // an override must not be handed out to anybody else
-            }
-        }
-
-        List<String> ordered = new ArrayList<>(groupKeys);
-        Collections.sort(ordered); // deterministic, independent of collection order
-        int[] extended = extendedPalette(base);
-
-        for (String gk : ordered) {
-            if (ASSIGNED_CACHE.containsKey(gk)) continue;
-            int idx = Math.floorMod(stableHash(gk), base.length);
-            int chosen = -1;
-            for (int step = 0; step < base.length; step++) {
-                int c = (idx + step * 7) % base.length;
-                if (!taken.contains(base[c])) {
-                    chosen = c;
-                    break;
-                }
-            }
-            if (chosen >= 0) {
-                taken.add(base[chosen]);
-                ASSIGNED_CACHE.putIfAbsent(gk, base[chosen]);
-            } else {
-                int e = Math.floorMod(stableHash(gk) / base.length, extended.length);
-                int c = extended[e];
-                taken.add(c);
-                ASSIGNED_CACHE.putIfAbsent(gk, c);
-                OVERFLOW.add(gk);
-            }
+        if (groupKeys != null) for (String gk : groupKeys) {
+            if (gk != null) ASSIGNED_CACHE.put(gk, pureGroupColor(activePalette, gk));
         }
     }
 
-    /** Color of a group: user override wins, otherwise assigned distinct palette color. */
+    /** Pure, order-independent palette slot derived solely from the group key. */
+    public static int pureGroupColor(int[] palette, String groupKey) {
+        return palette[Math.floorMod(stableHash(groupKey), palette.length)];
+    }
+
+    /** Color of a group: user override wins, otherwise a stable hash of groupKey on active palette. */
     public static int colorFor(String groupKey, int groupIndex) {
-        int[] palette = activePalette;
         Integer o = OVERRIDES.get(groupKey);
         if (o != null) return 0xFF000000 | o;
-        Integer cached = ASSIGNED_CACHE.get(groupKey);
-        if (cached != null) return cached;
-        if (groupKey != null) {
-            return ASSIGNED_CACHE.computeIfAbsent(groupKey, k -> {
-                int h = k.hashCode();
-                h ^= (h >>> 16);
-                h *= 0x7feb352d;
-                h ^= (h >>> 15);
-                int step = 0;
-                while (step < palette.length) {
-                    int candidate = palette[Math.floorMod(h + step * 7, palette.length)];
-                    if (!ASSIGNED_CACHE.containsValue(candidate) && !OVERRIDES.containsValue(candidate)) {
-                        return candidate;
-                    }
-                    step++;
-                }
-                return palette[Math.floorMod(h, palette.length)];
-            });
-        }
+        if (groupKey != null) return pureGroupColor(activePalette, groupKey);
         return defaultColor(groupIndex);
     }
-
     public static int defaultColor(int groupIndex) {
         int[] palette = activePalette;
         return palette[Math.floorMod(groupIndex, palette.length)];

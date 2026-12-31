@@ -116,7 +116,7 @@ class Bugfix167Test {
     void zhTwHasNoSimplifiedResidue() throws Exception {
         Map<String, String> tw = loadLocale("zh_tw.json");
         List<String> bannedWords = List.of("静默", "空闲", "额外", "修饰", "之间", "潜在", "识別", "辅助", "影响", "原来的");
-        String bannedChars = "静闲额饰间潜识辅响来暂内环两语组键开关启录读写设认尝";
+        String bannedChars = "静闲额饰间潜识辅响来暂内环两语组键开关启录读写设认尝项";
         for (var e : tw.entrySet()) {
             for (String w : bannedWords) {
                 assertFalse(e.getValue().contains(w), "simplified word in zh_tw " + e.getKey() + ": " + e.getValue());

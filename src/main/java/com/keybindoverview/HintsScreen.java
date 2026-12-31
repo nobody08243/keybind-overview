@@ -58,7 +58,6 @@ public class HintsScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        super.renderBackground(g, mouseX, mouseY, delta);
         int pw = Math.min(700, this.width - 24);
         int px = (this.width - pw) / 2;
         int py = panelTop();

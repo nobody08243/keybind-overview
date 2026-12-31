@@ -305,4 +305,32 @@ public final class Ui {
         }
         return original;
     }
+
+    /** Pure layout for a status pill: outer bounds clamped to maxW and x >= 0. */
+    public static int[] pillBounds(int cx, int textWidth, int maxW) {
+        int safeMax = Math.max(24, maxW);
+        int w = Math.min(safeMax, Math.max(1, textWidth) + S16 + S8);
+        int x = Math.max(0, cx - w / 2);
+        return new int[]{x, w};
+    }
+
+    /** Y so the pill bottom sits above the footer/bottom bar instead of hugging the screen edge. */
+    public static int toastY(int screenHeight, int lineHeight) {
+        return Math.max(24, screenHeight - S16 - (lineHeight + S4) - S12);
+    }
+
+    public static void pill(GuiGraphics g, Font font, int cx, int y, String text, int dotColor, float visibility, int maxW) {
+        visibility = Anim.clamp01(visibility);
+        if (visibility <= 0f) return;
+        int textMax = Math.max(12, Math.max(24, maxW) - S16 - S8);
+        String clipped = font.width(text) > textMax ? KeybindOverviewScreen.clip(font, text, textMax) : text;
+        int[] b = pillBounds(cx, font.width(clipped), maxW);
+        int x = b[0], w = b[1];
+        int h = font.lineHeight + S4;
+        int drawY = y + Math.round((1f - Anim.easeOutCubic(visibility)) * 4f);
+        g.fill(x, drawY, x + w, drawY + h, Anim.alpha(0xF0161822, visibility));
+        g.renderOutline(x, drawY, w, h, Anim.alpha(PANEL_EDGE, visibility));
+        g.fill(x + S4, drawY + h / 2 - 1, x + S4 + 3, drawY + h / 2 + 2, Anim.alpha(dotColor, visibility));
+        g.drawString(font, clipped, x + S4 + 3 + S4, drawY + (h - font.lineHeight) / 2, Anim.alpha(TEXT, visibility), false);
+    }
 }
