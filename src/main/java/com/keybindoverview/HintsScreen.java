@@ -29,7 +29,6 @@ public class HintsScreen extends Screen {
         entries.add(new String[]{ipn, Integer.toHexString(Ui.TEXT_DIM)});
         entries.add(new String[]{ModLanguage.get("gui.keybindoverview.legend_badges"), Integer.toHexString(Ui.TEXT)});
         entries.add(new String[]{ModLanguage.get("gui.keybindoverview.footer"), Integer.toHexString(Ui.TEXT_DIM)});
-        entries.add(new String[]{ModLanguage.get("gui.keybindoverview.find_active"), Integer.toHexString(0xFFFFFFA0)});
         entries.add(new String[]{ModLanguage.get("gui.keybindoverview.hints_coexist"), Integer.toHexString(Ui.TEXT)});
         entries.add(new String[]{ModLanguage.get("gui.keybindoverview.hints_colorblind"), Integer.toHexString(Ui.TEXT)});
 

@@ -37,6 +37,10 @@ public final class CoexistenceCatalogRepository {
                 ? "Default Coexistence Catalog" : defaultCatalogName;
     }
 
+    private boolean suppressDefaultCatalog = false;
+    public void setSuppressDefaultCatalog(boolean value) { this.suppressDefaultCatalog = value; }
+    public boolean isSuppressDefaultCatalog() { return suppressDefaultCatalog; }
+
     public Path catalogDir() { return root.resolve("coexistence").resolve("catalogs"); }
     public Path backupDir() { return root.resolve("coexistence").resolve("backups"); }
     public Path exportDir() { return root.resolve("coexistence").resolve("exports"); }
@@ -72,7 +76,8 @@ public final class CoexistenceCatalogRepository {
                         .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".json"))
                         .sorted(Comparator.comparing(p -> p.getFileName().toString())).toList()) {
                     try {
-                        CoexistenceCatalogs.Catalog catalog = CoexistenceCatalogs.parse(
+                        if (!CoexistenceCatalogs.isSizeAllowed(Files.size(file))) throw new CoexistenceCatalogs.SchemaException("Catalog file exceeds 8 MB size limit");
+            CoexistenceCatalogs.Catalog catalog = CoexistenceCatalogs.parse(
                                 Files.readString(file, StandardCharsets.UTF_8));
                         CoexistenceCatalogs.View old = byId.putIfAbsent(catalog.id(),
                                 new CoexistenceCatalogs.View(catalog, file, false, false, null));
@@ -92,7 +97,7 @@ public final class CoexistenceCatalogRepository {
             error("io", String.valueOf(catalogDir().getFileName()));
         }
         loaded.addAll(byId.values());
-        if (!anyCatalogFile && !byId.containsKey("local-coexistence")) {
+        if (loaded.stream().noneMatch(v -> v.catalog() != null || v.legacy()) && !suppressDefaultCatalog) {
             CoexistenceCatalogs.Catalog def = new CoexistenceCatalogs.Catalog(
                     "local-coexistence", defaultCatalogName, "", "", true, List.of());
             loaded.add(new CoexistenceCatalogs.View(def, null, false, false, null));
@@ -155,6 +160,7 @@ public final class CoexistenceCatalogRepository {
             Files.createDirectories(backupDir());
             Path target = unique(backupDir(), current.file().getFileName().toString());
             Files.move(current.file(), target);
+            if ("local-coexistence".equals(id)) suppressDefaultCatalog = true;
             load();
             return true;
         } catch (Exception e) {
@@ -185,7 +191,7 @@ public final class CoexistenceCatalogRepository {
         clearError();
         try {
             if (source == null || !Files.isRegularFile(source)) return error("missing", source == null ? "" : String.valueOf(source.getFileName()));
-            CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
+            if (!CoexistenceCatalogs.isSizeAllowed(Files.size(source))) { lastError = "parse"; lastErrorDetail = String.valueOf(source.getFileName()); return false; } CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
                     Files.readString(source, StandardCharsets.UTF_8));
             CoexistenceCatalogs.View current = find(imported.id());
             if (current != null && !overwrite) {

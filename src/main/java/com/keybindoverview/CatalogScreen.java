@@ -185,13 +185,13 @@ public final class CatalogScreen extends Screen {
         boolean restore = view.builtIn();
         minecraft.setScreen(new ConfirmScreen(this, ModLanguage.text("gui.keybindoverview.confirm_title"),
                 ModLanguage.text(restore ? "gui.keybindoverview.catalog_confirm_restore"
-                        : "gui.keybindoverview.catalog_confirm_delete", view.displayName()),
+                        : "gui.keybindoverview.catalog_confirm_delete", CoexistenceCatalogs.displayLabel(view.catalog(), CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(), ModLanguage.get("gui.keybindoverview.default_catalog_name")), ModLanguage.get("gui.keybindoverview.default_catalog_name"))),
                 ModLanguage.text(restore ? "gui.keybindoverview.catalog_restore" : "gui.keybindoverview.catalog_delete"),
                 ModLanguage.text("gui.keybindoverview.cancel"), () -> {
             minecraft.setScreen(this);
             if (CoexistenceCatalogStore.archive(view.catalog().id())) {
                 parent.refreshCatalogs();
-                String nameArg = view.catalog() != null ? view.displayName() : CatalogErrorText.fileNameOf(view.error());
+                String nameArg = view.catalog() != null ? CoexistenceCatalogs.displayLabel(view.catalog(), CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(), ModLanguage.get("gui.keybindoverview.default_catalog_name")), ModLanguage.get("gui.keybindoverview.default_catalog_name")) : CatalogErrorText.fileNameOf(view.error());
                 say(ModLanguage.text(restore ? "gui.keybindoverview.catalog_restored"
                         : "gui.keybindoverview.catalog_archived", nameArg).getString(), Ui.OK);
                 rebuild();
@@ -299,7 +299,7 @@ public final class CatalogScreen extends Screen {
                         ModLanguage.get("gui.keybindoverview.catalog_legacy_v1"),
                         ModLanguage.get("gui.keybindoverview.coexistence_error.conflict"),
                         ModLanguage.get("gui.keybindoverview.catalog_row_invalid"));
-                g.drawString(font, KeybindOverviewScreen.clip(font, view.displayName() + " \u00b7 " + reason, w - 16),
+                g.drawString(font, KeybindOverviewScreen.clip(font, CoexistenceCatalogs.displayLabel(view.catalog(), CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(), ModLanguage.get("gui.keybindoverview.default_catalog_name")), ModLanguage.get("gui.keybindoverview.default_catalog_name")) + " \u00b7 " + reason, w - 16),
                         rect.x() + 6, y + 8, Ui.FAIL, false);
                 if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(reason)), mouseX, mouseY);
                 continue;
@@ -310,7 +310,7 @@ public final class CatalogScreen extends Screen {
             String origin = ModLanguage.get(view.builtIn() ? view.personalOverride()
                     ? "gui.keybindoverview.catalog_origin_override" : "gui.keybindoverview.catalog_origin_builtin"
                     : "gui.keybindoverview.catalog_origin_personal");
-            g.drawString(font, KeybindOverviewScreen.clip(font, (view.file() == null && "local-coexistence".equals(catalog.id())) ? ModLanguage.get("gui.keybindoverview.default_catalog_name") : catalog.name(), w - 16), rect.x() + 6, y + 2, Ui.TEXT, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, CoexistenceCatalogs.isDefaultCatalogLabel(catalog.id(), catalog.name(), ModLanguage.get("gui.keybindoverview.default_catalog_name")) ? ModLanguage.get("gui.keybindoverview.default_catalog_name") : catalog.name(), w - 16), rect.x() + 6, y + 2, Ui.TEXT, false);
             g.drawString(font, KeybindOverviewScreen.clip(font, catalog.id() + " · " + state + " · " + origin
                     + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), w - 16),
                     rect.x() + 6, y + 13, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);

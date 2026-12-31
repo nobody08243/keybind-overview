@@ -50,10 +50,20 @@ public final class CatalogImportScreen extends Screen {
         }
     }
 
+    private String localizedImportError() {
+        String code = CoexistenceCatalogStore.lastError();
+        if ("exists".equals(code)) code = "conflict";
+        if (code == null || !java.util.Set.of("parse", "type", "version", "io", "missing", "conflict", "invalid", "schema", "not_found", "path").contains(code)) code = "parse";
+        String detail = CoexistenceCatalogStore.lastErrorDetail();
+        String fn = detail == null || detail.isBlank() ? "" : CatalogErrorText.fileNameOf(detail);
+        return ModLanguage.get("gui.keybindoverview.catalog_error",
+                ModLanguage.get("gui.keybindoverview.coexistence_error." + code), fn);
+    }
+
     private void tryImport() {
         final Path source;
         try { source = Path.of(pathBox.getValue().trim()); }
-        catch (Exception e) { error = String.valueOf(e.getMessage()); return; }
+        catch (Exception e) { System.err.println("[KeybindOverview] invalid import path: " + e); error = ModLanguage.get("gui.keybindoverview.coexistence_error.path"); return; }
         if (CoexistenceCatalogStore.importFile(source, false)) {
             success(source);
             return;
@@ -66,9 +76,9 @@ public final class CatalogImportScreen extends Screen {
                     ModLanguage.text("gui.keybindoverview.cancel"), () -> {
                 minecraft.setScreen(this);
                 if (CoexistenceCatalogStore.importFile(source, true)) success(source);
-                else error = CoexistenceCatalogStore.lastErrorDetail();
+                else error = localizedImportError();
             }, true));
-        } else error = CoexistenceCatalogStore.lastErrorDetail();
+        } else error = localizedImportError();
     }
 
     private void success(Path source) {

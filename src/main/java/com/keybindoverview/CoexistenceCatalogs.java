@@ -29,6 +29,20 @@ public final class CoexistenceCatalogs {
     private CoexistenceCatalogs() {}
 
     /** Stable function identity. It deliberately contains no key, key signature or display text. */
+        public static final long MAX_CATALOG_BYTES = 8L * 1024L * 1024L;
+    public static boolean isSizeAllowed(long bytes) { return bytes >= 0L && bytes <= MAX_CATALOG_BYTES; }
+
+    public static boolean isDefaultCatalogLabel(String id, String name, String localizedDefault) {
+        return "local-coexistence".equals(id) && name != null
+                && ("Default Coexistence Catalog".equals(name)
+                    || (localizedDefault != null && !localizedDefault.isBlank() && localizedDefault.equals(name)));
+    }
+
+    public static String displayLabel(Catalog c, String fallback, String localizedDefault) {
+        if (c != null && isDefaultCatalogLabel(c.id(), c.name(), localizedDefault)) return localizedDefault;
+        return c != null && c.name() != null ? c.name() : fallback;
+    }
+
     public record FunctionRef(String modId, String keybindingId) {
         public FunctionRef {
             modId = normalizeModId(modId);

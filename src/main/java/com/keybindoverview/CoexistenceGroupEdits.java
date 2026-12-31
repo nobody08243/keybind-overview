@@ -8,21 +8,39 @@ import java.util.Set;
 public final class CoexistenceGroupEdits {
     private CoexistenceGroupEdits() {}
 
+        public static boolean sameMembers(CoexistenceCatalogs.Group a, CoexistenceCatalogs.Group b) {
+        return memberRefs(a).equals(memberRefs(b));
+    }
+
+    public static java.util.Set<String> memberRefs(CoexistenceCatalogs.Group g) {
+        java.util.Set<String> set = new java.util.HashSet<>();
+        for (CoexistenceCatalogs.FunctionRef f : g.functions()) set.add(f.key());
+        return set;
+    }
+
     public static CoexistenceCatalogs.Catalog upsertGroup(CoexistenceCatalogs.Catalog catalog,
                                                            CoexistenceCatalogs.Group group) {
-        List<CoexistenceCatalogs.Group> next = new ArrayList<>();
-        boolean replaced = false;
-        for (CoexistenceCatalogs.Group existing : catalog.groups()) {
-            if (existing.id().equals(group.id())) {
-                next.add(group);
-                replaced = true;
-            } else {
-                next.add(existing);
-            }
+        List<CoexistenceCatalogs.Group> groups = new ArrayList<>();
+        int matchIndex = -1;
+        for (int i = 0; i < catalog.groups().size(); i++) {
+            CoexistenceCatalogs.Group existing = catalog.groups().get(i);
+            if (existing.id().equals(group.id()) || sameMembers(existing, group)) { matchIndex = i; break; }
         }
-        if (!replaced) next.add(group);
+        if (matchIndex >= 0) {
+            for (int i = 0; i < catalog.groups().size(); i++) {
+                CoexistenceCatalogs.Group e = catalog.groups().get(i);
+                if (i == matchIndex) {
+                    groups.add(new CoexistenceCatalogs.Group(e.id(), group.name(), group.description(), group.functions()));
+                } else if (!sameMembers(e, group)) {
+                    groups.add(e);
+                }
+            }
+        } else {
+            groups.addAll(catalog.groups());
+            groups.add(group);
+        }
         return new CoexistenceCatalogs.Catalog(catalog.id(), catalog.name(), catalog.author(),
-                catalog.description(), catalog.enabled(), next);
+                catalog.description(), catalog.enabled(), groups);
     }
 
     public static String newCatalogId(String existingIds) {

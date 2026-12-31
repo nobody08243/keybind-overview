@@ -92,8 +92,7 @@ public final class CommandKeysAdapter {
         boolean hasLimit = limitName != null && !limitName.isBlank()
                 && !limitName.equals("key.keyboard.unknown");
         entries.add(new MacroEntry(label,
-                hasLimit ? keyDisplay(keyName) + " + " + keyDisplay(limitName)
-                         : keyDisplay(keyName),
+                comboKeyDisplay(keyName, limitName, hasLimit),
                 keyName,
                 hasLimit ? limitName : null,
                 false));
@@ -121,6 +120,11 @@ public final class CommandKeysAdapter {
     }
 
     /** Translated key label like the vanilla controls screen shows ("Y", "Mouse 5"...). */
+    /** Pure display helper: modifier keys first (Ctrl/Shift/Alt/Win) for Command Keys combos; matching/signature unchanged. */
+    public static String comboKeyDisplay(String keyName, String limitName, boolean hasLimit) {
+        return hasLimit ? KeybindGroups.comboDisplay(keyName, java.util.List.of(limitName)) : keyDisplay(keyName);
+    }
+
     public static String keyDisplay(String keyName) {
         return KeybindGroups.keyDisplay(keyName);
     }

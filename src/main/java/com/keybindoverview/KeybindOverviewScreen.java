@@ -172,7 +172,7 @@ public class KeybindOverviewScreen extends Screen {
 
     public KeybindOverviewScreen(Screen parent, String initialFindKey) {
         super(ModLanguage.text("gui.keybindoverview.title"));
-        this.parent = Ui.collapseParent(parent, getClass());
+        this.parent = parent instanceof KeybindKeyboardScreen ? parent : Ui.collapseParent(parent, getClass());
         this.initialFindKey = initialFindKey;
         if (initialFindKey != null && !initialFindKey.isBlank()) {
             this.findMode = true;
@@ -1031,7 +1031,7 @@ public class KeybindOverviewScreen extends Screen {
                 fail("gui.keybindoverview.export_failed", "not written");
                 return false;
             }
-            toast("gui.keybindoverview.exported", KeybindSnapshots.displayName(f));
+            toast("gui.keybindoverview.exported", CatalogErrorText.relativeConfigPath(f, net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()));
             return true;
         } catch (Throwable t) {
             // Never surface the raw exception: it contains absolute paths.

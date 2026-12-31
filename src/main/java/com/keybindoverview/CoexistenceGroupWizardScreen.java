@@ -56,7 +56,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
             for (int i = scroll; i < Math.min(valid.size(), scroll + visible); i++) {
                 CoexistenceCatalogs.Catalog c = valid.get(i).catalog();
                 int y = top + (i - scroll) * rowH;
-                Component label = Component.literal((c.id().equals(catalogId) ? "> " : "") + c.name());
+                Component label = Component.literal((c.id().equals(catalogId) ? "> " : "") + CoexistenceCatalogs.displayLabel(c, c.name(), ModLanguage.get("gui.keybindoverview.default_catalog_name")));
                 addRenderableWidget(Ui.button(font, label, "gui.keybindoverview.tooltip.catalog_open", x, y, contentW - statusW - Ui.S4, 24, b -> {
                     this.catalogId = c.id();
                     this.step = 2;
@@ -162,7 +162,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
         } else {
             CoexistenceCatalogs.Catalog cat = CoexistenceCatalogStore.find(catalogId) != null
                     ? CoexistenceCatalogStore.find(catalogId).catalog() : null;
-            sub = cat != null ? ModLanguage.get("gui.keybindoverview.wizard_catalog_info", (CoexistenceCatalogStore.find(catalogId) != null && CoexistenceCatalogStore.find(catalogId).file() == null ? ModLanguage.get("gui.keybindoverview.default_catalog_name") : cat.name()),
+            sub = cat != null ? ModLanguage.get("gui.keybindoverview.wizard_catalog_info", CoexistenceCatalogs.displayLabel(cat, cat.name(), ModLanguage.get("gui.keybindoverview.default_catalog_name")),
                     ModLanguage.get(cat.enabled() ? "gui.keybindoverview.coexistence_state_enabled"
                             : "gui.keybindoverview.coexistence_state_disabled")) : "";
         }
