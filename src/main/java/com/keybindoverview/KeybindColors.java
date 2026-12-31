@@ -62,6 +62,8 @@ public final class KeybindColors {
     /** keybind translation key -> mod id, for bindings that cannot be attributed automatically. */
     private static final Map<String, String> GROUP_OVERRIDES = new HashMap<>();
     private static final Map<String, Integer> ASSIGNED_CACHE = new HashMap<>();
+    private static final Map<String, Integer> SLOT_CACHE = new HashMap<>();
+    private static int[] SLOT_PALETTE = null;
     /** Groups that had to reuse a palette colour (more groups than colours). */
     private static final java.util.Set<String> OVERFLOW = new java.util.HashSet<>();
     private static boolean dpiButton = false;
@@ -70,9 +72,10 @@ public final class KeybindColors {
     private static Path file = null;
     /** Original document, kept so unknown/future fields are not wiped on save. */
     private static JsonObject document = null;
-    private static String lastErrorCode = null;
-    private static volatile long lastErrorAtMs = 0L;
-    private static String lastErrorDetail = null;
+    private static final ConfigErrorState ERROR_STATE = new ConfigErrorState();
+    private static volatile Runnable saveSuccessCallback = null;
+
+
     private static int[] activePalette = PALETTE;
 
     private KeybindColors() {}
@@ -123,20 +126,17 @@ public final class KeybindColors {
     }
 
     public static void load() {
-        lastErrorCode = null;
-        lastErrorDetail = null;
+        ERROR_STATE.clearCurrent();
         document = null;
         try {
             Path f = FabricLoader.getInstance().getConfigDir().resolve("keybindoverview.json");
             file = f;
             if (!Files.isRegularFile(f)) return;
-            String raw = Files.readString(f);
+            String raw = JsonFileLimits.readJsonWithLimit(f, JsonFileLimits.DEFAULT_MAX_BYTES);
             KeybindConfigParser.Parsed parsed = KeybindConfigParser.parse(raw);
             if (parsed.parseFailed()) {
                 backup(f);
-                lastErrorCode = "parse";
-                lastErrorAtMs = System.currentTimeMillis();
-                lastErrorDetail = "Malformed JSON in " + file.getFileName();
+                ERROR_STATE.record("parse", "Malformed JSON in " + file.getFileName(), System.currentTimeMillis());
                 document = parsed.document() != null ? parsed.document().deepCopy() : new JsonObject();
                 if (parsed.colorOverridesOk()) { OVERRIDES.putAll(parsed.colorOverrides()); }
                 if (parsed.groupOverridesOk()) { GROUP_OVERRIDES.putAll(parsed.groupOverrides()); }
@@ -158,15 +158,13 @@ public final class KeybindColors {
                 GROUP_OVERRIDES.putAll(parsed.groupOverrides());
             }
             if (!parsed.badFields().isEmpty()) {
-                lastErrorCode = "type"; lastErrorAtMs = System.currentTimeMillis();
-                lastErrorDetail = parsed.badFields().get(0);
+                ERROR_STATE.record("type", parsed.badFields().get(0), System.currentTimeMillis());
                 for (String bad : parsed.badFields()) LOGGER.warn("Ignoring malformed config field '{}'", bad);
                 backup(f);
             }
             ASSIGNED_CACHE.clear();
         } catch (Throwable t) {
-            lastErrorCode = "io"; lastErrorAtMs = System.currentTimeMillis();
-            lastErrorDetail = t.getClass().getSimpleName();
+            ERROR_STATE.record("io", t.getClass().getSimpleName(), System.currentTimeMillis());
             LOGGER.warn("KeybindOverview config load failed", t);
         }
         activePalette = palette0();
@@ -217,19 +215,22 @@ public final class KeybindColors {
 
     /** @return null when the config loaded fine, otherwise a stable error code. */
         public static String lastErrorCode() {
-        if (lastErrorCode != null && lastErrorAtMs > 0L
-                && System.currentTimeMillis() - lastErrorAtMs > 10 * 60 * 1000L) {
-            lastErrorCode = null;
-            lastErrorDetail = null;
-        }
-        return lastErrorCode;
+        return ERROR_STATE.codeAt(System.currentTimeMillis(), ConfigErrorState.DEFAULT_TTL_MS);
     }
+
+    public static long lastErrorSavedAtMs() { return ERROR_STATE.lastSavedAtMs(); }
 
     /** @return a short technical detail (never a full path), or null. */
-    public static String lastErrorDetail() {
-        return lastErrorDetail;
+    public static String lastErrorDetail() { return ERROR_STATE.detail(); }
+
+    /** Called after every successful config write: clears error state and notifies open screens. */
+    public static void markSavedSuccess() {
+        ERROR_STATE.markSaved(System.currentTimeMillis());
+        Runnable cb = saveSuccessCallback;
+        if (cb != null) { try { cb.run(); } catch (Throwable ignored) { } }
     }
 
+    public static void setSaveSuccessCallback(Runnable callback) { saveSuccessCallback = callback; }
     public static void save() {
         try {
             if (file == null) file = FabricLoader.getInstance().getConfigDir().resolve("keybindoverview.json");
@@ -254,7 +255,7 @@ public final class KeybindColors {
             root.add("groupOverrides", groupOverrides);
             try {
                 if (Files.isRegularFile(file) && (OVERRIDES.isEmpty() || GROUP_OVERRIDES.isEmpty())) {
-                    KeybindConfigParser.preserveNonEmptyOverridesOnSave(root, Files.readString(file));
+                    KeybindConfigParser.preserveNonEmptyOverridesOnSave(root, JsonFileLimits.readJsonWithLimit(file, JsonFileLimits.DEFAULT_MAX_BYTES));
                 }
             } catch (Exception ignored) { }
             document = root;
@@ -268,10 +269,8 @@ public final class KeybindColors {
             } catch (IOException atomicUnsupported) {
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
-            lastErrorCode = null;
-            lastErrorDetail = null;
-            lastErrorAtMs = 0L;
-        } catch (IOException e) {
+            markSavedSuccess();
+        } catch (Exception e) {
             LOGGER.warn("Failed to save KeybindOverview config", e);
         }
     }
@@ -290,40 +289,69 @@ public final class KeybindColors {
      * preferred slot is free; only a group whose slot is taken by a lexicographically smaller
      * key (or by a user override) can change.
      */
-        public static synchronized void assignGroupColors(List<String> groupKeys) {
-        activePalette = palette0();
-        ASSIGNED_CACHE.clear();
-        OVERFLOW.clear();
-        Map<String, Integer> assigned = assignColorsPure(activePalette, groupKeys);
-        ASSIGNED_CACHE.putAll(assigned);
-        if (groupKeys != null && groupKeys.size() > activePalette.length) {
-            java.util.TreeSet<String> sorted = new java.util.TreeSet<>(groupKeys);
-            int idx = 0;
-            for (String k : sorted) { if (k != null && !k.isEmpty() && idx++ >= activePalette.length && !OVERFLOW.contains(k)) OVERFLOW.add(k); }
+            public static synchronized void assignGroupColors(List<String> groupKeys) {
+        int[] pal = palette0();
+        if (SLOT_PALETTE != pal) {
+            SLOT_CACHE.clear();
+            OVERFLOW.clear();
+            SLOT_PALETTE = pal;
+        }
+        activePalette = pal;
+        if (groupKeys != null) {
+            assignStickySlotsPure(activePalette, SLOT_CACHE, groupKeys, OVERFLOW);
         }
     }
 
-    /** Pure order-independent group color assignment: sorted stable keys + linear probing of free palette slots. */
-    public static Map<String, Integer> assignColorsPure(int[] palette, java.util.Collection<String> groupKeys) {
-        Map<String, Integer> out = new java.util.TreeMap<>();
-        if (palette == null || palette.length == 0 || groupKeys == null || groupKeys.isEmpty()) return Map.copyOf(out);
+    /** Reset session-pinned group color slots (new session / isolated session reset). */
+    public static synchronized void resetStickyGroupColors() {
+        SLOT_CACHE.clear();
+        ASSIGNED_CACHE.clear();
+        OVERFLOW.clear();
+    }
+
+    /** Pure session-sticky slot assignment: existing keys never move; new keys probe hash+7*k free slots. */
+    public static void assignStickySlotsPure(int[] palette, Map<String, Integer> assignedSlots,
+                                             java.util.Collection<String> groupKeys,
+                                             java.util.Set<String> overflowOut) {
+        if (palette == null || palette.length == 0 || groupKeys == null) return;
         java.util.TreeSet<String> sorted = new java.util.TreeSet<>();
-        for (String k : groupKeys) if (k != null && !k.isEmpty()) sorted.add(k);
+        for (String k : groupKeys) {
+            if (k != null && !k.isEmpty() && !assignedSlots.containsKey(k)) sorted.add(k);
+        }
         boolean[] used = new boolean[palette.length];
+        for (Integer v : assignedSlots.values()) {
+            if (v != null && v >= 0 && v < palette.length) used[v] = true;
+        }
         for (String key : sorted) {
             int start = Math.floorMod(stableHash(key), palette.length);
             int slot = -1;
             for (int i = 0; i < palette.length; i++) {
-                int cand = (start + i) % palette.length;
+                int cand = (start + i * 7) % palette.length;
                 if (!used[cand]) { slot = cand; break; }
+            }
+            if (slot < 0) {
+                for (int i = 0; i < palette.length; i++) {
+                    if (!used[i]) { slot = i; break; }
+                }
             }
             if (slot >= 0) {
                 used[slot] = true;
-                out.put(key, palette[slot]);
+                assignedSlots.put(key, slot);
             } else {
-                out.put(key, palette[start]);
+                assignedSlots.put(key, start);
+                if (overflowOut != null) overflowOut.add(key);
             }
         }
+    }
+
+    /** Pure order-independent group color assignment: sorted stable keys + stride-7 probing of free slots. */
+    public static Map<String, Integer> assignColorsPure(int[] palette, java.util.Collection<String> groupKeys) {
+        Map<String, Integer> out = new java.util.TreeMap<>();
+        if (palette == null || palette.length == 0 || groupKeys == null || groupKeys.isEmpty()) return Map.copyOf(out);
+        Map<String, Integer> slots = new HashMap<>();
+        Set<String> overflow = new HashSet<>();
+        assignStickySlotsPure(palette, slots, groupKeys, overflow);
+        for (Map.Entry<String, Integer> e : slots.entrySet()) out.put(e.getKey(), palette[e.getValue()]);
         return Map.copyOf(out);
     }
 
@@ -332,14 +360,28 @@ public final class KeybindColors {
         return palette[Math.floorMod(stableHash(groupKey), palette.length)];
     }
 
-    /** Color of a group: user override wins, otherwise a stable hash of groupKey on active palette. */
+    /** Color of a group: user override wins, otherwise session-pinned slot in the active palette. */
     public static int colorFor(String groupKey, int groupIndex) {
         Integer o = OVERRIDES.get(groupKey);
         if (o != null) return 0xFF000000 | o;
-        if (groupKey != null) { Integer cached = ASSIGNED_CACHE.get(groupKey); return cached != null ? cached : pureGroupColor(activePalette, groupKey); }
+        if (groupKey != null) {
+            int[] pal = palette0();
+            if (SLOT_PALETTE != pal) { SLOT_CACHE.clear(); OVERFLOW.clear(); SLOT_PALETTE = pal; activePalette = pal; }
+            Integer slot = SLOT_CACHE.get(groupKey);
+            if (slot == null) {
+                synchronized (KeybindColors.class) {
+                    slot = SLOT_CACHE.get(groupKey);
+                    if (slot == null) {
+                        assignStickySlotsPure(activePalette, SLOT_CACHE, List.of(groupKey), OVERFLOW);
+                        slot = SLOT_CACHE.get(groupKey);
+                    }
+                }
+            }
+            return slot != null && slot >= 0 && slot < activePalette.length ? activePalette[slot]
+                    : pureGroupColor(activePalette, groupKey);
+        }
         return defaultColor(groupIndex);
-    }
-    public static int defaultColor(int groupIndex) {
+    }    public static int defaultColor(int groupIndex) {
         int[] palette = activePalette;
         return palette[Math.floorMod(groupIndex, palette.length)];
     }
@@ -369,6 +411,8 @@ public final class KeybindColors {
     public static void setColorblind(boolean v) {
         colorblind = v;
         ASSIGNED_CACHE.clear();
+        SLOT_CACHE.clear();
+        SLOT_PALETTE = null;
         activePalette = palette0();
         save();
     }

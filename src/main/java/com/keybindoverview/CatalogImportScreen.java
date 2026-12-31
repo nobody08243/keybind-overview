@@ -83,7 +83,7 @@ public final class CatalogImportScreen extends Screen {
 
     private void success(Path source) {
         parent.refreshAfterEdit();
-        parent.say(ModLanguage.get("gui.keybindoverview.catalog_imported", source.toString()), Ui.OK);
+        org.slf4j.LoggerFactory.getLogger("keybindoverview").info("Imported catalog from {}", source.toAbsolutePath()); parent.say(ModLanguage.get("gui.keybindoverview.catalog_imported", source.getFileName() != null ? source.getFileName().toString() : source.toString()), Ui.OK);
         minecraft.setScreen(parent);
     }
 

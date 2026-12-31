@@ -931,9 +931,17 @@ public class KeybindKeyboardScreen extends Screen {
                 }
             }
             if (!p.label().isEmpty()) {
-                g.drawCenteredString(this.font, p.label(), px + pw / 2,
-                        py + Math.max(1, (ph - this.font.lineHeight) / 2),
-                        Anim.alpha(Ui.TEXT_DIM, mouseAlpha));
+                int lw = this.font.width(p.label());
+                KeybindLayout.SideLabelBox box = KeybindLayout.sideLabelBox(
+                        p.saveKey(), mx, my, mw, mh, Math.max(8, lw));
+                if (lw * box.textScale() <= box.w()) {
+                    int lc = Anim.alpha(Ui.TEXT, mouseAlpha);
+                    g.pose().pushMatrix();
+                    g.pose().translate(box.centerX(), box.centerY());
+                    g.pose().scale(box.textScale(), box.textScale());
+                    g.drawString(this.font, p.label(), -lw / 2, -this.font.lineHeight / 2, lc, false);
+                    g.pose().popMatrix();
+                }
             }
 
             if (hovered) {

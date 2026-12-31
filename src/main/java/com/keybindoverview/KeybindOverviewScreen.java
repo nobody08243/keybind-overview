@@ -95,6 +95,8 @@ public class KeybindOverviewScreen extends Screen {
     private long lastModifierAt = 0;
 
     private String toastText = null;
+    private String footerErrorCode = null;
+    private long footerErrorStartMs = 0L;
     private int toastColor = TOAST_OK;
     private long toastUntil = 0;
     private long toastStartMs = 0;
@@ -214,6 +216,8 @@ public class KeybindOverviewScreen extends Screen {
 
     @Override
     protected void init() {
+        KeybindColors.setSaveSuccessCallback(this::clearCachedFooterError);
+        clearCachedFooterError();
         groups = KeybindGroups.collect(this.minecraft);
         String searchLang = this.minecraft != null ? this.minecraft.getLanguageManager().getSelected() : "";
         if (!searchLang.equals(searchCacheLang)) { searchCacheLang = searchLang; SearchUtil.invalidateCaches(); }
@@ -800,24 +804,41 @@ public class KeybindOverviewScreen extends Screen {
         List<UndoAction> bindings = batch.bindings();
         boolean vanillaTouched = false;
         boolean failed = false;
+        int undone = 0;
         // revert in reverse so overlapping changes unwind correctly
         for (int i = bindings.size() - 1; i >= 0; i--) {
             UndoAction act = bindings.get(i);
             try {
                 if (act.vanilla() != null) {
                     act.vanilla().setKey(InputConstants.getKey(act.oldVanillaKey()));
-                    if (!AmecsCompat.restoreBoundModifiers(act.vanilla(), act.oldAmecs())) failed = true;
+                    boolean modsOk = AmecsCompat.restoreBoundModifiers(act.vanilla(), act.oldAmecs());
                     vanillaTouched = true;
+                    undone++;
+                    if (!modsOk) failed = true;
                 } else if (act.malilib() != null) {
-                    String rawValue = act.oldMalilibStr();
-                    if (rawValue != null && !rawValue.isBlank() && !MalilibCompat.setHotkeyStringValue(act.malilib(), rawValue)) failed = true;
+                    String oldRaw = act.oldMalilibStr();
+                    String curRaw = MalilibCompat.getHotkeyStringValue(act.malilib());
+                    var action = KeybindSnapshots.undoMalilibAction(oldRaw, curRaw);
+                    boolean applied = false;
+                    if (action == KeybindSnapshots.RestoreAction.UNBIND) {
+                        applied = MalilibCompat.unbindLive(act.malilib());
+                    } else if (action != KeybindSnapshots.RestoreAction.SKIP && oldRaw != null) {
+                        applied = MalilibCompat.setHotkeyStringValue(act.malilib(), oldRaw);
+                    }
+                    int n = KeybindSnapshots.countUndoRestored(applied, action);
+                    undone += n;
+                    if (n == 0) failed = true;
                 }
             } catch (Throwable t) {
                 failed = true;
             }
         }
-        if (batch.catalog() != null && !batch.catalog().restore()) failed = true;
-        if (batch.rulesBefore() != null && !CoexistenceStore.restoreState(batch.rulesBefore())) failed = true;
+        if (batch.catalog() != null) {
+            if (batch.catalog().restore()) undone++; else failed = true;
+        }
+        if (batch.rulesBefore() != null) {
+            if (CoexistenceStore.restoreState(batch.rulesBefore())) undone++; else failed = true;
+        }
         if (vanillaTouched) {
             try {
                 KeyMapping.resetMapping();
@@ -829,10 +850,9 @@ public class KeybindOverviewScreen extends Screen {
         updateUndoButton();
         if (batch.catalog() != null || batch.rulesBefore() != null) refreshCoexistence();
         else refreshModel();
-        if (failed) fail("gui.keybindoverview.undo_failed");
-        else toast("gui.keybindoverview.undo_done", batch.size());
+        if (undone == 0) fail("gui.keybindoverview.undo_nothing");
+        else toast("gui.keybindoverview.undo_done", undone);
     }
-
     private boolean matchesFind(KeybindGroups.BindEntry e) {
         if (findKeys == null || findKeys.isEmpty()) return true;
         List<String> keys = e.keySet();
@@ -1081,7 +1101,7 @@ public class KeybindOverviewScreen extends Screen {
         if (!res.ok()) {
             fail("gui.keybindoverview.import_failed." + res.errorCode());
         } else {
-            toast("gui.keybindoverview.preset_loaded", name, res.applied(),
+            toast("gui.keybindoverview.preset_loaded", ToastFormats.shortPresetName(name), res.applied(),
                     res.skipped(), res.missing(), res.failed());
         }
         return res;
@@ -1781,6 +1801,11 @@ public class KeybindOverviewScreen extends Screen {
         Ui.accentRule(g, this.width / 2, Ui.S8 + this.font.lineHeight + 2, Anim.alpha(Ui.ACCENT, v));
     }
 
+    private void clearCachedFooterError() {
+        footerErrorCode = null;
+        footerErrorStartMs = 0L;
+    }
+
     private void renderFooter(GuiGraphics g) {
         int leftX = Ui.wideX(this.width);
         int hintW = hintButton != null ? hintButton.getWidth() : 64;
@@ -1795,10 +1820,16 @@ public class KeybindOverviewScreen extends Screen {
         if (finding) {
             g.drawString(this.font, clip(this.font, ModLanguage.get("gui.keybindoverview.find_active"), maxW),
                     leftX, y, 0xFFFFFFA0, false);
-        } else if (KeybindColors.lastErrorCode() != null) {
-            g.drawString(this.font, clip(this.font,
-                    ModLanguage.get("gui.keybindoverview.config_error." + KeybindColors.lastErrorCode()), maxW),
-                    leftX, y, Ui.WARN, false);
+        } else {
+            String errCode = KeybindColors.lastErrorCode();
+            if (errCode != null) {
+                if (!errCode.equals(footerErrorCode)) { footerErrorCode = errCode; footerErrorStartMs = now; }
+                g.drawString(this.font, clip(this.font,
+                        ModLanguage.get("gui.keybindoverview.config_error." + footerErrorCode), maxW),
+                        leftX, y, Ui.WARN, false);
+            } else if (footerErrorCode != null) {
+                clearCachedFooterError();
+            }
         }
     }
     private void renderCaptureOverlay(GuiGraphics g) {

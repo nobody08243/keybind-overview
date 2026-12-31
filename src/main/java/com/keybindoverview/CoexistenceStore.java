@@ -49,7 +49,7 @@ public final class CoexistenceStore {
         if (!Files.isRegularFile(file)) return;
         try {
             CoexistenceRules.ParseResult parsed = CoexistenceRules.readUser(
-                    Files.readString(file), builtIns, false);
+                    JsonFileLimits.readJsonWithLimit(file, JsonFileLimits.DEFAULT_MAX_BYTES), builtIns, false);
             state = parsed.state();
             if (!parsed.warnings().isEmpty()) {
                 lastError = "type";
@@ -201,7 +201,7 @@ public final class CoexistenceStore {
         }
         try {
             CoexistenceRules.ParseResult parsed = CoexistenceRules.readUser(
-                    Files.readString(source), state.builtIns(), true);
+                    JsonFileLimits.readJsonWithLimit(source, JsonFileLimits.IMPORT_MAX_BYTES), state.builtIns(), true);
             CoexistenceRules.State before = state;
             state = parsed.state();
             if (save()) return true;

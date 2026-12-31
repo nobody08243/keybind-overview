@@ -78,7 +78,7 @@ public final class CoexistenceCatalogRepository {
                     try {
                         if (!CoexistenceCatalogs.isSizeAllowed(Files.size(file))) throw new CoexistenceCatalogs.SchemaException("Catalog file exceeds 8 MB size limit");
             CoexistenceCatalogs.Catalog catalog = CoexistenceCatalogs.parse(
-                                Files.readString(file, StandardCharsets.UTF_8));
+                                JsonFileLimits.readJsonWithLimit(file, JsonFileLimits.DEFAULT_MAX_BYTES));
                         CoexistenceCatalogs.View old = byId.putIfAbsent(catalog.id(),
                                 new CoexistenceCatalogs.View(catalog, file, false, false, null));
                         if (old != null && old.builtIn() && old.file() == null) {
@@ -119,7 +119,7 @@ public final class CoexistenceCatalogRepository {
             throw new CoexistenceCatalogs.SchemaException("Not a legacy catalog file");
         }
         String fallback = view.file().getFileName().toString().replaceFirst("\\.json$", "");
-        return CoexistenceCatalogs.legacyTemplate(Files.readString(view.file(), StandardCharsets.UTF_8), fallback);
+        return CoexistenceCatalogs.legacyTemplate(JsonFileLimits.readJsonWithLimit(view.file(), JsonFileLimits.DEFAULT_MAX_BYTES), fallback);
     }
 
     public synchronized CoexistenceCatalogs.View find(String id) {
@@ -168,6 +168,28 @@ public final class CoexistenceCatalogRepository {
         }
     }
 
+    /**
+     * File-level archive for broken catalog rows whose catalog() object failed to parse.
+     * Moves the .json into the exact same backupDir() as normal archive() (never deletes content).
+     */
+    public synchronized Path archiveBrokenFile(Path sourceFile) {
+        clearError();
+        if (sourceFile == null || !Files.isRegularFile(sourceFile)) {
+            error("missing", "No personal file for broken catalog row");
+            return null;
+        }
+        try {
+            Files.createDirectories(backupDir());
+            Path target = unique(backupDir(), sourceFile.getFileName().toString());
+            Files.move(sourceFile, target);
+            suppressDefaultCatalog = true;
+            load();
+            return target;
+        } catch (Exception e) {
+            error("io", sourceFile.getFileName() + ": " + e.getMessage());
+            return null;
+        }
+    }
     public synchronized Path export(String id) {
         clearError();
         CoexistenceCatalogs.View current = find(id);
@@ -192,7 +214,7 @@ public final class CoexistenceCatalogRepository {
         try {
             if (source == null || !Files.isRegularFile(source)) return error("missing", source == null ? "" : String.valueOf(source.getFileName()));
             if (!CoexistenceCatalogs.isSizeAllowed(Files.size(source))) { lastError = "parse"; lastErrorDetail = String.valueOf(source.getFileName()); return false; } CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
-                    Files.readString(source, StandardCharsets.UTF_8));
+                    JsonFileLimits.readJsonWithLimit(source, JsonFileLimits.IMPORT_MAX_BYTES));
             CoexistenceCatalogs.View current = find(imported.id());
             if (current != null && !overwrite) {
                 Path existing = current.file() != null ? current.file()
@@ -263,11 +285,17 @@ public final class CoexistenceCatalogRepository {
     }
 
     private Path unique(Path dir, String fileName) {
-        String suffix = "-" + STAMP.format(LocalDateTime.now());
-        Path out = dir.resolve(fileName.replaceFirst("\\.json$", suffix + ".json"));
+        return unique(dir, fileName, "-" + STAMP.format(LocalDateTime.now()));
+    }
+
+    Path unique(Path dir, String fileName, String suffix) {
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : ".json";
+        Path out = dir.resolve(stem + suffix + ext);
         int n = 1;
         while (Files.exists(out)) {
-            out = dir.resolve(fileName.replaceFirst("\\.json$", suffix + "-" + n++ + ".json"));
+            out = dir.resolve(stem + suffix + "-" + n++ + ext);
         }
         return out;
     }

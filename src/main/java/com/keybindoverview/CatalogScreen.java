@@ -181,24 +181,44 @@ public final class CatalogScreen extends Screen {
 
     private void archiveSelected() {
         CoexistenceCatalogs.View view = selected();
-        if (view == null || view.file() == null) return;
-        boolean restore = view.builtIn();
+        if (view == null) { sayError(); return; }
+        if (view.file() == null) {
+            say(ModLanguage.get("gui.keybindoverview.catalog_error",
+                    ModLanguage.get("gui.keybindoverview.coexistence_error.missing"), "-"), Ui.FAIL);
+            return;
+        }
+        final boolean broken = view.catalog() == null;
+        boolean restore = view.builtIn() && !broken;
+        String label = broken ? null : CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(),
+                ModLanguage.get("gui.keybindoverview.default_catalog_name"));
+        final String nameArg = ToastFormats.safeArchiveLabel(broken, label, view.file());
         minecraft.setScreen(new ConfirmScreen(this, ModLanguage.text("gui.keybindoverview.confirm_title"),
                 ModLanguage.text(restore ? "gui.keybindoverview.catalog_confirm_restore"
-                        : "gui.keybindoverview.catalog_confirm_delete", CoexistenceCatalogs.displayLabel(view.catalog(), CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(), ModLanguage.get("gui.keybindoverview.default_catalog_name")), ModLanguage.get("gui.keybindoverview.default_catalog_name"))),
+                        : "gui.keybindoverview.catalog_confirm_delete", nameArg),
                 ModLanguage.text(restore ? "gui.keybindoverview.catalog_restore" : "gui.keybindoverview.catalog_delete"),
                 ModLanguage.text("gui.keybindoverview.cancel"), () -> {
             minecraft.setScreen(this);
+            if (broken) {
+                java.nio.file.Path moved = CoexistenceCatalogStore.archiveBrokenFile(view.file());
+                if (moved != null) {
+                    parent.refreshCatalogs();
+                    views = CoexistenceCatalogStore.views();
+                    if (selected >= views.size()) selected = Math.max(0, views.size() - 1);
+                    say(ModLanguage.text("gui.keybindoverview.catalog_archived", nameArg).getString(), Ui.OK);
+                    rebuild();
+                } else {
+                    sayError();
+                }
+                return;
+            }
             if (CoexistenceCatalogStore.archive(view.catalog().id())) {
                 parent.refreshCatalogs();
-                String nameArg = view.catalog() != null ? CoexistenceCatalogs.displayLabel(view.catalog(), CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(), ModLanguage.get("gui.keybindoverview.default_catalog_name")), ModLanguage.get("gui.keybindoverview.default_catalog_name")) : CatalogErrorText.fileNameOf(view.error());
                 say(ModLanguage.text(restore ? "gui.keybindoverview.catalog_restored"
                         : "gui.keybindoverview.catalog_archived", nameArg).getString(), Ui.OK);
                 rebuild();
             } else sayError();
         }, true));
     }
-
     void say(String text, int color) {
         message = text;
         messageColor = color;

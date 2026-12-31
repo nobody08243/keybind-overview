@@ -163,10 +163,10 @@ public class ProfileScreen extends Screen {
                         say(ModLanguage.get("gui.keybindoverview.import_failed." + res.errorCode()), 0xFFFF7777);
                     } else if (res.applied() == 0 || res.failed() > 0 || res.skipped() > 0
                             || res.missing() > 0 || res.backup() == null) {
-                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", name,
+                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", ToastFormats.shortPresetName(name),
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFFFD97A);
                     } else {
-                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", name,
+                        say(ModLanguage.get("gui.keybindoverview.preset_loaded_here", ToastFormats.shortPresetName(name),
                                 res.applied(), res.skipped(), res.missing(), res.failed()), 0xFFA0E8A0);
                     }
                 }, true));

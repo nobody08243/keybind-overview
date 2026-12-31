@@ -259,8 +259,27 @@ public final class KeybindSnapshots {
 
     private record Op(String id, boolean unbound, String primary, String raw) {}
 
+    /** True when a stored malilib storage value represents an unbound key. */
+    public static boolean isUnboundRaw(String raw) {
+        return raw == null || raw.isBlank() || "key.keyboard.none".equalsIgnoreCase(raw)
+                || "unknown".equalsIgnoreCase(raw) || "none".equalsIgnoreCase(raw);
+    }
+
+    /**
+     * Pure Undo decision (1.6.12 #3): restoring a snapshot taken while unbound must run UNBIND
+     * (never SKIP just because raw is empty). Uses the same restoreAction() rules as presets.
+     */
+    public static RestoreAction undoMalilibAction(String oldRaw, String currentRaw) {
+        boolean targetUnbound = isUnboundRaw(oldRaw);
+        return restoreAction(targetUnbound, null, oldRaw, false, true);
+    }
+
+    /** Only successful non-SKIP restore/unbind operations count towards Undid N. */
+    public static int countUndoRestored(boolean applied, RestoreAction action) {
+        return applied && action != null && action != RestoreAction.SKIP ? 1 : 0;
+    }
     private static JsonObject parse(Path file) throws IOException {
-        JsonElement el = JsonParser.parseString(Files.readString(file));
+        JsonElement el = JsonParser.parseString(JsonFileLimits.readJsonWithLimit(file, JsonFileLimits.DEFAULT_MAX_BYTES));
         if (!el.isJsonObject()) throw new IOException("root is not an object");
         return el.getAsJsonObject();
     }

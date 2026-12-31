@@ -241,5 +241,43 @@ public final class KeybindLayout {
         };
     }
 
+    /** Target label rectangle for a mouse side-button label, plus font scale (always <= 1.0). */
+    public record SideLabelBox(int x, int y, int w, int h, float textScale) {
+        public float centerX() { return x + w / 2f; }
+        public float centerY() { return y + h / 2f; }
+        public boolean inside(int rx, int ry, int rw, int rh) {
+            return x >= rx && y >= ry && x + w <= rx + rw && y + h <= ry + rh;
+        }
+    }
+
+    /**
+     * Pure geometry for M5 (index 0, upper) and M4 (index 1, lower) labels given the mouse outer rect.
+     * Both boxes lie 100% inside the outer silhouette rectangle, never overlap each other, and are
+     * centered on their target rectangles at normal keycap font size whenever the box is wide enough.
+     */
+    public static SideLabelBox[] sideLabelBoxes(int x, int y, int w, int h, float labelWidth) {
+        if (w < 4 || h < 8) return new SideLabelBox[]{ new SideLabelBox(x, y, Math.max(1, w), Math.max(1, h), 0.5f), new SideLabelBox(x, y, Math.max(1, w), Math.max(1, h), 0.5f) };
+        int bw = Math.max(8, Math.min(w - 2, Math.round(w * 0.32f)));
+        int bh = Math.max(8, Math.min((h - 3) / 2, Math.round(h * 0.14f)));
+        int bx = x + Math.max(1, Math.round(w * 0.05f));
+        if (bx + bw > x + w - 1) bx = x + w - 1 - bw;
+        int y5 = y + Math.round(h * 0.43f);
+        int y4 = y + Math.round(h * 0.61f);
+        if (y5 < y + 1) y5 = y + 1;
+        if (y5 + bh > y + h - 1) y5 = y + h - 1 - bh;
+        if (y4 + bh > y + h - 1) y4 = y + h - 1 - bh;
+        if (y5 + bh > y4) y5 = Math.max(y + 1, y4 - bh);
+        if (y5 < y) y5 = y;
+        float safeW = Math.max(1f, labelWidth);
+        float scale = Math.min(1.0f, (bw - 2f) / safeW);
+        if (scale < 0.25f) scale = 0.25f;
+        while (safeW * scale > bw && scale > 0.2f) scale -= 0.01f;
+        return new SideLabelBox[]{ new SideLabelBox(bx, y5, bw, bh, scale), new SideLabelBox(bx, y4, bw, bh, scale) };
+    }
+
+    public static SideLabelBox sideLabelBox(String saveKey, int x, int y, int w, int h, float labelWidth) {
+        SideLabelBox[] boxes = sideLabelBoxes(x, y, w, h, labelWidth);
+        return "key.mouse.4".equals(saveKey) ? boxes[1] : boxes[0];
+    }
     private KeybindLayout() {}
 }

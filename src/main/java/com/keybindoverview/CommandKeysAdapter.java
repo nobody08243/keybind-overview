@@ -38,7 +38,7 @@ public final class CommandKeysAdapter {
         try {
             Path file = FabricLoader.getInstance().getConfigDir().resolve("commandkeys.json");
             if (!Files.isRegularFile(file)) return null;
-            JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(JsonFileLimits.readJsonWithLimit(file, JsonFileLimits.DEFAULT_MAX_BYTES)).getAsJsonObject();
 
             JsonArray profileArr = root.getAsJsonArray("profiles");
             if (profileArr == null) return null;

@@ -136,6 +136,7 @@ class Fix1611LogicTest {
         Map<String, Integer> m2 = KeybindColors.assignColorsPure(palette, rev);
         assertEquals(m1, m2, "order independent");
         assertEquals(12, new HashSet<>(m1.values()).size(), "12 groups on 20-color palette get 12 distinct colors");
+        KeybindColors.resetStickyGroupColors();
         KeybindColors.assignGroupColors(keys);
         Set<Integer> colors = new HashSet<>();
         for (String k : keys) colors.add(KeybindColors.colorFor(k, 0));

@@ -90,6 +90,9 @@ public final class CoexistenceCatalogStore {
 
     private static boolean sessionDefaultArchived = false;
 
+    public static Path archiveBrokenFile(Path sourceFile) { return repo().archiveBrokenFile(sourceFile); }
+    public static Path backupDir() { return repo().backupDir(); }
+
     public static boolean archive(String id) {
         boolean ok = repo().archive(id);
         if (ok && QUICK_CATALOG_ID.equals(id)) { sessionDefaultArchived = true; repo().setSuppressDefaultCatalog(true); }
