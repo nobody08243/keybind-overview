@@ -32,6 +32,7 @@ public final class KeybindConfigParser {
     public static Parsed parse(String raw) {
         JsonObject root;
         try {
+            JsonFileLimits.checkNestingDepth(raw, JsonFileLimits.MAX_NESTING_DEPTH);
             root = JsonParser.parseString(raw).getAsJsonObject();
         } catch (Throwable t) {
             JsonObject salvCo = salvageObjectField(raw, "colorOverrides");
@@ -47,7 +48,12 @@ public final class KeybindConfigParser {
             if (cb != null) recovered.addProperty("colorblind", cb);
             if (dpi != null) recovered.addProperty("dpiButton", dpi);
             if (!bad.isEmpty()) bad.add("json"); else bad.add("json");
-            return new Parsed(recovered, true, t.getClass().getSimpleName(),
+            Boolean sd = salvageBoolean(raw, "suppressedDefaultCatalog");
+            if (sd != null) recovered.addProperty("suppressedDefaultCatalog", sd);
+            String failDetail = t instanceof JsonFileLimits.DepthLimitException
+                    ? "exceeds depth limit"
+                    : ("malformed JSON (" + t.getClass().getSimpleName() + ")");
+            return new Parsed(recovered, true, failDetail,
                     dpi != null, dpi != null && dpi, cb != null, cb != null && cb,
                     salvCo != null, colors, salvGo != null, groups, List.copyOf(bad));
         }
@@ -261,5 +267,242 @@ public final class KeybindConfigParser {
             } catch (Throwable t) { bad.add("groupOverrides." + e.getKey()); }
         }
         return Map.copyOf(groups);
+    }
+
+    /** Streaming byte comparison so large backups never load whole files into memory. */
+    private static boolean sameFileBytes(java.nio.file.Path a, java.nio.file.Path b) {
+        try {
+            if (java.nio.file.Files.size(a) != java.nio.file.Files.size(b)) return false;
+            try (java.io.InputStream ia = java.nio.file.Files.newInputStream(a);
+                 java.io.InputStream ib = java.nio.file.Files.newInputStream(b)) {
+                byte[] ba = new byte[16384];
+                byte[] bb = new byte[16384];
+                int ra;
+                while ((ra = ia.read(ba)) != -1) {
+                    int off = 0;
+                    while (off < ra) {
+                        int rb = ib.read(bb, off, ra - off);
+                        if (rb < 0) return false;
+                        off += rb;
+                    }
+                    for (int i = 0; i < ra; i++) if (ba[i] != bb[i]) return false;
+                }
+                return ib.read() == -1;
+            }
+        } catch (Throwable t) { return false; }
+    }
+
+    /**
+     * Copies original config bytes via stream to a deduplicated .bad-yyyyMMdd-HHmmss file
+     * before any overwrite. Never reads whole file into memory (safe for oversized files).
+     */
+    public static java.nio.file.Path backupConfigBytes(java.nio.file.Path f) {
+        try {
+            if (f == null || !java.nio.file.Files.isRegularFile(f)) return null;
+            java.nio.file.Path dir = f.getParent();
+            String base = f.getFileName().toString() + ".bad";
+            if (dir != null && java.nio.file.Files.isDirectory(dir)) {
+                try (var stream = java.nio.file.Files.list(dir)) {
+                    java.util.List<java.nio.file.Path> existing = stream
+                            .filter(p -> java.nio.file.Files.isRegularFile(p))
+                            .filter(p -> p.getFileName().toString().startsWith(base))
+                            .sorted().toList();
+                    for (java.nio.file.Path cand : existing) {
+                        if (sameFileBytes(cand, f)) return null;
+                    }
+                }
+            }
+            String stamp = java.time.LocalDateTime.now()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+            java.nio.file.Path parentDir = dir != null ? dir : java.nio.file.Path.of("");
+            java.nio.file.Path target = parentDir.resolve(base + "-" + stamp);
+            int n = 1;
+            while (java.nio.file.Files.exists(target)) {
+                target = target.resolveSibling(base + "-" + stamp + "-" + (n++));
+            }
+            java.nio.file.Files.copy(f, target);
+            return target;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean isAsciiWs(byte b) {
+        return b == ' ' || b == '\t' || b == '\n' || b == '\r';
+    }
+
+    /** Scans file as a bounded stream for a named top-level field's JSON block (max 4 MB block). */
+    public static String extractFieldBlock(java.nio.file.Path file, String fieldName) {
+        if (file == null || fieldName == null || !java.nio.file.Files.isRegularFile(file)) return null;
+        byte[] tok = ("\"" + fieldName + "\"").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] carry = new byte[256];
+        int carryLen = 0;
+        try (java.io.InputStream in = new java.io.BufferedInputStream(java.nio.file.Files.newInputStream(file))) {
+            long scanned = 0;
+            byte[] buf = new byte[65536];
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                scanned += read;
+                if (scanned > 128L * 1024 * 1024) return null;
+                byte[] data = new byte[carryLen + read];
+                System.arraycopy(carry, 0, data, 0, carryLen);
+                System.arraycopy(buf, 0, data, carryLen, read);
+                for (int i = 0; i + tok.length <= data.length; i++) {
+                    boolean match = true;
+                    for (int j = 0; j < tok.length; j++) {
+                        if (data[i + j] != tok[j]) { match = false; break; }
+                    }
+                    if (!match) continue;
+                    int p = i + tok.length;
+                    while (p < data.length && isAsciiWs(data[p])) p++;
+                    if (p >= data.length || data[p] != ':') continue;
+                    p++;
+                    while (p < data.length && isAsciiWs(data[p])) p++;
+                    if (p < data.length && (data[p] == '{' || data[p] == '[')) {
+                        return readBalancedBlock(in, data, p);
+                    }
+                }
+                int keep = Math.min(data.length, carry.length);
+                System.arraycopy(data, data.length - keep, carry, 0, keep);
+                carryLen = keep;
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    private static String readBalancedBlock(java.io.InputStream in, byte[] data, int startIdx) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        int depth = 0;
+        boolean inStr = false;
+        boolean esc = false;
+        byte[] chunk = new byte[8192];
+        int cur = startIdx;
+        int curLen = data.length;
+        boolean usingCarry = true;
+        while (true) {
+            int lim = usingCarry ? curLen : chunk.length;
+            byte[] src = usingCarry ? data : chunk;
+            if (!usingCarry) {
+                int n = in.read(chunk);
+                if (n < 0) return null;
+                lim = n;
+            }
+            int begin = usingCarry ? cur : 0;
+            for (int i = begin; i < lim; i++) {
+                byte b = src[i];
+                out.write(b);
+                if (out.size() > 4 * 1024 * 1024) return null;
+                if (inStr) {
+                    if (esc) esc = false;
+                    else if (b == '\\') esc = true;
+                    else if (b == '"') inStr = false;
+                } else {
+                    if (b == '"') inStr = true;
+                    else if (b == '{' || b == '[') depth++;
+                    else if (b == '}' || b == ']') {
+                        depth--;
+                        if (depth == 0) return out.toString(java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                }
+            }
+            usingCarry = false;
+        }
+    }
+
+    /** Bounded stream search for a simple top-level boolean literal, safe on oversized files. */
+    public static Boolean salvageBooleanFromFile(java.nio.file.Path file, String fieldName) {
+        try {
+            java.util.regex.Pattern pat = java.util.regex.Pattern.compile(
+                    "\"" + java.util.regex.Pattern.quote(fieldName) + "\"\\s*:\\s*(true|false)");
+            byte[] carry = new byte[64];
+            int carryLen = 0;
+            try (java.io.InputStream in = new java.io.BufferedInputStream(java.nio.file.Files.newInputStream(file))) {
+                byte[] buf = new byte[65536];
+                int read;
+                long scanned = 0;
+                while ((read = in.read(buf)) != -1 && scanned < 32L * 1024 * 1024) {
+                    scanned += read;
+                    byte[] data = new byte[carryLen + read];
+                    System.arraycopy(carry, 0, data, 0, carryLen);
+                    System.arraycopy(buf, 0, data, carryLen, read);
+                    var m = pat.matcher(new String(data, 0, data.length, java.nio.charset.StandardCharsets.ISO_8859_1));
+                    if (m.find()) return Boolean.valueOf(m.group(1));
+                    int keep = Math.min(data.length, carry.length);
+                    System.arraycopy(data, data.length - keep, carry, 0, keep);
+                    carryLen = keep;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    public static java.util.Map<String, Integer> salvageColorsFromFile(java.nio.file.Path file) {
+        try {
+            String block = extractFieldBlock(file, "colorOverrides");
+            if (block == null) return java.util.Map.of();
+            com.google.gson.JsonElement el = com.google.gson.JsonParser.parseString(block);
+            if (!el.isJsonObject()) return java.util.Map.of();
+            return readColors(el.getAsJsonObject(), new ArrayList<>());
+        } catch (Throwable t) { return java.util.Map.of(); }
+    }
+
+    public static java.util.Map<String, String> salvageGroupsFromFile(java.nio.file.Path file) {
+        try {
+            String block = extractFieldBlock(file, "groupOverrides");
+            if (block == null) return java.util.Map.of();
+            com.google.gson.JsonElement el = com.google.gson.JsonParser.parseString(block);
+            if (!el.isJsonObject()) return java.util.Map.of();
+            return readGroups(el.getAsJsonObject(), new ArrayList<>());
+        } catch (Throwable t) { return java.util.Map.of(); }
+    }
+
+    private static boolean rawBlockHasContent(java.nio.file.Path file, String fieldName) {
+        String block = extractFieldBlock(file, fieldName);
+        if (block == null || block.length() < 2) return false;
+        String inner = block.substring(1, block.length() - 1).trim();
+        return !inner.isEmpty();
+    }
+
+    /**
+     * Builds config JSON for writing. Always writes colorOverrides/groupOverrides objects
+     * (empty {} included) so deliberate deletions stick. When salvageFailedLoad is true,
+     * pulls non-empty override blocks from the unparsed original file instead of wiping them,
+     * and returns null (refuse to overwrite) if non-empty raw blocks cannot be recovered.
+     */
+    public static String buildConfigJson(JsonObject baseDoc, boolean dpiButton, boolean colorblind,
+                                         boolean suppressedDefaultCatalog,
+                                         java.util.Map<String, Integer> colorMap,
+                                         java.util.Map<String, String> groupMap,
+                                         boolean salvageFailedLoad,
+                                         java.nio.file.Path diskFile) {
+        JsonObject root = baseDoc != null ? baseDoc.deepCopy() : new JsonObject();
+        JsonObject colors = new JsonObject();
+        for (var e : colorMap.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null) colors.addProperty(e.getKey(), String.format("%06x", e.getValue()));
+        }
+        JsonObject groups = new JsonObject();
+        for (var e : groupMap.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null) groups.addProperty(e.getKey(), e.getValue());
+        }
+        if (salvageFailedLoad && diskFile != null && java.nio.file.Files.isRegularFile(diskFile)) {
+            if (colors.size() == 0) {
+                java.util.Map<String, Integer> salvC = salvageColorsFromFile(diskFile);
+                for (var e : salvC.entrySet()) colors.addProperty(e.getKey(), String.format("%06x", e.getValue()));
+                if (colors.size() == 0 && rawBlockHasContent(diskFile, "colorOverrides")) return null;
+            }
+            if (groups.size() == 0) {
+                java.util.Map<String, String> salvG = salvageGroupsFromFile(diskFile);
+                for (var e : salvG.entrySet()) groups.addProperty(e.getKey(), e.getValue());
+                if (groups.size() == 0 && rawBlockHasContent(diskFile, "groupOverrides")) return null;
+            }
+        }
+        root.addProperty("schemaVersion", 2);
+        root.addProperty("dpiButton", dpiButton);
+        root.addProperty("colorblind", colorblind);
+        root.remove("animMode");
+        root.addProperty("suppressedDefaultCatalog", suppressedDefaultCatalog);
+        root.add("colorOverrides", colors);
+        root.add("groupOverrides", groups);
+        return root.toString();
     }
 }

@@ -39,6 +39,7 @@ public final class CatalogGroupScreen extends Screen {
     private final boolean quickMode;
     private final String id;
     private final String initialRuleId;
+    private final boolean editingExistingGroup;
     private final Anim.Transition transition = new Anim.Transition(180, 100);
 
     private final LinkedHashMap<String, CoexistenceCatalogs.FunctionRef> selectedMap = new LinkedHashMap<>();
@@ -96,6 +97,7 @@ public final class CatalogGroupScreen extends Screen {
         this.onQuickSaved = null;
         this.quickMode = false;
         this.initialRuleId = initialRuleId;
+        this.editingExistingGroup = group != null;
         this.id = group == null ? "group-" + Long.toString(System.currentTimeMillis(), 36) : group.id();
         this.nameValue = group == null ? "" : group.name();
         this.descriptionValue = group == null ? "" : group.description();
@@ -121,6 +123,7 @@ public final class CatalogGroupScreen extends Screen {
         this.onQuickSaved = onSaved;
         this.quickMode = true;
         this.initialRuleId = initialRuleId;
+        this.editingExistingGroup = false;
         this.id = "group-" + Long.toString(System.currentTimeMillis(), 36);
         this.nameValue = "";
         this.descriptionValue = "";
@@ -132,7 +135,7 @@ public final class CatalogGroupScreen extends Screen {
         loadChoices();
         if (!initializedFocus) {
             initializedFocus = true;
-            if (initialRuleId != null && !initialRuleId.isBlank()) {
+            if (!editingExistingGroup && initialRuleId != null && !initialRuleId.isBlank()) {
                 for (Choice c : allChoices) {
                     if (initialRuleId.equals(c.entry().ruleId())) {
                         selectedMap.put(c.key(), c.ref());

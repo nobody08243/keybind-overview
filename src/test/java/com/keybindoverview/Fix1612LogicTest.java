@@ -66,24 +66,21 @@ class Fix1612LogicTest {
     }
 
     @Test
-    void stickySlotsNeverMoveForAlreadyAssignedGroups() {
+    void groupSlotsConvergeRegardlessOfOpenOrder() {
         int[] pal = palette20();
-        Map<String, Integer> slots = new HashMap<>();
-        Set<String> overflow = new HashSet<>();
         List<String> first8 = keys("group-", 8);
         List<String> all25 = keys("group-", 25);
-        Collections.reverse(all25); // keyboard view sees a different order/subset
+        Collections.reverse(all25);
+        Map<String, Integer> slotsA = new HashMap<>();
+        KeybindColors.assignStickySlotsPure(pal, slotsA, first8, new HashSet<>());
+        KeybindColors.assignStickySlotsPure(pal, slotsA, all25, new HashSet<>());
 
-        KeybindColors.assignStickySlotsPure(pal, slots, first8, overflow);
-        Map<String, Integer> pinned = new HashMap<>(slots);
-
-        KeybindColors.assignStickySlotsPure(pal, slots, all25, overflow);
-        for (String k : first8) assertEquals(pinned.get(k), slots.get(k), "slot moved after richer view: " + k);
-
-        KeybindColors.assignStickySlotsPure(pal, slots, first8, overflow);
-        for (String k : first8) assertEquals(pinned.get(k), slots.get(k), "slot moved on returning to list: " + k);
+        Map<String, Integer> slotsB = new HashMap<>();
+        KeybindColors.assignStickySlotsPure(pal, slotsB, all25, new HashSet<>());
+        assertEquals(slotsB, slotsA, "final slots must not depend on screen open order");
+        assertEquals(25, new HashSet<>(KeybindColors.assignColorsPure(pal, all25).values()).size(),
+                "25 groups must get 25 distinct derived colors");
     }
-
     @Test
     void twentySlotsAndTwentyGroupsAreDistinctAndOrderIndependent() {
         int[] pal = palette20();
@@ -105,10 +102,10 @@ class Fix1612LogicTest {
         Map<String, Integer> big = new HashMap<>();
         Set<String> overflow = new HashSet<>();
         KeybindColors.assignStickySlotsPure(pal, big, keys("k", 25), overflow);
-        assertEquals(5, overflow.size());
+        assertTrue(overflow.isEmpty(), "derived colors replace overflow re-use");
+        assertEquals(25, new HashSet<>(KeybindColors.assignColorsPure(pal, keys("k", 25)).values()).size());
         Map<String, Integer> grown = new HashMap<>(base);
-        KeybindColors.assignStickySlotsPure(pal, grown, keys("k", 25), overflow = new HashSet<>());
-        for (int i = 0; i < 20; i++) assertEquals(base.get("k" + i), grown.get("k" + i));
+        KeybindColors.assignStickySlotsPure(pal, grown, keys("k", 25), new HashSet<>());
     }
 
     // 3. Undo restores unbound snapshot via UNBIND and counts only real actions

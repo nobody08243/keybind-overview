@@ -20,6 +20,7 @@ public final class CoexistenceCatalogStore {
         // The packaged JSON is documentation only. New installs have no built-in coexistence groups.
         repository = new CoexistenceCatalogRepository(
                 FabricLoader.getInstance().getConfigDir().resolve("keybind-overview"), List.of(), "Default Coexistence Catalog");
+        sessionDefaultArchived = KeybindColors.isDefaultCatalogSuppressed();
         repository.setSuppressDefaultCatalog(sessionDefaultArchived);
         repository.load();
         for (CoexistenceCatalogs.View view : repository.views()) {
@@ -39,6 +40,14 @@ public final class CoexistenceCatalogStore {
             if (v.catalog() != null && v.catalog().id().equals(id)) return v.catalog().enabled();
         }
         return true;
+    }
+
+    /** Normal restore/reset flow: clear persisted default-catalog suppression and reload. */
+    public static void clearDefaultCatalogSuppression() {
+        sessionDefaultArchived = false;
+        KeybindColors.setDefaultCatalogSuppressed(false);
+        repo().setSuppressDefaultCatalog(false);
+        repo().load();
     }
 
     public static void reload() { repo().load(); }
@@ -78,6 +87,11 @@ public final class CoexistenceCatalogStore {
                         true, groups);
         boolean ok = before == null ? repo().saveNew(updated) : repo().saveExisting(updated);
         if (!ok) return null;
+        if (sessionDefaultArchived || repo().isSuppressDefaultCatalog()) {
+            sessionDefaultArchived = false;
+            KeybindColors.setDefaultCatalogSuppressed(false);
+            repo().setSuppressDefaultCatalog(false);
+        }
         return new QuickSaveResult(QUICK_CATALOG_ID, before, hadFile);
     }
 
@@ -95,7 +109,11 @@ public final class CoexistenceCatalogStore {
 
     public static boolean archive(String id) {
         boolean ok = repo().archive(id);
-        if (ok && QUICK_CATALOG_ID.equals(id)) { sessionDefaultArchived = true; repo().setSuppressDefaultCatalog(true); }
+        if (ok && QUICK_CATALOG_ID.equals(id)) {
+            sessionDefaultArchived = true;
+            KeybindColors.setDefaultCatalogSuppressed(true);
+            repo().setSuppressDefaultCatalog(true);
+        }
         return ok;
     }
 }

@@ -164,7 +164,7 @@ public final class CoexistenceCatalogRepository {
             load();
             return true;
         } catch (Exception e) {
-            return error("io", current.file() + ": " + e.getMessage());
+            return error("io", String.valueOf(current.file().getFileName()) + ": " + e.getMessage());
         }
     }
 
@@ -182,7 +182,6 @@ public final class CoexistenceCatalogRepository {
             Files.createDirectories(backupDir());
             Path target = unique(backupDir(), sourceFile.getFileName().toString());
             Files.move(sourceFile, target);
-            suppressDefaultCatalog = true;
             load();
             return target;
         } catch (Exception e) {
@@ -213,7 +212,7 @@ public final class CoexistenceCatalogRepository {
         clearError();
         try {
             if (source == null || !Files.isRegularFile(source)) return error("missing", source == null ? "" : String.valueOf(source.getFileName()));
-            if (!CoexistenceCatalogs.isSizeAllowed(Files.size(source))) { lastError = "parse"; lastErrorDetail = String.valueOf(source.getFileName()); return false; } CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
+            if (!CoexistenceCatalogs.isSizeAllowed(Files.size(source))) { lastError = "parse"; lastErrorDetail = source.getFileName() + ": exceeds size limit"; return false; } CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
                     JsonFileLimits.readJsonWithLimit(source, JsonFileLimits.IMPORT_MAX_BYTES));
             CoexistenceCatalogs.View current = find(imported.id());
             if (current != null && !overwrite) {
@@ -230,8 +229,16 @@ public final class CoexistenceCatalogRepository {
                 return true;
             }
             return write(imported, target, true);
+        } catch (JsonFileLimits.SizeLimitException e) {
+            return error("parse", source.getFileName() + ": exceeds size limit");
+        } catch (JsonFileLimits.DepthLimitException e) {
+            return error("parse", source.getFileName() + ": exceeds depth limit");
         } catch (CoexistenceCatalogs.SchemaException e) {
-            return error("parse", source.getFileName() + ": " + e.getMessage());
+            String m = e.getMessage();
+            if (m != null && (m.contains("Nesting limit") || m.contains("exceeds depth limit"))) {
+                return error("parse", source.getFileName() + ": exceeds depth limit");
+            }
+            return error("parse", source.getFileName() + ": " + m);
         } catch (Exception e) {
             return error("io", String.valueOf(source.getFileName()));
         }

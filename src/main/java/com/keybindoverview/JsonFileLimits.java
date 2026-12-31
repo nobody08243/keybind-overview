@@ -21,13 +21,49 @@ public final class JsonFileLimits {
         return readJsonWithLimit(path, DEFAULT_MAX_BYTES);
     }
 
+    public static final int MAX_NESTING_DEPTH = 256;
+
+    /** Distinct type so callers can separate file-too-large rejections from malformed JSON. */
+    public static class SizeLimitException extends IllegalArgumentException {
+        public SizeLimitException(String message) { super(message); }
+    }
+
+    /** Distinct type for excessive nesting depth, separate from syntax errors. */
+    public static class DepthLimitException extends IllegalArgumentException {
+        public DepthLimitException(String message) { super(message); }
+    }
+
+    /** Rejects JSON nested deeper than maxDepth before Gson builds an unbounded tree. */
+    public static void checkNestingDepth(String raw, int maxDepth) {
+        if (raw == null) return;
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') inString = true;
+            else if (c == '{' || c == '[') {
+                depth++;
+                if (depth > maxDepth) throw new DepthLimitException("exceeds depth limit of " + maxDepth);
+            } else if (c == '}' || c == ']') {
+                if (depth > 0) depth--;
+            }
+        }
+    }
+
     public static String readJsonWithLimit(Path path, long maxBytes) throws IOException {
         if (path == null) throw new IllegalArgumentException("JSON path is null");
         if (maxBytes <= 0) throw new IllegalArgumentException("maxBytes must be positive: " + maxBytes);
         if (!Files.isRegularFile(path)) throw new java.io.FileNotFoundException(path.getFileName().toString());
         long size = Files.size(path);
         if (size > maxBytes) {
-            throw new IllegalArgumentException("JSON file too large: " + size + " > " + maxBytes + " bytes");
+            throw new SizeLimitException("exceeds size limit: " + size + " > " + maxBytes + " bytes");
         }
         try (InputStream in = Files.newInputStream(path)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(Math.max(64L, size), 65536L));
@@ -39,11 +75,13 @@ public final class JsonFileLimits {
                 if (n < 0) break;
                 total += n;
                 if (total > maxBytes) {
-                    throw new IllegalArgumentException("JSON file exceeds limit of " + maxBytes + " bytes");
+                    throw new SizeLimitException("exceeds size limit of " + maxBytes + " bytes");
                 }
                 out.write(buf, 0, n);
             }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            String text = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            checkNestingDepth(text, MAX_NESTING_DEPTH);
+            return text;
         }
     }
 }

@@ -70,21 +70,30 @@ class Fix1611LogicTest {
     }
 
     @Test
-    void wizardUpsertDedupesByMemberSetKeepingIdAndPosition() {
+    void wizardUpsertDedupesByNameKeepingIdAndPosition() {
         CoexistenceCatalogs.Group a = group("g1", "Same", "m1:k1", "m2:k2");
         CoexistenceCatalogs.Group b = group("g2", "Other", "m3:k3");
         CoexistenceCatalogs.Catalog cat = new CoexistenceCatalogs.Catalog("local-coexistence", "n", "", "", true, List.of(a, b));
         CoexistenceCatalogs.Group dup = group("g-new", "Same", "m2:k2", "m1:k1");
         CoexistenceCatalogs.Catalog once = CoexistenceGroupEdits.upsertGroup(cat, dup);
-        assertEquals(2, once.groups().size(), "no duplicate appended");
+        assertEquals(2, once.groups().size(), "same-name update appends no duplicate");
         assertEquals("g1", once.groups().get(0).id(), "existing id preserved");
         assertEquals("Same", once.groups().get(0).name(), "existing position preserved");
         CoexistenceCatalogs.Catalog twice = CoexistenceGroupEdits.upsertGroup(once, dup);
         assertEquals(2, twice.groups().size(), "saving twice still 2 groups");
-        CoexistenceCatalogs.Catalog diffMembers = CoexistenceGroupEdits.upsertGroup(twice, group("g3", "Same", "m9:k9"));
-        assertEquals(3, diffMembers.groups().size(), "same name but different members creates new group");
-    }
 
+        // Different name but identical member set must stay independent (Muse #6).
+        CoexistenceCatalogs.Group sameMembersOtherName = group("g3", "Different", "m1:k1", "m2:k2");
+        CoexistenceCatalogs.Catalog kept = CoexistenceGroupEdits.upsertGroup(twice, sameMembersOtherName);
+        assertEquals(3, kept.groups().size(), "different name + same members are not merged");
+
+        // Same name (case/trim-insensitive) with changed members updates in place.
+        CoexistenceCatalogs.Group changed = group("g-x", "  same ", "m9:k9");
+        CoexistenceCatalogs.Catalog updated = CoexistenceGroupEdits.upsertGroup(kept, changed);
+        assertEquals(3, updated.groups().size(), "same-name member change stays in place");
+        assertEquals("g1", updated.groups().get(0).id());
+        assertEquals(1, updated.groups().get(0).functions().size());
+    }
     @Test
     void defaultCatalogBoundariesAndArchiveSuppression() throws Exception {
         Path dir = Files.createTempDirectory("kbo-def-only-bad");

@@ -22,16 +22,20 @@ public final class CoexistenceGroupEdits {
                                                            CoexistenceCatalogs.Group group) {
         List<CoexistenceCatalogs.Group> groups = new ArrayList<>();
         int matchIndex = -1;
+        String targetName = group.name() == null ? "" : group.name().trim();
         for (int i = 0; i < catalog.groups().size(); i++) {
             CoexistenceCatalogs.Group existing = catalog.groups().get(i);
-            if (existing.id().equals(group.id()) || sameMembers(existing, group)) { matchIndex = i; break; }
+            boolean sameId = existing.id() != null && existing.id().equals(group.id());
+            boolean sameName = !targetName.isEmpty() && existing.name() != null
+                    && existing.name().trim().equalsIgnoreCase(targetName);
+            if (sameId || sameName) { matchIndex = i; break; }
         }
         if (matchIndex >= 0) {
             for (int i = 0; i < catalog.groups().size(); i++) {
                 CoexistenceCatalogs.Group e = catalog.groups().get(i);
                 if (i == matchIndex) {
                     groups.add(new CoexistenceCatalogs.Group(e.id(), group.name(), group.description(), group.functions()));
-                } else if (!sameMembers(e, group)) {
+                } else {
                     groups.add(e);
                 }
             }

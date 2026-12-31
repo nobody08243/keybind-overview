@@ -56,14 +56,18 @@ public final class CatalogImportScreen extends Screen {
         if (code == null || !java.util.Set.of("parse", "type", "version", "io", "missing", "conflict", "invalid", "schema", "not_found", "path").contains(code)) code = "parse";
         String detail = CoexistenceCatalogStore.lastErrorDetail();
         String fn = detail == null || detail.isBlank() ? "" : CatalogErrorText.fileNameOf(detail);
-        return ModLanguage.get("gui.keybindoverview.catalog_error",
-                ModLanguage.get("gui.keybindoverview.coexistence_error." + code), fn);
+        String reasonKey = "gui.keybindoverview.coexistence_error." + code;
+        if ("parse".equals(code) && detail != null) {
+            if (detail.contains("exceeds size limit")) reasonKey = "gui.keybindoverview.coexistence_error.too_large";
+            else if (detail.contains("exceeds depth limit")) reasonKey = "gui.keybindoverview.coexistence_error.too_deep";
+        }
+        return ModLanguage.get("gui.keybindoverview.catalog_error", ModLanguage.get(reasonKey), fn);
     }
 
     private void tryImport() {
         final Path source;
         try { source = Path.of(pathBox.getValue().trim()); }
-        catch (Exception e) { System.err.println("[KeybindOverview] invalid import path: " + e); error = ModLanguage.get("gui.keybindoverview.coexistence_error.path"); return; }
+        catch (Exception e) { System.err.println("[KeybindOverview] invalid import path (" + e.getClass().getSimpleName() + ")"); error = ModLanguage.get("gui.keybindoverview.coexistence_error.path"); return; }
         if (CoexistenceCatalogStore.importFile(source, false)) {
             success(source);
             return;
@@ -83,7 +87,7 @@ public final class CatalogImportScreen extends Screen {
 
     private void success(Path source) {
         parent.refreshAfterEdit();
-        org.slf4j.LoggerFactory.getLogger("keybindoverview").info("Imported catalog from {}", source.toAbsolutePath()); parent.say(ModLanguage.get("gui.keybindoverview.catalog_imported", source.getFileName() != null ? source.getFileName().toString() : source.toString()), Ui.OK);
+        org.slf4j.LoggerFactory.getLogger("keybindoverview").info("Imported catalog file: {}", source.getFileName()); parent.say(ModLanguage.get("gui.keybindoverview.catalog_imported", source.getFileName() != null ? source.getFileName().toString() : source.toString()), Ui.OK);
         minecraft.setScreen(parent);
     }
 
