@@ -83,6 +83,11 @@ public final class CatalogGroupScreen extends Screen {
     /** Callback constructor used by CatalogEditScreen. */
     public CatalogGroupScreen(Screen parent, CoexistenceCatalogs.Group group,
                               Consumer<CoexistenceCatalogs.Group> onSave) {
+        this(parent, group, onSave, null);
+    }
+
+    public CatalogGroupScreen(Screen parent, CoexistenceCatalogs.Group group,
+                              Consumer<CoexistenceCatalogs.Group> onSave, String initialRuleId) {
         super(ModLanguage.text(group == null ? "gui.keybindoverview.catalog_group_add"
                 : "gui.keybindoverview.catalog_group_edit"));
         this.parent = Ui.collapseParent(parent, getClass());
@@ -90,7 +95,7 @@ public final class CatalogGroupScreen extends Screen {
         this.quickUndoOwner = null;
         this.onQuickSaved = null;
         this.quickMode = false;
-        this.initialRuleId = null;
+        this.initialRuleId = initialRuleId;
         this.id = group == null ? "group-" + Long.toString(System.currentTimeMillis(), 36) : group.id();
         this.nameValue = group == null ? "" : group.name();
         this.descriptionValue = group == null ? "" : group.description();

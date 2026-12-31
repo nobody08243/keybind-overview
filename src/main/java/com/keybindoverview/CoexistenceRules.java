@@ -137,6 +137,15 @@ public final class CoexistenceRules {
             }
         }
 
+        public void setRuleEnabled(CoexistencePair pair, boolean enabled) {
+            if (enabled) {
+                if (builtInsByPair.containsKey(pair.key()) || users.containsKey(pair.key())) restore(pair);
+                else mark(pair.firstId(), pair.secondId());
+            } else {
+                disable(pair);
+            }
+        }
+
         public void disable(CoexistencePair pair) {
             CoexistenceRule builtIn = builtInsByPair.get(pair.key());
             if (builtIn != null) disabledBuiltIns.add(builtIn.id());

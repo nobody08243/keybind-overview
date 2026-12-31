@@ -151,6 +151,10 @@ public final class CoexistenceStore {
     public static synchronized boolean mark(String firstId, String secondId) {
         return change(s -> s.mark(firstId, secondId));
     }
+    public static synchronized boolean setRuleEnabled(CoexistencePair pair, boolean enabled) {
+        return change(s -> s.setRuleEnabled(pair, enabled));
+    }
+
     public static synchronized boolean disable(CoexistencePair pair) {
         return change(s -> s.disable(pair));
     }

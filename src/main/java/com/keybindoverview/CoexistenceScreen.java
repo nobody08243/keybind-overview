@@ -123,13 +123,11 @@ public class CoexistenceScreen extends Screen {
             CoexistenceRules.RuleView view = row.view();
             boolean builtIn = view != null && view.origin() == CoexistenceRules.Origin.BUILT_IN;
             boolean hasDelete = view != null && (!builtIn || view.active());
-            boolean hasPrimary = view == null || !builtIn || !view.active();
+            boolean hasPrimary = true;
             int actionW = actionWidth(row);
             int deleteW = deleteWidth();
-            int actionX = x + w - (hasPrimary ? actionW : 0) - (hasDelete ? deleteW + gap : 0);
-            String actionKey = view == null ? "gui.keybindoverview.coexistence_mark"
-                    : view.active() ? "gui.keybindoverview.coexistence_disable"
-                    : "gui.keybindoverview.coexistence_restore";
+            int actionX = x + w - actionW - (hasDelete ? deleteW + gap : 0);
+            String actionKey = actionLabelKey(row);
             if (hasPrimary) {
                 trackRowWidget(addRenderableWidget(Ui.button(font, ModLanguage.text(actionKey), actionTooltip(row),
                         actionX, y + 18, actionW, Ui.BTN_H, b -> onPrimary(row))));
@@ -147,11 +145,16 @@ public class CoexistenceScreen extends Screen {
         return b;
     }
 
+    private String actionLabelKey(RowModel row) {
+        return row.view() != null && row.view().active()
+                ? "gui.keybindoverview.coexistence_state_enabled"
+                : "gui.keybindoverview.coexistence_state_disabled";
+    }
+
     private int actionWidth(RowModel row) {
-        CoexistenceRules.RuleView view = row.view();
-        String key = view == null ? "gui.keybindoverview.coexistence_mark"
-                : view.active() ? "gui.keybindoverview.coexistence_disable" : "gui.keybindoverview.coexistence_restore";
-        return Ui.measuredWidth(font, ModLanguage.text(key));
+        int a = Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.coexistence_state_enabled"));
+        int b = Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.coexistence_state_disabled"));
+        return Math.max(a, b);
     }
 
     private int deleteWidth() {
@@ -159,9 +162,7 @@ public class CoexistenceScreen extends Screen {
     }
 
     private String actionTooltip(RowModel row) {
-        if (row.view() == null) return "gui.keybindoverview.tooltip.coexistence_mark";
-        return row.view().active() ? "gui.keybindoverview.tooltip.coexistence_disable"
-                : "gui.keybindoverview.tooltip.coexistence_restore";
+        return "gui.keybindoverview.tooltip.coexistence_toggle";
     }
 
     private Component toggleLabel() {
@@ -227,7 +228,7 @@ public class CoexistenceScreen extends Screen {
     }
 
     private void onQuickAddGroup() {
-        minecraft.setScreen(CatalogGroupScreen.quickAdd(this, parent, focusRuleId, () -> {
+        minecraft.setScreen(new CoexistenceGroupWizardScreen(this, parent, focusRuleId, () -> {
             refreshCatalogs();
             refreshWidgets();
         }));
@@ -235,19 +236,16 @@ public class CoexistenceScreen extends Screen {
 
     private void onPrimary(RowModel row) {
         CoexistenceRules.State beforeRules = CoexistenceStore.snapshotState();
-        boolean ok;
-        if (row.view() == null) ok = CoexistenceStore.mark(row.pair().firstId(), row.pair().secondId());
-        else if (row.view().active()) ok = CoexistenceStore.disable(row.pair());
-        else ok = CoexistenceStore.restore(row.pair());
+        boolean target = row.view() == null || !row.view().active();
+        boolean ok = CoexistenceStore.setRuleEnabled(row.pair(), target);
         if (!ok) {
             sayError();
             return;
         }
         KeybindOverviewScreen.recordCoexistenceUndo(beforeRules);
         parent.refreshCoexistence();
-        say(ModLanguage.get(row.view() == null ? "gui.keybindoverview.coexistence_marked"
-                : row.view().active() ? "gui.keybindoverview.coexistence_disabled"
-                : "gui.keybindoverview.coexistence_restored"), Ui.OK);
+        say(ModLanguage.get(target ? "gui.keybindoverview.coexistence_state_enabled"
+                : "gui.keybindoverview.coexistence_state_disabled"), target ? Ui.OK : Ui.TEXT);
         refreshWidgets();
     }
 
@@ -399,26 +397,23 @@ public class CoexistenceScreen extends Screen {
             int y = listTop + (i - scroll) * ROW_H;
             boolean builtIn = row.view() != null && row.view().origin() == CoexistenceRules.Origin.BUILT_IN;
             boolean hasDelete = row.view() != null && (!builtIn || row.view().active());
-            boolean hasPrimary = row.view() == null || !builtIn || !row.view().active();
-            int reserved = (hasPrimary ? actionWidth(row) : 0) + (hasDelete ? deleteWidth() + Ui.S4 : 0);
+            boolean hasPrimary = true;
+            int reserved = actionWidth(row) + (hasDelete ? deleteWidth() + Ui.S4 : 0);
             int textW = Math.max(60, w - reserved - Ui.S12);
             int colW = Math.max(30, (textW - 28) / 2);
             if (i % 2 == 0) g.fill(x - 2, y, x + w, y + ROW_H - 2, 0x18FFFFFF);
             renderEndpoint(g, row, true, x, y + 2, colW, mouseX, mouseY);
             renderEndpoint(g, row, false, x + colW + 28, y + 2, colW, mouseX, mouseY);
             g.drawCenteredString(this.font, " vs ", x + colW + 14, y + 16, Ui.TEXT_DIM);
-            String origin = row.view() == null
-                    ? ModLanguage.get("gui.keybindoverview.coexistence_status_unconfirmed")
-                    : ModLanguage.get(builtIn ? "gui.keybindoverview.coexistence_origin_builtin"
-                    : "gui.keybindoverview.coexistence_origin_user");
-            String enabled = row.view() == null ? "" : " · " + ModLanguage.get(row.view().active()
+            boolean ruleOn = row.view() != null && row.view().active();
+            String origin = ModLanguage.get(ruleOn
                     ? "gui.keybindoverview.coexistence_state_enabled"
                     : "gui.keybindoverview.coexistence_state_disabled");
             String levelTag = pairLevels.getOrDefault(row.pair().key(), "");
             String levelPart = levelTag.isEmpty() ? "" : " \u00b7 " + ModLanguage.get(CoexistenceRules.levelLabelKey(levelTag));
-            String fullLine2 = origin + levelPart + enabled;
+            String fullLine2 = origin + levelPart;
             g.drawString(this.font, KeybindOverviewScreen.clip(this.font, fullLine2, textW),
-                    x, y + 49, row.view() != null && row.view().active() ? Ui.OK : Ui.TEXT_DIM, false);
+                    x, y + 49, ruleOn ? Ui.OK : Ui.TEXT_DIM, false);
             if (this.font.width(fullLine2) > textW && mouseX >= x && mouseX < x + textW
                     && mouseY >= y + 47 && mouseY < y + ROW_H - 2) {
                 g.setComponentTooltipForNextFrame(this.font,

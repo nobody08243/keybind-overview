@@ -59,6 +59,7 @@ public class KeybindOverviewScreen extends Screen {
     private Button smartFilterButton;
     private Button hiddenCoexistenceButton;
     private Button quickGroupButton;
+    private Button hintButton;
     private int toolbarBottom = 70;
     private int baseListTop = 82;
     private KeybindListWidget list;
@@ -228,17 +229,30 @@ public class KeybindOverviewScreen extends Screen {
 
         int contentW = Ui.wideW(this.width);
         int contentX = Ui.wideX(this.width);
-        int longestFilter = 0;
-        for (String key : new String[]{"gui.keybindoverview.filter_all", "gui.keybindoverview.filter_default",
-                "gui.keybindoverview.filter_modified", "gui.keybindoverview.filter_conflicts",
-                "gui.keybindoverview.filter_potential"}) {
-            longestFilter = Math.max(longestFilter, font.width(ModLanguage.get(key)));
-        }
-        int filterW = Math.max(52, longestFilter + Ui.S12);
-        int keyboardW = Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.view_keyboard"));
-        boolean compactTop = contentW < filterW + keyboardW + 180;
-        searchBox = new EditBox(font, contentX, 24,
-                compactTop ? contentW : contentW - filterW - keyboardW - 2 * Ui.S4, Ui.BTN_H, Component.empty());
+        double[] row1Weights = {
+            Ui.measuredWidth(font, filterLabel()),
+            Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.view_keyboard")),
+            Ui.measuredWidth(font, smartFilterLabel())
+        };
+        List<Component> actionLabels = List.of(findLabel(), hideUnboundLabel(), undoLabel(),
+                ModLanguage.text("gui.keybindoverview.export_short"), ModLanguage.text("gui.keybindoverview.presets_short"),
+                colorblindLabel());
+        double[] row2Weights = {
+            Ui.measuredWidth(font, actionLabels.get(0)), Ui.measuredWidth(font, actionLabels.get(1)),
+            Ui.measuredWidth(font, actionLabels.get(2)), Ui.measuredWidth(font, actionLabels.get(3)),
+            Ui.measuredWidth(font, actionLabels.get(4)), Ui.measuredWidth(font, actionLabels.get(5)),
+            Ui.measuredWidth(font, hiddenCoexistenceLabel()),
+            Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.quick_group_btn"))
+        };
+        Component hintLabel = ModLanguage.text("gui.keybindoverview.hints_button");
+        int hintW = Math.max(54, Ui.measuredWidth(font, hintLabel) + 10);
+        MainToolbarLayout.Layout layout = MainToolbarLayout.compute(contentX, contentW, this.height,
+                Ui.BTN_H, Ui.S4, 0.44, row1Weights, row2Weights, hintW);
+        List<MainToolbarLayout.Rect> r1 = layout.row1();
+        List<MainToolbarLayout.Rect> r2 = layout.row2();
+
+        MainToolbarLayout.Rect sr = r1.get(0);
+        searchBox = new EditBox(font, sr.x(), sr.y(), sr.width(), Ui.BTN_H, Component.empty());
         searchBox.setHint(ModLanguage.text("gui.keybindoverview.search_hint"));
         searchBox.setMaxLength(80);
         searchBox.setValue(initialFindKey != null ? "" : SessionState.searchQuery);
@@ -248,18 +262,11 @@ public class KeybindOverviewScreen extends Screen {
         });
         Ui.tooltip(searchBox, "gui.keybindoverview.tooltip.search_mod");
         addRenderableWidget(searchBox);
-        if (compactTop) {
-            searchBox.setWidth(contentW);
-        }
 
-        ButtonFlow.Result topButtons = ButtonFlow.flow(List.of(filterW, keyboardW), contentX,
-                compactTop ? 46 : 24, contentW, Ui.S4, Ui.BTN_H);
-        ButtonFlow.Rect filterRect = compactTop ? topButtons.rects().get(0)
-                : new ButtonFlow.Rect(contentX + contentW - filterW - keyboardW - Ui.S4, 24, filterW, Ui.BTN_H);
-        ButtonFlow.Rect keyboardRect = compactTop ? topButtons.rects().get(1)
-                : new ButtonFlow.Rect(contentX + contentW - keyboardW, 24, keyboardW, Ui.BTN_H);
+        MainToolbarLayout.Rect fr = r1.get(1);
+        MainToolbarLayout.Rect kr = r1.get(2);
         Button filterButton = Ui.button(font, filterLabel(), "gui.keybindoverview.tooltip.filter",
-                filterRect.x(), filterRect.y(), filterRect.width(), Ui.BTN_H, b -> {
+                fr.x(), fr.y(), fr.width(), fr.height(), b -> {
             int next = (SessionState.filterMode + 1) % 5;
             SessionState.filterMode = next;
             b.setMessage(filterLabel());
@@ -267,17 +274,19 @@ public class KeybindOverviewScreen extends Screen {
         });
         addRenderableWidget(filterButton);
         addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.view_keyboard"),
-                "gui.keybindoverview.tooltip.view_keyboard", keyboardRect.x(), keyboardRect.y(), keyboardRect.width(), Ui.BTN_H,
+                "gui.keybindoverview.tooltip.view_keyboard", kr.x(), kr.y(), kr.width(), kr.height(),
                 b -> closeTo(new KeybindKeyboardScreen(this))));
-        int actionY = compactTop ? topButtons.bottom() + Ui.S4 : 46;
 
-        List<Component> actionLabels = List.of(findLabel(), hideUnboundLabel(), undoLabel(),
-                ModLanguage.text("gui.keybindoverview.export_short"), ModLanguage.text("gui.keybindoverview.presets_short"),
-                colorblindLabel());
-        List<Integer> actionWidths = actionLabels.stream().map(c -> Ui.measuredWidth(font, c)).toList();
-        ButtonFlow.Result actions = ButtonFlow.flow(actionWidths, contentX, actionY, contentW, Ui.S4, Ui.BTN_H);
+        MainToolbarLayout.Rect smr = r1.get(3);
+        smartFilterButton = Ui.button(font, smartFilterLabel(), "gui.keybindoverview.tooltip.smart_filter",
+                smr.x(), smr.y(), smr.width(), smr.height(), b -> {
+            if (CoexistenceStore.setEnabled(!CoexistenceStore.isEnabled())) refreshCoexistence();
+            else fail("gui.keybindoverview.coexistence_error." + safeCoexistenceError());
+        });
+        addRenderableWidget(smartFilterButton);
+
         findButton = Ui.button(font, findLabel(), "gui.keybindoverview.tooltip.find_key",
-                actions.rects().get(0).x(), actions.rects().get(0).y(), actions.rects().get(0).width(), Ui.BTN_H, b -> {
+                r2.get(0).x(), r2.get(0).y(), r2.get(0).width(), r2.get(0).height(), b -> {
             findMode = !findMode;
             if (!findMode) {
                 findKeys = null;
@@ -289,7 +298,7 @@ public class KeybindOverviewScreen extends Screen {
         });
         addRenderableWidget(findButton);
         hideUnboundButton = Ui.button(font, hideUnboundLabel(), "gui.keybindoverview.tooltip.hide_unbound",
-                actions.rects().get(1).x(), actions.rects().get(1).y(), actions.rects().get(1).width(), Ui.BTN_H, b -> {
+                r2.get(1).x(), r2.get(1).y(), r2.get(1).width(), r2.get(1).height(), b -> {
             SessionState.hideUnbound = !SessionState.hideUnbound;
             SessionState.forceShow.clear();
             SessionState.pinned.clear();
@@ -298,40 +307,37 @@ public class KeybindOverviewScreen extends Screen {
         });
         addRenderableWidget(hideUnboundButton);
         undoButton = Ui.button(font, undoLabel(), "gui.keybindoverview.tooltip.undo",
-                actions.rects().get(2).x(), actions.rects().get(2).y(), actions.rects().get(2).width(), Ui.BTN_H, b -> performUndo());
+                r2.get(2).x(), r2.get(2).y(), r2.get(2).width(), r2.get(2).height(), b -> performUndo());
         updateUndoButton();
         addRenderableWidget(undoButton);
         addRenderableWidget(Ui.button(font, actionLabels.get(3), "gui.keybindoverview.tooltip.export",
-                actions.rects().get(3).x(), actions.rects().get(3).y(), actions.rects().get(3).width(), Ui.BTN_H, b -> exportSnapshot()));
+                r2.get(3).x(), r2.get(3).y(), r2.get(3).width(), r2.get(3).height(), b -> exportSnapshot()));
         addRenderableWidget(Ui.button(font, actionLabels.get(4), "gui.keybindoverview.tooltip.profiles",
-                actions.rects().get(4).x(), actions.rects().get(4).y(), actions.rects().get(4).width(), Ui.BTN_H,
+                r2.get(4).x(), r2.get(4).y(), r2.get(4).width(), r2.get(4).height(),
                 b -> closeTo(new ProfileScreen(this))));
         colorblindButton = Ui.button(font, colorblindLabel(), "gui.keybindoverview.tooltip.colorblind",
-                actions.rects().get(5).x(), actions.rects().get(5).y(), actions.rects().get(5).width(), Ui.BTN_H, b -> {
+                r2.get(5).x(), r2.get(5).y(), r2.get(5).width(), r2.get(5).height(), b -> {
             KeybindColors.setColorblind(!KeybindColors.isColorblind());
             b.setMessage(colorblindLabel());
             rebuild(false);
         });
         addRenderableWidget(colorblindButton);
 
-        List<Component> ruleLabels = List.of(smartFilterLabel(), hiddenCoexistenceLabel(),
-                ModLanguage.text("gui.keybindoverview.quick_group_btn"));
-        ButtonFlow.Result rules = ButtonFlow.flow(ruleLabels.stream().map(c -> Ui.measuredWidth(font, c)).toList(),
-                contentX, actions.bottom() + Ui.S4, contentW, Ui.S4, Ui.BTN_H);
-        smartFilterButton = Ui.button(font, smartFilterLabel(), "gui.keybindoverview.tooltip.smart_filter",
-                rules.rects().get(0).x(), rules.rects().get(0).y(), rules.rects().get(0).width(), Ui.BTN_H, b -> {
-            if (CoexistenceStore.setEnabled(!CoexistenceStore.isEnabled())) refreshCoexistence();
-            else fail("gui.keybindoverview.coexistence_error." + safeCoexistenceError());
-        });
-        addRenderableWidget(smartFilterButton);
         hiddenCoexistenceButton = Ui.button(font, hiddenCoexistenceLabel(), "gui.keybindoverview.tooltip.coexistence_manage",
-                rules.rects().get(1).x(), rules.rects().get(1).y(), rules.rects().get(1).width(), Ui.BTN_H,
+                r2.get(6).x(), r2.get(6).y(), r2.get(6).width(), r2.get(6).height(),
                 b -> closeTo(new CoexistenceScreen(this, null)));
         addRenderableWidget(hiddenCoexistenceButton);
-        quickGroupButton = Ui.button(font, ruleLabels.get(2), "gui.keybindoverview.tooltip.quick_group_btn",
-                rules.rects().get(2).x(), rules.rects().get(2).y(), rules.rects().get(2).width(), Ui.BTN_H,
-                b -> closeTo(CatalogGroupScreen.quickAdd(this, this, null, this::refreshCoexistence)));
+        quickGroupButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.quick_group_btn"),
+                "gui.keybindoverview.tooltip.quick_group_btn",
+                r2.get(7).x(), r2.get(7).y(), r2.get(7).width(), r2.get(7).height(),
+                b -> closeTo(new CoexistenceGroupWizardScreen(this, this, null, this::refreshCoexistence)));
         addRenderableWidget(quickGroupButton);
+
+        MainToolbarLayout.Rect hr = layout.hintButton();
+        hintButton = Ui.button(font, hintLabel, "gui.keybindoverview.tooltip.hints_button",
+                hr.x(), hr.y(), hr.width(), hr.height(), b -> closeTo(new HintsScreen(this)));
+        hintButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.hints_button")));
+        addRenderableWidget(hintButton);
 
         unbindButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.unbind"),
                 "gui.keybindoverview.tooltip.unbind", 0, 0,
@@ -342,10 +348,9 @@ public class KeybindOverviewScreen extends Screen {
                 unbind(e);
             }
         });
-        // Painted over the capture overlay; clicks use the exact same unbindRect().
 
-        toolbarBottom = rules.bottom();
-        baseListTop = toolbarBottom + 8;
+        toolbarBottom = r2.get(0).bottom();
+        baseListTop = layout.listTop();
         int listWidth = Math.max(120, contentW - INDEX_BAR_WIDTH);
         int footerReserve = footerReservedHeight();
         int listHeight = Math.max(20, this.height - baseListTop - footerReserve);
@@ -649,8 +654,7 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private int footerReservedHeight() {
-        boolean hasNotice = KeybindColors.lastErrorCode() != null || !internalKeyMods.isEmpty();
-        return hasNotice ? 56 : 44;
+        return Ui.BTN_H + Ui.S8 + 6;
     }
 
     /** Dynamically adjusts list bounds so hints above and notices/footer below never overlap rows. */
@@ -1778,44 +1782,25 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private void renderFooter(GuiGraphics g) {
-        int lineStep = this.font.lineHeight + 2;
-        int baseY = this.height - Ui.S12 - Ui.S4;
-
-        // The navigation help is permanent - a toast must never push it off screen.
-        boolean finding = findMode && (findKeys == null || findKeys.isEmpty());
-        String help = ModLanguage.get(finding ? "gui.keybindoverview.find_active" : "gui.keybindoverview.footer");
-        g.drawCenteredString(this.font, clip(this.font, help, this.width - Ui.S16),
-                this.width / 2, baseY, finding ? 0xFFFFFFA0 : Ui.TEXT_DIM);
-
-        // Micro legend for the badges, so ! ? ~ * never have to be guessed.
-        g.drawCenteredString(this.font,
-                clip(this.font, ModLanguage.get("gui.keybindoverview.legend_badges"), this.width - Ui.S16),
-                this.width / 2, baseY - lineStep, Ui.TEXT_FAINT);
-
-        int y = baseY - 2 * lineStep;
-        String notice = null;
-        int noticeColor = Ui.TEXT_DIM;
-        if (KeybindColors.lastErrorCode() != null) {
-            notice = ModLanguage.get("gui.keybindoverview.config_error." + KeybindColors.lastErrorCode())
-                    + (KeybindColors.lastErrorDetail() == null ? "" : " (" + KeybindColors.lastErrorDetail() + ")");
-            noticeColor = Ui.WARN;
-        } else if (!internalKeyMods.isEmpty()) {
-            notice = ModLanguage.get("gui.keybindoverview.internal_keys", String.join(", ", internalKeyMods));
-        }
-        if (notice != null) {
-            g.drawCenteredString(this.font, clip(this.font, notice, this.width - Ui.S16),
-                    this.width / 2, y, noticeColor);
-            y -= lineStep;
-        }
+        int leftX = Ui.wideX(this.width);
+        int hintW = hintButton != null ? hintButton.getWidth() : 64;
+        int maxW = Math.max(40, this.width - leftX - hintW - Ui.S16);
+        int y = this.height - Ui.BTN_H - Ui.S8 + 5;
         long now = Util.getMillis();
         if (toastText != null && now < toastUntil) {
-            String text = clip(this.font, toastText, Math.max(60, this.width - 2 * Ui.S16 - Ui.S16));
-            float toastVisibility = Anim.window(now, toastStartMs, toastUntil, 100L, 180L);
-            Ui.pill(g, this.font, this.width / 2, y - this.font.lineHeight - Ui.S4, text, toastColor,
-                    toastVisibility);
+            g.drawString(this.font, clip(this.font, toastText, maxW), leftX, y, toastColor, false);
+            return;
+        }
+        boolean finding = findMode && (findKeys == null || findKeys.isEmpty());
+        if (finding) {
+            g.drawString(this.font, clip(this.font, ModLanguage.get("gui.keybindoverview.find_active"), maxW),
+                    leftX, y, 0xFFFFFFA0, false);
+        } else if (KeybindColors.lastErrorCode() != null) {
+            g.drawString(this.font, clip(this.font,
+                    ModLanguage.get("gui.keybindoverview.config_error." + KeybindColors.lastErrorCode()), maxW),
+                    leftX, y, Ui.WARN, false);
         }
     }
-
     private void renderCaptureOverlay(GuiGraphics g) {
         if (capturing == null) return;
         computeOverlay();

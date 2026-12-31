@@ -1,0 +1,68 @@
+package com.keybindoverview;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Pure two-row toolbar geometry for the overview screen (unit-tested). */
+public final class MainToolbarLayout {
+    public record Rect(int x, int y, int width, int height) {
+        public int right() { return x + width; }
+        public int bottom() { return y + height; }
+        public boolean overlaps(Rect o) {
+            return x < o.right() && right() > o.x && y < o.bottom() && bottom() > o.y;
+        }
+    }
+
+    public record Layout(List<Rect> row1, List<Rect> row2, int listTop, int listBottom,
+                         Rect hintButton, int bodyHeight) {
+        public List<Rect> all() {
+            List<Rect> all = new ArrayList<>(row1);
+            all.addAll(row2);
+            return all;
+        }
+    }
+
+    public static Layout compute(int contentX, int contentW, int screenH, int btnH, int gap,
+                                 double searchFraction, double[] row1OtherWeights, double[] row2Weights,
+                                 int hintW) {
+        int topY = 24;
+        int searchW = (int) Math.round(contentW * searchFraction);
+        int maxSearch = Math.max(24, contentW - row1OtherWeights.length * gap - row1OtherWeights.length * 24);
+        searchW = Math.max(Math.min(24, contentW / 4), Math.min(searchW, maxSearch));
+        List<Rect> row1 = new ArrayList<>();
+        row1.add(new Rect(contentX, topY, searchW, btnH));
+        int restX = contentX + searchW + gap;
+        int restW = Math.max(1, contentW - searchW - gap);
+        row1.addAll(distribute(restX, topY, restW, btnH, gap, row1OtherWeights));
+
+        int row2Y = topY + btnH + gap;
+        List<Rect> row2 = distribute(contentX, row2Y, contentW, btnH, gap, row2Weights);
+        int listTop = row2Y + btnH + 8;
+        int hintY = screenH - btnH - 8;
+        int hw = Math.min(Math.max(24, hintW), Math.max(24, contentW / 3));
+        Rect hint = new Rect(contentX + contentW - hw, hintY, hw, btnH);
+        int listBottom = hintY - 6;
+        return new Layout(row1, row2, listTop, listBottom, hint, Math.max(20, listBottom - listTop));
+    }
+
+    private static List<Rect> distribute(int startX, int y, int totalW, int h, int gap, double[] weights) {
+        List<Rect> out = new ArrayList<>();
+        int n = weights.length;
+        if (n == 0) return out;
+        int availW = Math.max(n, totalW - (n - 1) * gap);
+        double sum = 0;
+        for (double w : weights) sum += Math.max(1.0, w);
+        int x = startX;
+        double acc = 0;
+        for (int i = 0; i < n; i++) {
+            acc += Math.max(1.0, weights[i]);
+            int endX = i == n - 1
+                    ? startX + availW + (n - 1) * gap
+                    : startX + (int) Math.round(availW * acc / sum) + i * gap;
+            int w = Math.max(1, endX - x);
+            out.add(new Rect(x, y, w, h));
+            x = endX + gap;
+        }
+        return out;
+    }
+}

@@ -24,9 +24,17 @@ public final class CoexistenceCatalogRepository {
     private String lastError;
     private String lastErrorDetail;
 
+    private final String defaultCatalogName;
+
     public CoexistenceCatalogRepository(Path root, List<CoexistenceCatalogs.Catalog> builtIns) {
+        this(root, builtIns, "Default Coexistence Catalog");
+    }
+
+    public CoexistenceCatalogRepository(Path root, List<CoexistenceCatalogs.Catalog> builtIns, String defaultCatalogName) {
         this.root = root;
         this.builtIns = List.copyOf(builtIns);
+        this.defaultCatalogName = defaultCatalogName == null || defaultCatalogName.isBlank()
+                ? "Default Coexistence Catalog" : defaultCatalogName;
     }
 
     public Path catalogDir() { return root.resolve("coexistence").resolve("catalogs"); }
@@ -44,6 +52,20 @@ public final class CoexistenceCatalogRepository {
             CoexistenceCatalogs.View view = new CoexistenceCatalogs.View(builtIn, null, true, false, null);
             byId.put(builtIn.id(), view);
         }
+        boolean anyCatalogFile = false;
+        try {
+            if (Files.isDirectory(catalogDir())) try (var stream = Files.list(catalogDir())) {
+                // Count JSON files before parsing so any existing catalog suppresses the default fallback.
+            }
+        } catch (IOException ignored) { }
+        try {
+            if (Files.isDirectory(catalogDir())) try (var stream = Files.list(catalogDir())) {
+                for (Path f : stream.filter(Files::isRegularFile).filter(p -> p.getFileName().toString().toLowerCase().endsWith(".json")).toList()) {
+                    anyCatalogFile = true;
+                    break;
+                }
+            }
+        } catch (IOException ignored) { }
         try {
             if (Files.isDirectory(catalogDir())) try (var stream = Files.list(catalogDir())) {
                 for (Path file : stream.filter(Files::isRegularFile)
@@ -70,6 +92,11 @@ public final class CoexistenceCatalogRepository {
             error("io", String.valueOf(catalogDir().getFileName()));
         }
         loaded.addAll(byId.values());
+        if (!anyCatalogFile && !byId.containsKey("local-coexistence")) {
+            CoexistenceCatalogs.Catalog def = new CoexistenceCatalogs.Catalog(
+                    "local-coexistence", defaultCatalogName, "", "", true, List.of());
+            loaded.add(new CoexistenceCatalogs.View(def, null, false, false, null));
+        }
         loaded.sort(Comparator.comparing(CoexistenceCatalogs.View::displayName, String.CASE_INSENSITIVE_ORDER));
         views = List.copyOf(loaded);
     }
@@ -98,10 +125,11 @@ public final class CoexistenceCatalogRepository {
 
     public synchronized boolean saveNew(CoexistenceCatalogs.Catalog catalog) {
         clearError();
-        if (find(catalog.id()) != null) return error("exists", "Catalog already exists: " + catalog.id());
+        CoexistenceCatalogs.View existing = find(catalog.id());
+        if (existing != null && (existing.file() != null || existing.builtIn()))
+            return error("exists", "Catalog already exists: " + catalog.id());
         return write(catalog, catalogDir().resolve(CoexistenceCatalogs.safeFileName(catalog.id())), false);
     }
-
     /** Saving a built-in creates a personal override; its packaged resource is never written. */
     public synchronized boolean saveExisting(CoexistenceCatalogs.Catalog catalog) {
         clearError();
