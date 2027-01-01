@@ -13,7 +13,7 @@ import java.nio.file.Path;
  */
 public final class JsonFileLimits {
     public static final long DEFAULT_MAX_BYTES = 8L * 1024 * 1024;
-    public static final long IMPORT_MAX_BYTES = 32L * 1024 * 1024;
+    public static final long IMPORT_MAX_BYTES = 8L * 1024 * 1024;
 
     private JsonFileLimits() {}
 
@@ -57,6 +57,51 @@ public final class JsonFileLimits {
         }
     }
 
+    /** Atomic UTF-8 write via sibling .tmp + ATOMIC_MOVE (fallback REPLACE_EXISTING). */
+    public static void writeStringAtomically(Path target, String content) throws IOException {
+        writeStringAtomically(target, content, true);
+    }
+
+    /**
+     * Serializes via supplier before touching any file, so serialization failures leave both the
+     * existing target and directory completely untouched. Cleans .tmp on failure.
+     */
+    public static void writeStringAtomically(Path target, java.util.function.Supplier<String> serializer) throws IOException {
+        writeStringAtomically(target, serializer.get());
+    }
+
+    public static Path temporaryPathFor(Path target) {
+        return target.resolveSibling(target.getFileName() + "." + java.util.UUID.randomUUID() + ".tmp");
+    }
+
+    public static void writeStringAtomically(Path target, String content, boolean replaceExisting) throws IOException {
+        if (target == null) throw new IllegalArgumentException("target is null");
+        if (content == null) throw new IllegalArgumentException("content is null");
+        Path parent = target.getParent();
+        if (parent != null) Files.createDirectories(parent);
+        Path tmp = temporaryPathFor(target);
+        try {
+            Files.writeString(tmp, content, StandardCharsets.UTF_8);
+            if (replaceExisting) {
+                try {
+                    Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                    Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            } else {
+                try {
+                    Files.move(tmp, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                    Files.move(tmp, target);
+                }
+            }
+        } finally {
+            if (Files.exists(tmp)) {
+                try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            }
+        }
+    }
     public static String readJsonWithLimit(Path path, long maxBytes) throws IOException {
         if (path == null) throw new IllegalArgumentException("JSON path is null");
         if (maxBytes <= 0) throw new IllegalArgumentException("maxBytes must be positive: " + maxBytes);

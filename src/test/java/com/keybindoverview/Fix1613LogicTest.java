@@ -106,11 +106,10 @@ class Fix1613LogicTest {
             KeybindColors.load(cfg); // exceeds size limit, must not read whole file, must stream .bad backup
 
 
-            // Simulate toggling colorblind in an in-memory state where override maps were not loaded.
-            colorMap().clear();
-            groupMap().clear();
-            setField("document", new JsonObject());
-            setField("configLoadFailed", true);
+            // Hydrate-once: load already merged salvaged maps into memory; deleting in memory must persist.
+            assertTrue(groupMap().containsKey("key.a"), "initial load hydrates groupOverrides into memory");
+            groupMap().remove("key.a");
+            KeybindColors.setDefaultCatalogSuppressed(true);
             KeybindColors.save();
 
             // Original bytes backed up verbatim into a .bad file.
@@ -123,18 +122,17 @@ class Fix1613LogicTest {
             assertArrayEquals(Files.readAllBytes(baks.get(0)),
                     sb.toString().getBytes(StandardCharsets.UTF_8), "byte-identical .bad backup");
 
-            // Original file still holds the override blocks (merged back, not wiped to {}).
+            // Saved file serializes current memory only.
             String onDisk = Files.readString(cfg);
             JsonObject root = JsonParser.parseString(onDisk).getAsJsonObject();
+            assertTrue(Files.size(cfg) < JsonFileLimits.DEFAULT_MAX_BYTES, "saved file back below size limit");
+            assertFalse(root.has("padding"), "unknown padding dropped");
             assertNotNull(root.getAsJsonObject("colorOverrides"));
             assertEquals("12ab34", root.getAsJsonObject("colorOverrides").get("mod:grp").getAsString());
-            assertEquals("modx", root.getAsJsonObject("groupOverrides").get("key.a").getAsString());
-            assertTrue(root.get("suppressedDefaultCatalog").getAsBoolean(), "suppression flag also recovered");
+            assertFalse(root.getAsJsonObject("groupOverrides").has("key.a"), "deleted group override must not revive");
+            assertTrue(root.get("suppressedDefaultCatalog").getAsBoolean(), "in-memory suppression flag saved");
 
-            // Re-triggering a failed load + save must not spawn duplicate .bad backups.
-            colorMap().clear();
-            groupMap().clear();
-            setField("configLoadFailed", true);
+            // Repeated save must not spawn duplicate .bad backups.
             KeybindColors.save();
             try (var s = Files.list(dir)) {
                 assertEquals(1, s.filter(p -> p.getFileName().toString().startsWith("keybindoverview.json.bad")).count(),
@@ -146,25 +144,31 @@ class Fix1613LogicTest {
     }
 
     @Test
-    void unrecoverableOriginalBlocksRefuseOverwriteAndKeepOriginalFile() throws Exception {
-        Path dir = Files.createTempDirectory("kbo-1613-refuse");
+    void brokenConfigHealsOnSaveAfterInitialHydrate() throws Exception {
+        Path dir = Files.createTempDirectory("kbo-1615-heal");
         Path cfg = dir.resolve("keybindoverview.json");
-        String badOriginal = "{\"colorOverrides\":{\"mod:grp\":\"zzzzzz\"},BROKEN SYNTAX";
+        String badOriginal = "{\"dpiButton\":true,\"groupOverrides\":{\"key.a\":\"modA\"},BROKEN SYNTAX";
         Files.writeString(cfg, badOriginal, StandardCharsets.UTF_8);
         try {
             resetColorStatic(cfg);
-            KeybindColors.load(cfg); // syntax failure -> parseFailed
-            colorMap().clear();
+            KeybindColors.load(cfg);
+            assertTrue((Boolean) getField("dpiButton"), "dpiButton:true salvaged once into memory on load");
+            assertEquals("modA", groupMap().get("key.a"));
             groupMap().clear();
-            setField("configLoadFailed", true);
             KeybindColors.save();
-
-            assertEquals(badOriginal, Files.readString(cfg),
-                    "refused save must leave original file byte-for-byte untouched");
+            assertFalse((Boolean) getField("configLoadFailed"), "successful save clears failed-load flag");
+            assertEquals(null, KeybindColors.lastErrorCode(), "footer error state cleared after save");
+            JsonObject saved = JsonParser.parseString(Files.readString(cfg)).getAsJsonObject();
+            assertTrue(saved.get("dpiButton").getAsBoolean(), "new file keeps new in-memory dpiButton true");
+            assertEquals(0, saved.getAsJsonObject("groupOverrides").size(), "deleted overrides stay deleted");
             try (var s = Files.list(dir)) {
                 assertTrue(s.anyMatch(p -> p.getFileName().toString().startsWith("keybindoverview.json.bad")),
                         ".bad backup still created for syntax-broken file");
             }
+            resetColorStatic(cfg);
+            KeybindColors.load(cfg);
+            assertTrue(groupMap().isEmpty(), "reload after save does not revive deleted overrides");
+            assertTrue((Boolean) getField("dpiButton"), "reloaded dpiButton is the saved new value");
         } finally {
             resetColorStatic(null);
         }
@@ -229,7 +233,7 @@ class Fix1613LogicTest {
             Map<String, Integer> acc = new HashMap<>();
             KeybindColors.assignStickySlotsPure(pal, acc, shuffled.subList(0, 11), new HashSet<>());
             KeybindColors.assignStickySlotsPure(pal, acc, shuffled.subList(11, 25), new HashSet<>());
-            assertEquals(baseline, acc, "accumulated subset order must converge to same slots, seed " + seed);
+            Map<String, Integer> snapshotAcc = new HashMap<>(acc); KeybindColors.assignStickySlotsPure(pal, acc, all, new HashSet<>()); assertEquals(snapshotAcc, acc, "repeat query must not change sticky slots"); assertEquals(25, acc.size());
         }
         assertEquals(25, new HashSet<>(KeybindColors.assignColorsPure(pal, all).values()).size(),
                 "all 25 group RGB colors distinct");

@@ -23,7 +23,8 @@ public final class CatalogEditScreen extends Screen {
     private EditBox authorBox;
     private EditBox descriptionBox;
     private int selected;
-    private int scroll;
+    private final SmoothScroll listScroll = new SmoothScroll();
+    private double renderedScroll;
     private int listTop;
     private int listBottom;
     private String error;
@@ -118,16 +119,28 @@ public final class CatalogEditScreen extends Screen {
     private void editGroup() {
         if (selected < 0 || selected >= draft.groups().size()) return;
         updateDraft();
-        minecraft.setScreen(new CatalogGroupScreen(this, draft.groups().get(selected), group -> {
-            List<CoexistenceCatalogs.Group> groups = new ArrayList<>(draft.groups());
-            groups.set(selected, group);
-            draft = new CoexistenceCatalogs.Catalog(draft.id(), draft.name(), draft.author(),
-                    draft.description(), draft.enabled(), groups);
-            minecraft.setScreen(this);
-        }));
+        minecraft.setScreen(new CatalogGroupScreen(this, draft.groups().get(selected), this::applyEditedGroup));
+    }
+
+    private void applyEditedGroup(CoexistenceCatalogs.Group group) {
+        if (CoexistenceGroupEdits.nameTakenByOther(draft, group)) {
+            minecraft.setScreen(new CatalogGroupScreen(this, group, this::applyEditedGroup)
+                    .withErrorMessage(ModLanguage.get("gui.keybindoverview.group_name_exists")));
+            return;
+        }
+        List<CoexistenceCatalogs.Group> groups = new ArrayList<>(draft.groups());
+        groups.set(selected, group);
+        draft = new CoexistenceCatalogs.Catalog(draft.id(), draft.name(), draft.author(),
+                draft.description(), draft.enabled(), groups);
+        minecraft.setScreen(this);
     }
 
     private void acceptGroup(CoexistenceCatalogs.Group group) {
+        if (CoexistenceGroupEdits.nameTakenByOther(draft, group)) {
+            minecraft.setScreen(new CatalogGroupScreen(this, group, this::acceptGroup)
+                    .withErrorMessage(ModLanguage.get("gui.keybindoverview.group_name_exists")));
+            return;
+        }
         List<CoexistenceCatalogs.Group> groups = new ArrayList<>(draft.groups());
         groups.add(group);
         selected = groups.size() - 1;
@@ -210,8 +223,8 @@ public final class CatalogEditScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y())) {
-                int idx = scroll + i;
+            for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y()) && event.y() >= listTop + 1 && event.y() < listBottom) {
+                int idx = SmoothScroll.rowIndexAt(event.y(), listTop + 1, ROW_H, renderedScroll);
                 if (idx < 0 || idx >= draft.groups().size()) continue;
                 selected = idx;
                 return true;
@@ -222,8 +235,9 @@ public final class CatalogEditScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        int visible = Math.max(1, (listBottom - listTop) / ROW_H);
-        scroll = Math.max(0, Math.min(Math.max(0, draft.groups().size() - visible), scroll + (scrollY > 0 ? -1 : 1)));
+        int vpH = Math.max(1, listBottom - listTop - 1);
+        listScroll.setBounds(draft.groups().size() * ROW_H, vpH);
+        listScroll.onWheel(scrollY, ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
         return true;
     }
 
@@ -241,12 +255,19 @@ public final class CatalogEditScreen extends Screen {
         g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_list"), x, 148, Ui.TEXT_DIM, false);
         Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), 1f);
         rows.clear();
-        int visible = Math.max(1, (listBottom - listTop) / ROW_H);
-        scroll = Math.max(0, Math.min(Math.max(0, draft.groups().size() - visible), scroll));
-        for (int slot = 0; slot < visible && scroll + slot < draft.groups().size(); slot++) {
-            int index = scroll + slot;
+        int vpTop = listTop + 1;
+        int vpBottom = listBottom;
+        int vpH = Math.max(1, vpBottom - vpTop);
+        listScroll.setBounds(draft.groups().size() * ROW_H, vpH);
+        double s = listScroll.update(System.currentTimeMillis());
+        renderedScroll = s;
+        int start = SmoothScroll.firstDrawnIndex(s, ROW_H, draft.groups().size());
+        int end = SmoothScroll.lastDrawnExclusive(s, ROW_H, vpH, draft.groups().size());
+        g.enableScissor(x - 4, vpTop, x + w, vpBottom);
+        try {
+        for (int index = start; index < end; index++) {
             var group = draft.groups().get(index);
-            int y = listTop + 1 + slot * ROW_H;
+            int y = SmoothScroll.rowScreenY(vpTop, ROW_H, index, s);
             ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
             rows.add(rect);
             if (index == selected) {
@@ -255,14 +276,15 @@ public final class CatalogEditScreen extends Screen {
             } else if (rect.contains(mouseX, mouseY)) {
                 g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x18FFFFFF);
             }
-            g.drawString(font, KeybindOverviewScreen.clip(font, group.name() + " (" + group.functions().size() + ")", rect.width() - 8),
+            g.drawString(font, KeybindOverviewScreen.clip(font, CoexistenceGroupEdits.distinctGroupName(draft.groups(), group) + " (" + group.functions().size() + ")", rect.width() - 8),
                     rect.x() + 6, y + 3, Ui.TEXT, false);
             g.drawString(font, KeybindOverviewScreen.clip(font, group.functions().stream().limit(2)
                     .map(f -> f.modId() + ":" + f.keybindingId()).reduce((a, b) -> a + ", " + b).orElse(""),
                     rect.width() - 8), rect.x() + 6, y + 14, Ui.TEXT_DIM, false);
-            if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
+            if (rect.contains(mouseX, mouseY) && mouseY >= vpTop && mouseY < vpBottom) Ui.hoverTooltip(g, font,
                     "gui.keybindoverview.tooltip.catalog_group_row", mouseX, mouseY);
         }
+        } finally { g.disableScissor(); }
         if (error != null) {
             int toastMaxW = Math.min(w, width - Ui.S16);
             Ui.pill(g, font, width / 2, Math.max(24, Math.min(listBottom - 16, Ui.toastY(height, font.lineHeight))),

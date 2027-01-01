@@ -14,6 +14,7 @@ public final class CatalogImportScreen extends Screen {
     private final CatalogScreen parent;
     private EditBox pathBox;
     private String error;
+    private java.util.List<CoexistenceCatalogs.View> preImportViews;
 
     public CatalogImportScreen(CatalogScreen parent) {
         super(ModLanguage.text("gui.keybindoverview.catalog_import"));
@@ -65,6 +66,7 @@ public final class CatalogImportScreen extends Screen {
     }
 
     private void tryImport() {
+        preImportViews = CoexistenceCatalogStore.views();
         final Path source;
         try { source = Path.of(pathBox.getValue().trim()); }
         catch (Exception e) { System.err.println("[KeybindOverview] invalid import path (" + e.getClass().getSimpleName() + ")"); error = ModLanguage.get("gui.keybindoverview.coexistence_error.path"); return; }
@@ -86,6 +88,14 @@ public final class CatalogImportScreen extends Screen {
     }
 
     private void success(Path source) {
+        for (var cv : CoexistenceCatalogStore.views()) {
+            if (!cv.valid() || cv.catalog() == null) continue;
+            CoexistenceCatalogs.View pv = preImportViews == null ? null : preImportViews.stream().filter(x -> x.catalog() != null && x.catalog().id().equals(cv.catalog().id())).findFirst().orElse(null);
+            if (pv == null || !java.util.Objects.equals(pv.catalog(), cv.catalog())) {
+                KeybindOverviewScreen.recordCatalogUndo(cv.catalog().id(), pv != null ? pv.catalog() : null, pv != null && pv.file() != null);
+            }
+            break;
+        }
         parent.refreshAfterEdit();
         org.slf4j.LoggerFactory.getLogger("keybindoverview").info("Imported catalog file: {}", source.getFileName()); parent.say(ModLanguage.get("gui.keybindoverview.catalog_imported", source.getFileName() != null ? source.getFileName().toString() : source.toString()), Ui.OK);
         minecraft.setScreen(parent);

@@ -36,7 +36,18 @@ public class CoexistenceGroupWizardScreen extends Screen {
         super.init();
         CoexistenceCatalogStore.load();
         List<CoexistenceCatalogs.View> valid = validViews();
-        if (valid.isEmpty()) return;
+        if (valid.isEmpty()) {
+            int bw = Math.min(170, (Ui.wideW(this.width) - 16) / 3);
+            int bx = (this.width - (bw * 3 + 16)) / 2;
+            int by = this.height - 34;
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.wizard_back"),
+                    "gui.keybindoverview.tooltip.back", bx, by, bw, Ui.BTN_H, b -> onClose()));
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.wizard_new_catalog"),
+                    "gui.keybindoverview.tooltip.catalog_add", bx + bw + 8, by, bw, Ui.BTN_H, b -> { newCatalog(); step = 1; }));
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.catalog_restore_default"),
+                    "gui.keybindoverview.tooltip.catalog_restore_default", bx + 2 * (bw + 8), by, bw, Ui.BTN_H, b -> restoreDefaultHere()));
+            return;
+        }
 
         if (catalogId == null || CoexistenceCatalogStore.find(catalogId) == null) {
             catalogId = valid.get(0).catalog().id();
@@ -68,8 +79,11 @@ public class CoexistenceGroupWizardScreen extends Screen {
                         : "gui.keybindoverview.coexistence_state_disabled");
                 addRenderableWidget(Ui.button(font, st, "gui.keybindoverview.tooltip.catalog_toggle",
                         x + contentW - statusW, y, statusW, 24, b -> {
-                    CoexistenceCatalogStore.setEnabled(c.id(), !c.enabled());
-                    CoexistenceCatalogStore.reload();
+                    CoexistenceCatalogs.View beforeC = CoexistenceCatalogStore.find(c.id());
+                    if (CoexistenceCatalogStore.setEnabled(c.id(), !c.enabled())) {
+                        if (beforeC != null) KeybindOverviewScreen.recordCatalogUndo(c.id(), beforeC.catalog(), beforeC.file() != null);
+                        CoexistenceCatalogStore.reload();
+                    }
                     rebuildWidgets();
                 }));
             }
@@ -92,7 +106,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
                 CoexistenceCatalogs.Group g = groups.get(i);
                 int y = top + (i - scroll) * rowH;
                 Component label = Component.literal(ModLanguage.get("gui.keybindoverview.wizard_group_info",
-                        g.name(), String.valueOf(g.functions().size())));
+                        CoexistenceGroupEdits.distinctGroupName(groups, g), String.valueOf(g.functions().size())));
                 addRenderableWidget(Ui.button(font, label, "gui.keybindoverview.tooltip.catalog_group_edit", x, y, contentW, 24, b -> openGroupEditor(g)));
             }
             int by = bottomBarY;
@@ -107,6 +121,12 @@ public class CoexistenceGroupWizardScreen extends Screen {
                     "gui.keybindoverview.tooltip.catalog_group_add", x + half + Ui.S8, by, contentW - half - Ui.S8, Ui.BTN_H,
                     b -> openGroupEditor(null)));
         }
+    }
+
+    @Override
+    public void onClose() {
+        // Vanilla Screen.onClose() clears the screen stack; return to the real parent instead.
+        if (this.minecraft != null) this.minecraft.setScreen(parent);
     }
 
     private List<CoexistenceCatalogs.View> validViews() {
@@ -125,6 +145,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
         String name = ModLanguage.get("gui.keybindoverview.wizard_new_catalog_name", String.valueOf(views.size() + 1));
         CoexistenceCatalogs.Catalog created = new CoexistenceCatalogs.Catalog(id, name, "", "", true, List.of());
         if (CoexistenceCatalogStore.saveNew(created)) {
+            KeybindOverviewScreen.recordCatalogUndo(created.id(), null, false);
             CoexistenceCatalogStore.reload();
             catalogId = created.id();
         }
@@ -132,77 +153,51 @@ public class CoexistenceGroupWizardScreen extends Screen {
     }
 
     private void openGroupEditor(CoexistenceCatalogs.Group group) {
-        final String targetId = this.catalogId;
-        String rid = this.focusRuleId;
-        this.minecraft.setScreen(new CatalogGroupScreen(this, group, saved -> {
-            CoexistenceCatalogs.View v = CoexistenceCatalogStore.find(targetId);
-            if (v == null) return;
-            CoexistenceCatalogs.Catalog updated = CoexistenceGroupEdits.upsertGroup(v.catalog(), saved);
-            if (!CoexistenceCatalogStore.saveExisting(updated)) return;
+        openWizardGroup(catalogId, group, null);
+    }
+
+    private void openWizardGroup(String targetId, CoexistenceCatalogs.Group group, String errorMsg) {
+        CatalogGroupScreen screen = new CatalogGroupScreen(this, group, g -> saveWizardGroup(targetId, g));
+        if (errorMsg != null) screen.withErrorMessage(errorMsg);
+        this.minecraft.setScreen(screen);
+    }
+
+    private void saveWizardGroup(String targetId, CoexistenceCatalogs.Group saved) {
+        CoexistenceCatalogs.View v = CoexistenceCatalogStore.find(targetId);
+        if (v == null) { this.minecraft.setScreen(this); return; }
+        if (CoexistenceGroupEdits.nameTakenByOther(v.catalog(), saved)) {
+            openWizardGroup(targetId, saved, ModLanguage.get("gui.keybindoverview.group_name_exists"));
+            return;
+        }
+        CoexistenceCatalogs.Catalog updated = CoexistenceGroupEdits.upsertGroup(v.catalog(), saved);
+        if (!CoexistenceCatalogStore.saveExisting(updated)) { this.minecraft.setScreen(this); return; }
+        KeybindOverviewScreen.recordCatalogUndo(targetId, v.catalog(), v.file() != null);
+        CoexistenceCatalogStore.reload();
+        if (undoOwner != null) undoOwner.refreshCoexistence();
+        if (onSaved != null) onSaved.run();
+        this.minecraft.setScreen(this);
+    }
+    private void restoreDefaultHere() {
+        CoexistenceCatalogs.Catalog def = new CoexistenceCatalogs.Catalog(CoexistenceCatalogStore.QUICK_CATALOG_ID,
+                ModLanguage.get("gui.keybindoverview.default_catalog_name"), "", "", true, List.of());
+        CoexistenceCatalogs.View existing = CoexistenceCatalogStore.find(def.id());
+        KeybindColors.setDefaultCatalogSuppressed(false);
+        boolean ok = existing != null ? CoexistenceCatalogStore.saveExisting(def) : CoexistenceCatalogStore.saveNew(def);
+        if (ok) {
+            KeybindOverviewScreen.recordCatalogUndo(def.id(), null, false);
+            CoexistenceCatalogStore.clearDefaultSuppression();
             CoexistenceCatalogStore.reload();
-            if (undoOwner != null) undoOwner.refreshCoexistence();
-            if (onSaved != null) onSaved.run();
-            CoexistenceGroupWizardScreen back = new CoexistenceGroupWizardScreen(parent, undoOwner, null, onSaved);
-            back.catalogId = targetId;
-            back.step = 2;
-            back.savedMessage = ModLanguage.get("gui.keybindoverview.wizard_saved_group", saved.name());
-            this.minecraft.setScreen(back);
-        }, rid));
-    }
-
-    @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        int contentW = Ui.wideW(this.width);
-        int x = Ui.wideX(this.width);
-        g.fill(x - 6, 52, x + contentW + 6, this.height - 42, 0x7014181E);
-        g.drawCenteredString(this.font, ModLanguage.text(step == 1 ? "gui.keybindoverview.wizard_title_1" : "gui.keybindoverview.wizard_title_2"), this.width / 2, 16, 0xFFFFFFFF);
-        String sub;
-        if (step == 1) {
-            sub = ModLanguage.get("gui.keybindoverview.wizard_step1_hint");
-        } else {
-            CoexistenceCatalogs.Catalog cat = CoexistenceCatalogStore.find(catalogId) != null
-                    ? CoexistenceCatalogStore.find(catalogId).catalog() : null;
-            sub = cat != null ? ModLanguage.get("gui.keybindoverview.wizard_catalog_info", CoexistenceCatalogs.displayLabel(cat, cat.name(), ModLanguage.get("gui.keybindoverview.default_catalog_name")),
-                    ModLanguage.get(cat.enabled() ? "gui.keybindoverview.coexistence_state_enabled"
-                            : "gui.keybindoverview.coexistence_state_disabled")) : "";
-        }
-        g.drawString(this.font, KeybindOverviewScreen.clip(this.font, sub, contentW), x, 40, Ui.TEXT_DIM, false);
-        if (step == 2) {
-            String hint = savedMessage != null ? savedMessage : ModLanguage.get("gui.keybindoverview.wizard_step2_hint");
-            int color = savedMessage != null ? Ui.OK : Ui.TEXT_DIM;
-            g.drawString(this.font, KeybindOverviewScreen.clip(this.font, hint, contentW),
-                    x, this.height - 46, color, false);
-            CoexistenceCatalogs.Catalog cat = CoexistenceCatalogStore.find(catalogId) != null
-                    ? CoexistenceCatalogStore.find(catalogId).catalog() : null;
-            if (cat != null && cat.groups().isEmpty()) {
-                g.drawCenteredString(this.font, ModLanguage.get("gui.keybindoverview.wizard_no_groups"),
-                        this.width / 2, 96, Ui.TEXT_FAINT);
-            }
-        }
-        super.render(g, mouseX, mouseY, delta);
-    }
-
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (scrollY != 0) {
-            scroll += scrollY < 0 ? 1 : -1;
-            rebuildWidgets();
-            return true;
-        }
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-    }
-
-    @Override
-    public void onClose() {
-        if (step == 2) {
+            catalogId = def.id();
             step = 1;
-            scroll = 0;
-            rebuildWidgets();
-        } else if (this.minecraft != null) {
-            this.minecraft.setScreen(parent);
         }
+        rebuildWidgets();
     }
 
-    @Override
-    public boolean isPauseScreen() { return false; }
+    private void backWithNameError(String cid, String name) {
+        CoexistenceGroupWizardScreen back = new CoexistenceGroupWizardScreen(parent, undoOwner, focusRuleId, onSaved);
+        back.catalogId = cid;
+        back.step = 2;
+        back.savedMessage = ModLanguage.get("gui.keybindoverview.group_name_exists") + ": " + name;
+        this.minecraft.setScreen(back);
+    }
 }

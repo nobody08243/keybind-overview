@@ -67,7 +67,8 @@ public class KeybindOverviewScreen extends Screen {
     private int barX;
     private int barY;
     private int barRowHeight = 14;
-    private int barScroll = 0;
+    private final SmoothScroll barSmooth = new SmoothScroll();
+    private double barScrollPos;
     private int barVisibleRows = 0;
     private int lastCurrentGroup = -1;
     private final List<int[]> barArrowRects = new ArrayList<>();
@@ -105,7 +106,9 @@ public class KeybindOverviewScreen extends Screen {
                               Object malilib, String oldMalilibStr) {}
     private record CatalogUndo(String id, CoexistenceCatalogs.Catalog before, boolean beforePersonal) {
         boolean restore() {
-            if (before == null || !beforePersonal) return CoexistenceCatalogStore.archive(id);
+            if (before == null) return CoexistenceCatalogStore.archive(id);
+            CoexistenceCatalogStore.clearDefaultSuppression();
+            if (!beforePersonal) { CoexistenceCatalogs.View cur = CoexistenceCatalogStore.find(id); if (cur != null && cur.file() != null) return CoexistenceCatalogStore.setEnabled(id, before.enabled()); return true; }
             CoexistenceCatalogs.View current = CoexistenceCatalogStore.find(id);
             return current == null ? CoexistenceCatalogStore.saveNew(before)
                     : CoexistenceCatalogStore.saveExisting(before);
@@ -239,14 +242,14 @@ public class KeybindOverviewScreen extends Screen {
             Ui.measuredWidth(font, smartFilterLabel())
         };
         List<Component> actionLabels = List.of(findLabel(), hideUnboundLabel(), undoLabel(),
-                ModLanguage.text("gui.keybindoverview.export_short"), ModLanguage.text("gui.keybindoverview.presets_short"),
+                ModLanguage.text("gui.keybindoverview.export_snapshot"), ModLanguage.text("gui.keybindoverview.presets_short"),
                 colorblindLabel());
         double[] row2Weights = {
             Ui.measuredWidth(font, actionLabels.get(0)), Ui.measuredWidth(font, actionLabels.get(1)),
-            Ui.measuredWidth(font, actionLabels.get(2)), Ui.measuredWidth(font, actionLabels.get(3)),
-            Ui.measuredWidth(font, actionLabels.get(4)), Ui.measuredWidth(font, actionLabels.get(5)),
-            Ui.measuredWidth(font, hiddenCoexistenceLabel()),
-            Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.quick_group_btn"))
+            Ui.measuredWidth(font, actionLabels.get(2)), Ui.measuredWidth(font, actionLabels.get(5)),
+            Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.menu_import")),
+            Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.menu_groups")),
+            Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.hints_button"))
         };
         Component hintLabel = ModLanguage.text("gui.keybindoverview.hints_button");
         int hintW = Math.max(54, Ui.measuredWidth(font, hintLabel) + 10);
@@ -276,6 +279,7 @@ public class KeybindOverviewScreen extends Screen {
             b.setMessage(filterLabel());
             rebuild(false);
         });
+        filterButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.filter")));
         addRenderableWidget(filterButton);
         addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.view_keyboard"),
                 "gui.keybindoverview.tooltip.view_keyboard", kr.x(), kr.y(), kr.width(), kr.height(),
@@ -314,30 +318,26 @@ public class KeybindOverviewScreen extends Screen {
                 r2.get(2).x(), r2.get(2).y(), r2.get(2).width(), r2.get(2).height(), b -> performUndo());
         updateUndoButton();
         addRenderableWidget(undoButton);
-        addRenderableWidget(Ui.button(font, actionLabels.get(3), "gui.keybindoverview.tooltip.export",
-                r2.get(3).x(), r2.get(3).y(), r2.get(3).width(), r2.get(3).height(), b -> exportSnapshot()));
-        addRenderableWidget(Ui.button(font, actionLabels.get(4), "gui.keybindoverview.tooltip.profiles",
-                r2.get(4).x(), r2.get(4).y(), r2.get(4).width(), r2.get(4).height(),
-                b -> closeTo(new ProfileScreen(this))));
+        MainToolbarLayout.Rect ioR = r2.get(4);
+        ioMenuButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.menu_import"), "gui.keybindoverview.tooltip.menu_import",
+                ioR.x(), ioR.y(), ioR.width(), ioR.height(), b -> toggleToolbarMenu("io"));
+        ioMenuButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.menu_import")));
+        addRenderableWidget(ioMenuButton);
         colorblindButton = Ui.button(font, colorblindLabel(), "gui.keybindoverview.tooltip.colorblind",
-                r2.get(5).x(), r2.get(5).y(), r2.get(5).width(), r2.get(5).height(), b -> {
+                r2.get(3).x(), r2.get(3).y(), r2.get(3).width(), r2.get(3).height(), b -> {
             KeybindColors.setColorblind(!KeybindColors.isColorblind());
             b.setMessage(colorblindLabel());
             rebuild(false);
         });
         addRenderableWidget(colorblindButton);
 
-        hiddenCoexistenceButton = Ui.button(font, hiddenCoexistenceLabel(), "gui.keybindoverview.tooltip.coexistence_manage",
-                r2.get(6).x(), r2.get(6).y(), r2.get(6).width(), r2.get(6).height(),
-                b -> closeTo(new CoexistenceScreen(this, null)));
-        addRenderableWidget(hiddenCoexistenceButton);
-        quickGroupButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.quick_group_btn"),
-                "gui.keybindoverview.tooltip.quick_group_btn",
-                r2.get(7).x(), r2.get(7).y(), r2.get(7).width(), r2.get(7).height(),
-                b -> closeTo(new CoexistenceGroupWizardScreen(this, this, null, this::refreshCoexistence)));
-        addRenderableWidget(quickGroupButton);
+        MainToolbarLayout.Rect gr = r2.get(5);
+        groupsMenuButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.menu_groups"), "gui.keybindoverview.tooltip.menu_groups",
+                gr.x(), gr.y(), gr.width(), gr.height(), b -> toggleToolbarMenu("groups"));
+        groupsMenuButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.menu_groups")));
+        addRenderableWidget(groupsMenuButton);
 
-        MainToolbarLayout.Rect hr = layout.hintButton();
+        MainToolbarLayout.Rect hr = r2.get(6);
         hintButton = Ui.button(font, hintLabel, "gui.keybindoverview.tooltip.hints_button",
                 hr.x(), hr.y(), hr.width(), hr.height(), b -> closeTo(new HintsScreen(this)));
         hintButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.hints_button")));
@@ -388,11 +388,11 @@ public class KeybindOverviewScreen extends Screen {
 
     @Override
     public void resize(int width, int height) {
+        closeToolbarMenus();
         String q = searchBox != null ? searchBox.getValue() : "";
         super.resize(width, height);
         searchBox.setValue(q);
     }
-
     /** Plays the exit animation, then swaps - only if this screen is still the active one. */
     private void closeTo(Screen target) {
         if (transition.closing()) return;
@@ -657,8 +657,13 @@ public class KeybindOverviewScreen extends Screen {
         return hiddenMatched > 0 || hiddenUnbound > 0;
     }
 
+    private Button ioMenuButton, groupsMenuButton;
+    private String openToolbarMenu;
+    private final java.util.List<MainToolbarLayout.Rect> menuItemRects = new java.util.ArrayList<>();
+    private final java.util.List<String[]> menuItemKeys = new java.util.ArrayList<>();
+    private final java.util.List<Runnable> menuItemActions = new java.util.ArrayList<>();
     private int footerReservedHeight() {
-        return Ui.BTN_H + Ui.S8 + 6;
+        return Ui.S16 + 10;
     }
 
     /** Dynamically adjusts list bounds so hints above and notices/footer below never overlap rows. */
@@ -1199,8 +1204,10 @@ public class KeybindOverviewScreen extends Screen {
 
     private int barIndexAt(double mouseX, double mouseY) {
         int barWidth = INDEX_BAR_WIDTH - 12;
-        return IndexBarHitMath.indexAt(mouseX, mouseY, barX, barX + barWidth,
-                barY, barRowHeight, barVisibleRows, barScroll, visibleGroupNames.size());
+        int idx = SmoothScroll.rowIndexAt(mouseY, barY, barRowHeight, barScrollPos);
+        if (mouseX < barX || mouseX >= barX + barWidth || mouseY < barY || mouseY >= barY + barRowHeight * barVisibleRows
+                || idx < 0 || idx >= visibleGroupNames.size()) return -1;
+        return idx;
     }
 
     private String shortIndexLabel(String full, int maxW) {
@@ -1222,7 +1229,7 @@ public class KeybindOverviewScreen extends Screen {
         int idx = barIndexAt(mouseX, mouseY);
         if (idx < 0) return -1;
         int barWidth = INDEX_BAR_WIDTH - 12;
-        int rowTop = barY + (idx - barScroll) * barRowHeight;
+        int rowTop = SmoothScroll.rowScreenY(barY, barRowHeight, idx, barScrollPos);
         int textWidth = this.font.width(visibleGroupNames.get(idx));
         return IndexBarHitMath.nameTextAt(mouseX, mouseY, barX, barX + barWidth, textWidth,
                 rowTop, barRowHeight, this.font.lineHeight) ? idx : -1;
@@ -1235,6 +1242,9 @@ public class KeybindOverviewScreen extends Screen {
         SessionState.mouseButtons.noteButton(event.button());
         double mx = event.x();
         double my = event.y();
+        if (openToolbarMenu != null) {
+            if (handleToolbarMenuClick(mx, my, event.button())) return true;
+        }
         // Capture owns input even during an old transition or the entrance lock.
         if (capturing != null) {
             return handleCaptureClick(event, doubled, mx, my);
@@ -1290,7 +1300,7 @@ public class KeybindOverviewScreen extends Screen {
             }
             for (int[] r : barArrowRects) {
                 if (mx >= r[0] && mx <= r[2] && my >= r[1] && my <= r[3]) {
-                    barScroll += r[4];
+                    barSmooth.scrollByPixels(r[4] * barRowHeight * SmoothScroll.DEFAULT_STEP_LINES);
                     return true;
                 }
             }
@@ -1353,8 +1363,12 @@ public class KeybindOverviewScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
-        if (key == GLFW.GLFW_KEY_ESCAPE
-                && RebindEscapePolicy.onEscape(capturing != null) == RebindEscapePolicy.Action.CANCEL_CAPTURE) {
+        EscNavigation.Step escStep = key == GLFW.GLFW_KEY_ESCAPE
+                ? EscNavigation.resolve(openToolbarMenu != null, false, capturing != null, findMode,
+                        searchBox != null && searchBox.isFocused())
+                : null;
+        if (openToolbarMenu != null) { if (key == GLFW.GLFW_KEY_ESCAPE) closeToolbarMenus(); else if (key == GLFW.GLFW_KEY_Z && event.modifiers() != 0) { closeToolbarMenus(); performUndo(); } return true; }
+        if (escStep == EscNavigation.Step.CANCEL_CAPTURE) {
             cancelCaptureImmediately();
             return true;
         }
@@ -1368,7 +1382,7 @@ public class KeybindOverviewScreen extends Screen {
             return true;
         }
         if (findMode && !searchBox.isFocused()) {
-            if (key == GLFW.GLFW_KEY_ESCAPE) {
+            if (escStep == EscNavigation.Step.EXIT_FIND) {
                 exitFindMode();
                 rebuild(false);
                 return true;
@@ -1543,9 +1557,11 @@ public class KeybindOverviewScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         // Capture owns the wheel before any entrance/close gate: no queued key may leak out.
         if (capturing != null) return true;
+        if (openToolbarMenu != null) return true;
         if (transition.tick() || transition.closing() || inputLocked()) return true;
         if (overIndexBar(mouseX, mouseY) && !visibleGroupNames.isEmpty()) {
-            barScroll += scrollY > 0 ? -1 : 1;
+            barSmooth.setBounds(visibleGroupNames.size() * barRowHeight, barRowHeight * barVisibleRows);
+            barSmooth.onWheel(scrollY, barRowHeight * SmoothScroll.DEFAULT_STEP_LINES);
             return true;
         }
         if (list.isMouseOver(mouseX, mouseY) && Anim.enabled() && !list.isScrollbarDragging()) {
@@ -1562,7 +1578,7 @@ public class KeybindOverviewScreen extends Screen {
     private void tickSmoothScroll() {
         long now = Util.getMillis();
         if (lastScrollFrameMs == 0L) lastScrollFrameMs = now - 16L;
-        float dt = (now - lastScrollFrameMs) / 1000f;
+        float dt = Math.min(0.05f, (now - lastScrollFrameMs) / 1000f);
         lastScrollFrameMs = now;
         if (dt <= 0f) return;
         if (list == null) return;
@@ -1728,6 +1744,7 @@ public class KeybindOverviewScreen extends Screen {
         }
         renderIndexBar(g, mouseX, mouseY);
         renderFooter(g);
+        renderToolbarMenus(g, mouseX, mouseY);
 
         int overlay = transition.overlayArgb();
         if (overlay != 0) {
@@ -1809,7 +1826,7 @@ public class KeybindOverviewScreen extends Screen {
     private void renderFooter(GuiGraphics g) {
         int leftX = Ui.wideX(this.width);
         int hintW = hintButton != null ? hintButton.getWidth() : 64;
-        int maxW = Math.max(40, this.width - leftX - hintW - Ui.S16);
+        int maxW = Math.max(40, this.width - leftX - Ui.S16);
         int y = this.height - Ui.BTN_H - Ui.S8 + 5;
         long now = Util.getMillis();
         if (toastText != null && now < toastUntil) {
@@ -1829,6 +1846,8 @@ public class KeybindOverviewScreen extends Screen {
                         leftX, y, Ui.WARN, false);
             } else if (footerErrorCode != null) {
                 clearCachedFooterError();
+            } else if (KeybindGroups.hiddenCoexistencePairs() > 0) {
+                g.drawString(this.font, clip(this.font, hiddenCoexistenceLabel().getString(), maxW), leftX, y, 0xFF55FFFF, false);
             }
         }
     }
@@ -1962,46 +1981,48 @@ public class KeybindOverviewScreen extends Screen {
         // scroll is yanked back every frame.
         if (current != lastCurrentGroup) {
             lastCurrentGroup = current;
-            if (current < barScroll) barScroll = current;
-            if (current >= barScroll + barVisibleRows) barScroll = current - barVisibleRows + 1;
+            barSmooth.ensureIndexVisible(Math.max(0, current), barRowHeight, barRowHeight * barVisibleRows);
         }
-        barScroll = Math.max(0, Math.min(maxScroll, barScroll));
+        barSmooth.setBounds(n * barRowHeight, barRowHeight * barVisibleRows);
+        double bs = barSmooth.update(Util.getMillis());
+        barScrollPos = bs;
         barY = top + arrowH;
         int barWidth = INDEX_BAR_WIDTH - 12;
 
         hoveredBarIndex = barIndexAt(mouseX, mouseY);
-        hoveredNameTooltipIndex = barNameTooltipAt(mouseX, mouseY);
+        hoveredNameTooltipIndex = (hoveredBarIndex >= 0 && hoveredBarIndex < n && this.font.width(visibleGroupNames.get(hoveredBarIndex)) > barWidth) ? hoveredBarIndex : -1;
 
         g.fill(barX - 4, barY - 2, barX + barWidth + 4, barY + barRowHeight * barVisibleRows + 2, 0x40303440);
 
         if (maxScroll > 0) {
             int cx = barX + barWidth / 2;
-            Ui.triangle(g, cx, top + 3, false, barScroll > 0 ? Ui.TEXT : Ui.TEXT_FAINT);
+            Ui.triangle(g, cx, top + 3, false, bs > 0.5 ? Ui.TEXT : Ui.TEXT_FAINT);
             Ui.triangle(g, cx, bottom - arrowH + 4, true,
-                    barScroll < maxScroll ? Ui.TEXT : Ui.TEXT_FAINT);
+                    bs < barSmooth.maxScroll() - 0.5 ? Ui.TEXT : Ui.TEXT_FAINT);
             barArrowRects.add(new int[]{barX - 4, top, barX + barWidth + 4, top + arrowH, -1});
             barArrowRects.add(new int[]{barX - 4, bottom - arrowH, barX + barWidth + 4, bottom, 1});
         }
 
         long marqueeNow = Util.getMillis();
-        for (int i = 0; i < barVisibleRows; i++) {
-            int idx = i + barScroll;
-            if (idx >= n) break;
-            String label = shortIndexLabel(visibleGroupNames.get(idx), INDEX_BAR_WIDTH - 18);
+        int barStart = SmoothScroll.firstDrawnIndex(bs, barRowHeight, n);
+        int barEnd = SmoothScroll.lastDrawnExclusive(bs, barRowHeight, barRowHeight * barVisibleRows, n);
+        g.enableScissor(barX - 4, barY, barX + barWidth + 4, barY + barRowHeight * barVisibleRows);
+        try {
+        for (int idx = barStart; idx < barEnd; idx++) {
+            String label = visibleGroupNames.get(idx);
             int color = idx == current ? Ui.ACCENT : (idx == hoveredBarIndex ? Ui.TEXT : Ui.TEXT_DIM);
-            int textY = barY + i * barRowHeight + (barRowHeight - this.font.lineHeight) / 2;
-            int textWidth = this.font.width(label);
-            int textLeft = textWidth <= barWidth ? barX + (barWidth - textWidth) / 2 : barX;
-            int visibleWidth = Math.min(textWidth, barWidth);
-            IndexMarquee.draw(g, this.font, label, textLeft, textY, visibleWidth, color, true,
-                    marqueeNow, idx == hoveredBarIndex,
-                    indexMarqueeClocks.computeIfAbsent(visibleGroupKeys.get(idx),
-                            k -> new IndexMarquee.Clock()));
+            int rowY = SmoothScroll.rowScreenY(barY, barRowHeight, idx, bs);
+            int textY = rowY + (barRowHeight - this.font.lineHeight) / 2;
+            String shown = clip(this.font, label, barWidth);
+            int shownW = this.font.width(shown);
+            int left = barX + Math.max(0, (barWidth - shownW) / 2);
+            g.drawString(this.font, shown, left, textY, color, false);
         }
-
+        } finally { g.disableScissor(); }
         // The full-name tooltip has its own narrow center target; item clicks still use the whole row.
-        if (hoveredNameTooltipIndex >= 0 && hoveredNameTooltipIndex < n) {
-            String full = visibleGroupNames.get(hoveredNameTooltipIndex);
+        int tipIdx = hoveredNameTooltipIndex >= 0 ? hoveredNameTooltipIndex : (hoveredBarIndex >= barStart && hoveredBarIndex < barEnd ? hoveredBarIndex : -1);
+        if (tipIdx >= 0 && tipIdx < n) {
+            String full = visibleGroupNames.get(tipIdx);
             g.setComponentTooltipForNextFrame(this.font, List.of(Component.literal(full)), mouseX, mouseY);
         }
     }
@@ -2018,4 +2039,70 @@ public class KeybindOverviewScreen extends Screen {
 
 
     Screen kbo$parent() { return parent; }
-}
+
+    private void closeToolbarMenus() {
+        openToolbarMenu = null;
+        menuItemRects.clear();
+        menuItemKeys.clear();
+        menuItemActions.clear();
+    }
+
+    private void toggleToolbarMenu(String which) {
+        if (which.equals(openToolbarMenu)) { closeToolbarMenus(); return; }
+        closeToolbarMenus();
+        MainToolbarLayout.Rect anchor;
+        if ("io".equals(which)) {
+            anchor = new MainToolbarLayout.Rect(ioMenuButton.getX(), ioMenuButton.getY(), ioMenuButton.getWidth(), ioMenuButton.getHeight());
+            addToolbarMenuItem("gui.keybindoverview.export_snapshot", this::exportSnapshot);
+            addToolbarMenuItem("gui.keybindoverview.presets_short", () -> closeTo(new ProfileScreen(this)));
+        } else {
+            anchor = new MainToolbarLayout.Rect(groupsMenuButton.getX(), groupsMenuButton.getY(), groupsMenuButton.getWidth(), groupsMenuButton.getHeight());
+            addToolbarMenuItem("gui.keybindoverview.quick_group_btn", () -> closeTo(new CoexistenceGroupWizardScreen(this, this, null, this::refreshCoexistence)));
+            addToolbarMenuItem("gui.keybindoverview.menu_coexistence", () -> closeTo(new CoexistenceScreen(this, null)));
+        }
+        int maxW = 120;
+        for (String[] mk : menuItemKeys) maxW = Math.max(maxW, Ui.measuredWidth(font, ModLanguage.text(mk[0])) + 16);
+        menuItemRects.addAll(MainToolbarLayout.popupItems(anchor, menuItemActions.size(), Ui.BTN_H, maxW, 2, width, height));
+        openToolbarMenu = which;
+    }
+    private void addToolbarMenuItem(String labelKey, Runnable action) {
+        menuItemKeys.add(new String[]{labelKey});
+        menuItemActions.add(action);
+    }
+
+    private boolean handleToolbarMenuClick(double mx, double my, int button) {
+        if (button != 0) { closeToolbarMenus(); return true; }
+        if (ioMenuButton != null && mx >= ioMenuButton.getX() && mx < ioMenuButton.getX() + ioMenuButton.getWidth()
+                && my >= ioMenuButton.getY() && my < ioMenuButton.getY() + ioMenuButton.getHeight()) {
+            toggleToolbarMenu("io");
+            return true;
+        }
+        if (groupsMenuButton != null && mx >= groupsMenuButton.getX() && mx < groupsMenuButton.getX() + groupsMenuButton.getWidth()
+                && my >= groupsMenuButton.getY() && my < groupsMenuButton.getY() + groupsMenuButton.getHeight()) {
+            toggleToolbarMenu("groups");
+            return true;
+        }
+        for (int i = 0; i < menuItemRects.size() && i < menuItemActions.size(); i++) {
+            MainToolbarLayout.Rect r = menuItemRects.get(i);
+            if (mx >= r.x() && mx < r.right() && my >= r.y() && my < r.bottom()) {
+                Runnable run = menuItemActions.get(i);
+                closeToolbarMenus();
+                run.run();
+                return true;
+            }
+        }
+        closeToolbarMenus();
+        return true;
+    }
+
+    private void renderToolbarMenus(GuiGraphics g, int mouseX, int mouseY) {
+        if (openToolbarMenu == null) return;
+        for (int i = 0; i < menuItemRects.size() && i < menuItemKeys.size(); i++) {
+            MainToolbarLayout.Rect r = menuItemRects.get(i);
+            boolean hov = mouseX >= r.x() && mouseX < r.right() && mouseY >= r.y() && mouseY < r.bottom();
+            g.fill(r.x() - 1, r.y() - 1, r.right() + 1, r.bottom() + 1, 0xFF5A6A7E);
+            g.fill(r.x(), r.y(), r.right(), r.bottom(), hov ? 0xFF3A4A5E : 0xFF1B2028);
+            String lbl = clip(this.font, ModLanguage.get(menuItemKeys.get(i)[0]), r.width() - 8);
+            g.drawString(this.font, lbl, r.x() + 4, r.y() + (r.height() - this.font.lineHeight) / 2 + 1, 0xFFFFFFFF, false);
+        }
+    }}

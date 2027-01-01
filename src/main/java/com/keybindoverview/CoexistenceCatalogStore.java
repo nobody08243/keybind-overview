@@ -72,11 +72,15 @@ public final class CoexistenceCatalogStore {
      *
      * @return result containing the pre-change snapshot for undo, or null on failure
      */
+    private static String lastQuickError;
+    public static String lastQuickError() { return lastQuickError; }
     public static QuickSaveResult saveQuickGroup(CoexistenceCatalogs.Group group) {
+        lastQuickError = null;
         if (group == null || !group.usable()) return null;
         CoexistenceCatalogs.View existing = repo().find(QUICK_CATALOG_ID);
         CoexistenceCatalogs.Catalog before = existing != null ? existing.catalog() : null;
         boolean hadFile = existing != null && existing.file() != null;
+        if (before != null && CoexistenceGroupEdits.nameTakenByOther(before, group)) { lastQuickError = "group_name_exists"; return null; }
         List<CoexistenceCatalogs.Group> groups = CoexistenceGroupEdits.upsertGroup(before != null ? before : new CoexistenceCatalogs.Catalog(QUICK_CATALOG_ID, "", "", "", true, List.of()), group).groups();
         CoexistenceCatalogs.Catalog updated = before != null
                 ? new CoexistenceCatalogs.Catalog(before.id(), before.name(), before.author(),
@@ -103,6 +107,12 @@ public final class CoexistenceCatalogStore {
     }
 
     private static boolean sessionDefaultArchived = false;
+
+    public static void clearDefaultSuppression() {
+        sessionDefaultArchived = false;
+        KeybindColors.setDefaultCatalogSuppressed(false);
+        repo().setSuppressDefaultCatalog(false);
+    }
 
     public static Path archiveBrokenFile(Path sourceFile) { return repo().archiveBrokenFile(sourceFile); }
     public static Path backupDir() { return repo().backupDir(); }

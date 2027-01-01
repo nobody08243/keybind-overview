@@ -36,7 +36,7 @@ class MainToolbarLayoutTest {
         assertTrue(l.listTop() < 76, "list top moves up from old three-row 94");
         assertTrue(l.listBottom() >= 480 - 34, "list extends close to bottom bar");
         assertTrue(l.bodyHeight() > 480 - 94 - 44, "body taller than old three-row layout");
-        assertTrue(l.hintButton().y() >= l.listBottom(), "hint button sits below list");
+        assertEquals(l.row2().get(l.row2().size() - 1), l.hintButton(), "hint slot is last row2 button");
         assertEquals(100 + w, l.hintButton().right(), "hint button right-aligned");
     }
 
@@ -47,4 +47,25 @@ class MainToolbarLayoutTest {
         assertNonOverlapping(l.all(), 10, 330);
         assertTrue(l.hintButton().right() <= 330);
     }
+
+    @Test
+    void compactToolbarAndDropdownsDoNotOverlapAt1600Scale2And640() {
+        for (int[] wh : new int[][]{{800, 450}, {640, 360}}) {
+            int w = UiTestWidth(wh[0]);
+            double[] r1 = {60, 60, 90};
+            double[] r2 = {56, 82, 48, 40, 48, 48, 58};
+            MainToolbarLayout.Layout l = MainToolbarLayout.compute(20, w, wh[1], 20, 4, 0.44, r1, r2, 60);
+            assertNonOverlapping(l.all(), 20, 20 + w);
+            assertEquals(l.row2().get(6), l.hintButton());
+            List<MainToolbarLayout.Rect> pop = MainToolbarLayout.popupItems(l.row2().get(4), 3, 20, 130, 2, wh[0], wh[1]);
+            assertEquals(3, pop.size());
+            assertNonOverlapping(pop, 0, wh[0]);
+            for (MainToolbarLayout.Rect r : pop) {
+                assertTrue(r.bottom() <= wh[1], "popup stays above bottom");
+                assertFalse(r.overlaps(l.row1().get(0)), "popup must not cover search box");
+            }
+        }
+    }
+
+    private static int UiTestWidth(int screenW) { return screenW - 40; }
 }

@@ -1,5 +1,6 @@
 package com.keybindoverview;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -7,7 +8,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.util.Util;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -21,16 +21,14 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Unified dual-pane coexistence group builder.
- *
- * <p>Pick functions on the left (1-click toggle, full SearchUtil pinyin/key/comment search,
- * plus All / Conflicts / Same-key filters) and review the group on the right (auto-named if
- * left blank, live conflict-reduction preview, 1-click remove). Supports both direct quick-save
- * into the enabled personal quick catalog and classic callback mode for CatalogEditScreen.
+ * Unified coexistence group builder (Add Group / Quick Save Group).
  */
 public final class CatalogGroupScreen extends Screen {
     private static final int LEFT_ROW_H = 26;
-    private static final int RIGHT_ROW_H = 24;
+    private static final int TOOLBAR_H = 20;
+    private static final String PRE = "gui.keybindoverview.";
+    /** In-memory session flag only: never written into config JSON or to disk. Resets on game restart. */
+    private static boolean sessionHintSuppressed = false;
 
     private final Screen parent;
     private final Consumer<CoexistenceCatalogs.Group> onSave;
@@ -46,42 +44,54 @@ public final class CatalogGroupScreen extends Screen {
     private final List<Choice> allChoices = new ArrayList<>();
     private final Map<String, Choice> choiceByRefKey = new HashMap<>();
     private List<Choice> filteredChoices = List.of();
-    private final List<ButtonFlow.Rect> leftRowRects = new ArrayList<>();
-    private final List<ButtonFlow.Rect> rightRowRects = new ArrayList<>();
-    private final List<ButtonFlow.Rect> rightRemoveRects = new ArrayList<>();
-    private final List<CoexistenceCatalogs.FunctionRef> rightRenderedRefs = new ArrayList<>();
 
     private EditBox nameBox;
     private EditBox descriptionBox;
     private EditBox searchBox;
-    private Button filterAllBtn;
-    private Button filterConflictBtn;
-    private Button filterSameKeyBtn;
+    private Button filterCycleBtn;
     private Button saveBtn;
+    private Button clearBtn;
+    private Button cancelBtn;
+    private CatalogGroupLayout.Layout lay;
 
     private String nameValue;
     private String descriptionValue;
     private String searchValue = "";
-    /** 0 = all, 1 = conflicts only, 2 = same key as selected. */
+    /** 0 = all, 1 = hard conflicts only, 2 = hard + potential conflicts. */
     private int filterMode = 0;
-    private int leftScroll = 0;
-    private int rightScroll = 0;
+    private final SmoothScroll leftSmooth = new SmoothScroll();
+    private double renderedLeftScroll;
+    private final SmoothScroll chipSmooth = new SmoothScroll();
+    private double renderedChipScroll;
+    private final Map<String, IndexMarquee.Clock> chipMarquees = new HashMap<>();
     private boolean initializedFocus = false;
 
     private int leftX, leftY, leftW, leftH;
-    private int rightX, rightY, rightW, rightH;
+    private int chipRowH = CatalogGroupLayout.CHIP_ROW_H;
     private String error = null;
+
+    private boolean tipInitialized = false;
+    private boolean tipVisible = true;
+    private boolean tipSuppressChecked = false;
+    private long tipOpenedAt = 0L;
+    private CatalogGroupLayout.Rect tipBox = null;
+    private CatalogGroupLayout.Rect tipCloseRect = null;
+    private CatalogGroupLayout.Rect tipCheckRect = null;
+
+    public CatalogGroupScreen withErrorMessage(String message) { this.error = message; return this; }
 
     private record Choice(CoexistenceCatalogs.FunctionRef ref, KeybindGroups.Group group,
                           KeybindGroups.BindEntry entry, int modColor, Set<String> keys) {
         String key() { return ref.key(); }
+        boolean hardConflict() {
+            return entry.conflict() == KeybindGroups.ConflictLevel.HARD;
+        }
         boolean conflicting() {
             return entry.conflict() == KeybindGroups.ConflictLevel.HARD
                     || entry.conflict() == KeybindGroups.ConflictLevel.POTENTIAL;
         }
     }
 
-    /** Callback constructor used by CatalogEditScreen. */
     public CatalogGroupScreen(Screen parent, CoexistenceCatalogs.Group group,
                               Consumer<CoexistenceCatalogs.Group> onSave) {
         this(parent, group, onSave, null);
@@ -108,7 +118,6 @@ public final class CatalogGroupScreen extends Screen {
         }
     }
 
-    /** Quick-add constructor: saves straight to the enabled personal catalog with undo support. */
     public static CatalogGroupScreen quickAdd(Screen parent, KeybindOverviewScreen undoOwner,
                                               String initialRuleId, Runnable onSaved) {
         return new CatalogGroupScreen(parent, undoOwner, initialRuleId, onSaved);
@@ -142,141 +151,81 @@ public final class CatalogGroupScreen extends Screen {
                         break;
                     }
                 }
-                if (selectedMap.isEmpty()) filterMode = 1;
             }
-            // If no conflicts exist, fall back cleanly to "All" so the list isn't empty on open.
-            if (filterMode == 1 && allChoices.stream().noneMatch(Choice::conflicting)) {
-                filterMode = 0;
-            }
-            if (filterMode == 2 && selectedMap.isEmpty()) {
-                filterMode = allChoices.stream().anyMatch(Choice::conflicting) ? 1 : 0;
-            }
+            if (filterMode == 1 && allChoices.stream().noneMatch(Choice::hardConflict)) filterMode = 0;
+            if (filterMode == 2 && allChoices.stream().noneMatch(Choice::conflicting)) filterMode = 0;
         }
 
-        int x = Ui.wideX(width);
-        int w = Ui.wideW(width);
-        boolean stackedTop = w < 440;
-        int topY = 28;
-        int nameW = stackedTop ? w : (w - Ui.S8) * 55 / 100;
-        int descX = stackedTop ? x : x + nameW + Ui.S8;
-        int descY = stackedTop ? topY + Ui.BTN_H + Ui.S4 + 10 : topY;
-        int descW = stackedTop ? w : w - nameW - Ui.S8;
+        if (!tipInitialized) {
+            tipInitialized = true;
+            tipOpenedAt = System.currentTimeMillis();
+            tipSuppressChecked = sessionHintSuppressed;
+            tipVisible = CatalogGroupLayout.initialTipVisible(sessionHintSuppressed);
+        }
 
-        nameBox = new EditBox(font, x, topY + 10, nameW, Ui.BTN_H, Component.empty());
+        String saveKey = quickMode ? "gui.keybindoverview.quick_group_save" : "gui.keybindoverview.save";
+        Component saveLabel = ModLanguage.text(saveKey);
+        Component clearLabel = ModLanguage.text("gui.keybindoverview.quick_group_clear");
+        Component cancelLabel = ModLanguage.text("gui.keybindoverview.cancel");
+        int maxFilterText = Math.max(font.width(ModLanguage.get(filterKey(0))),
+                Math.max(font.width(ModLanguage.get(filterKey(1))), font.width(ModLanguage.get(filterKey(2)))));
+        int filterBtnW = Math.max(44, maxFilterText + 14);
+        int saveW = Math.max(44, font.width(saveLabel) + 14);
+        int clearW = Math.max(44, font.width(clearLabel) + 14);
+        int cancelW = Math.max(44, font.width(cancelLabel) + 14);
+
+        lay = CatalogGroupLayout.compute(width, height, filterBtnW, saveW, clearW, cancelW, TOOLBAR_H);
+        chipRowH = lay.chipRowH();
+        leftX = lay.leftPane().x();
+        leftY = lay.leftPane().y();
+        leftW = lay.leftPane().width();
+        leftH = lay.leftPane().height();
+
+        nameBox = new EditBox(font, lay.nameBox().x(), lay.nameBox().y(), lay.nameBox().width(), TOOLBAR_H, Component.empty());
         nameBox.setMaxLength(120);
         nameBox.setValue(nameValue);
-        nameBox.setResponder(v -> {
-            nameValue = v;
-            error = null;
-        });
-        Ui.tooltip(nameBox, "gui.keybindoverview.tooltip.catalog_group_name");
+        nameBox.setTooltip(null);
+        nameBox.setResponder(v -> { nameValue = v; error = null; });
         addRenderableWidget(nameBox);
         updateNameHint();
 
-        descriptionBox = new EditBox(font, descX, descY + 10, descW, Ui.BTN_H, Component.empty());
+        descriptionBox = new EditBox(font, lay.descBox().x(), lay.descBox().y(), lay.descBox().width(), TOOLBAR_H, Component.empty());
         descriptionBox.setMaxLength(256);
         descriptionBox.setValue(descriptionValue);
         descriptionBox.setHint(ModLanguage.text("gui.keybindoverview.quick_group_note_hint"));
+        descriptionBox.setTooltip(null);
         descriptionBox.setResponder(v -> descriptionValue = v);
-        Ui.tooltip(descriptionBox, "gui.keybindoverview.tooltip.catalog_group_description");
         addRenderableWidget(descriptionBox);
 
-        int afterTopY = descY + 10 + Ui.BTN_H + Ui.S8;
-        int bottomBarY = height - Ui.BTN_H - Ui.S8;
-
-        // Dual pane on wide screens, stacked vertically on compact windows.
-        boolean dualPane = w >= 460;
-        if (dualPane) {
-            leftW = (w - Ui.S8) * 59 / 100;
-            rightW = w - leftW - Ui.S8;
-            leftX = x;
-            rightX = x + leftW + Ui.S8;
-        } else {
-            leftX = x;
-            rightX = x;
-            leftW = w;
-            rightW = w;
-        }
-
-        // Filter bar above left pane
-        Component allLabel = filterChipLabel(0, "gui.keybindoverview.filter_all");
-        Component conflictLabel = filterChipLabel(1, "gui.keybindoverview.filter_conflicts");
-        Component sameKeyLabel = filterChipLabel(2, "gui.keybindoverview.quick_filter_same_key");
-        int wAll = Math.max(40, font.width(allLabel) + Ui.S12);
-        int wConf = Math.max(48, font.width(conflictLabel) + Ui.S12);
-        int wSame = Math.max(48, font.width(sameKeyLabel) + Ui.S12);
-        ButtonFlow.Result filterFlow = ButtonFlow.flow(List.of(wAll, wConf, wSame),
-                leftX, afterTopY, leftW, Ui.S4, Ui.BTN_H);
-        filterAllBtn = addRenderableWidget(Ui.button(font, allLabel,
-                "gui.keybindoverview.tooltip.quick_filter_all",
-                filterFlow.rects().get(0).x(), filterFlow.rects().get(0).y(),
-                filterFlow.rects().get(0).width(), Ui.BTN_H, b -> setFilterMode(0)));
-        filterConflictBtn = addRenderableWidget(Ui.button(font, conflictLabel,
-                "gui.keybindoverview.tooltip.quick_filter_conflicts",
-                filterFlow.rects().get(1).x(), filterFlow.rects().get(1).y(),
-                filterFlow.rects().get(1).width(), Ui.BTN_H, b -> setFilterMode(1)));
-        filterSameKeyBtn = addRenderableWidget(Ui.button(font, sameKeyLabel,
-                "gui.keybindoverview.tooltip.quick_filter_same_key",
-                filterFlow.rects().get(2).x(), filterFlow.rects().get(2).y(),
-                filterFlow.rects().get(2).width(), Ui.BTN_H, b -> setFilterMode(2)));
-
-        int searchY = filterFlow.bottom() + Ui.S4;
-        searchBox = new EditBox(font, leftX, searchY, leftW, Ui.BTN_H, Component.empty());
+        searchBox = new EditBox(font, lay.searchBox().x(), lay.searchBox().y(), lay.searchBox().width(), TOOLBAR_H, Component.empty());
         searchBox.setMaxLength(128);
         searchBox.setValue(searchValue);
         searchBox.setHint(ModLanguage.text("gui.keybindoverview.catalog_function_search_hint"));
-        searchBox.setResponder(v -> {
-            searchValue = v;
-            applyFilter();
-        });
-        Ui.tooltip(searchBox, "gui.keybindoverview.tooltip.catalog_function_search");
+        searchBox.setTooltip(null);
+        searchBox.setResponder(v -> { searchValue = v; applyFilter(); });
         addRenderableWidget(searchBox);
 
-        int paneTop = searchY + Ui.BTN_H + Ui.S4;
-        int paneBottom = Math.max(paneTop + 36, bottomBarY - Ui.S8);
-        if (dualPane) {
-            leftY = paneTop;
-            leftH = paneBottom - paneTop;
-            rightY = afterTopY + 14;
-            rightH = paneBottom - rightY;
-        } else {
-            int totalH = Math.max(64, paneBottom - paneTop);
-            leftY = paneTop;
-            leftH = Math.max(36, totalH * 58 / 100);
-            rightY = leftY + leftH + 18;
-            rightH = Math.max(32, paneBottom - rightY);
-        }
-
-        // Bottom actions
-        String saveKey = quickMode ? "gui.keybindoverview.quick_group_save" : "gui.keybindoverview.save";
-        List<Component> btnLabels = List.of(
-                ModLanguage.text(saveKey),
-                ModLanguage.text("gui.keybindoverview.quick_group_clear"),
-                ModLanguage.text("gui.keybindoverview.cancel"));
-        ButtonFlow.Result actions = ButtonFlow.flow(
-                btnLabels.stream().map(c -> Ui.measuredWidth(font, c)).toList(),
-                x, bottomBarY, w, Ui.S4, Ui.BTN_H);
-        saveBtn = addRenderableWidget(Ui.button(font, btnLabels.get(0),
-                quickMode ? "gui.keybindoverview.tooltip.quick_group_save" : "gui.keybindoverview.tooltip.save",
-                actions.rects().get(0).x(), actions.rects().get(0).y(),
-                actions.rects().get(0).width(), Ui.BTN_H, b -> save()));
-        addRenderableWidget(Ui.button(font, btnLabels.get(1),
-                "gui.keybindoverview.tooltip.quick_group_clear",
-                actions.rects().get(1).x(), actions.rects().get(1).y(),
-                actions.rects().get(1).width(), Ui.BTN_H, b -> {
+        filterCycleBtn = quietButton(Component.literal(ModLanguage.get(filterKey(filterMode))), lay.filterButton(),
+                b -> setFilterMode((filterMode + 1) % 3, true));
+        saveBtn = quietButton(saveLabel, lay.saveButton(), b -> save());
+        clearBtn = quietButton(clearLabel, lay.clearButton(), b -> {
             selectedMap.clear();
             error = null;
             updateNameHint();
             updateSaveButton();
             applyFilter();
-        }));
-        addRenderableWidget(Ui.button(font, btnLabels.get(2),
-                "gui.keybindoverview.tooltip.cancel",
-                actions.rects().get(2).x(), actions.rects().get(2).y(),
-                actions.rects().get(2).width(), Ui.BTN_H, b -> onClose()));
+        });
+        cancelBtn = quietButton(cancelLabel, lay.cancelButton(), b -> onClose());
 
         applyFilter();
         updateSaveButton();
+    }
+
+    private Button quietButton(Component label, CatalogGroupLayout.Rect r, Button.OnPress press) {
+        Button b = Ui.button(font, label, PRE + "tooltip.quick_click_add", r.x(), r.y(), r.width(), r.height(), press);
+        b.setTooltip(null);
+        addRenderableWidget(b);
+        return b;
     }
 
     private void loadChoices() {
@@ -296,73 +245,89 @@ public final class CatalogGroupScreen extends Screen {
         }
     }
 
-    private void setFilterMode(int mode) {
-        filterMode = mode;
-        leftScroll = 0;
-        if (filterAllBtn != null) filterAllBtn.setMessage(filterChipLabel(0, "gui.keybindoverview.filter_all"));
-        if (filterConflictBtn != null) filterConflictBtn.setMessage(filterChipLabel(1, "gui.keybindoverview.filter_conflicts"));
-        if (filterSameKeyBtn != null) filterSameKeyBtn.setMessage(filterChipLabel(2, "gui.keybindoverview.quick_filter_same_key"));
+    private void setFilterMode(int mode, boolean userTriggered) {
+        filterMode = ((mode % 3) + 3) % 3;
+        if (filterCycleBtn != null) {
+            filterCycleBtn.setMessage(Component.literal(CatalogGroupLayout.formatFilterLabel(ModLanguage.get(filterKey(filterMode)))));
+        }
+        if (userTriggered) leftSmooth.setImmediate(0);
         applyFilter();
     }
 
-    private Component filterChipLabel(int mode, String key) {
-        return Component.literal(Ui.toggle(filterMode == mode) + ModLanguage.get(key));
+    private static String filterTipKey(int mode) {
+        return switch (mode) {
+            case 1 -> PRE + "tooltip.quick_filter_conflicts";
+            case 2 -> PRE + "tooltip.quick_filter_potential";
+            default -> PRE + "tooltip.quick_filter_all";
+        };
     }
 
-    private Set<String> selectedKeys() {
-        Set<String> keys = new HashSet<>();
-        for (String refKey : selectedMap.keySet()) {
-            Choice c = choiceByRefKey.get(refKey);
-            if (c != null) keys.addAll(c.keys());
+    private static String filterKey(int mode) {
+        return switch (mode) {
+            case 1 -> PRE + "filter_conflict_short";
+            case 2 -> PRE + "filter_potential_short";
+            default -> "gui.keybindoverview.filter_all";
+        };
+    }
+
+    private Choice referenceChoice() {
+        if (initialRuleId == null || initialRuleId.isBlank()) return null;
+        for (Choice c : allChoices) if (initialRuleId.equals(c.entry().ruleId())) return c;
+        return null;
+    }
+
+    private boolean sharesKeyWithSelected(Choice choice) {
+        if (selectedMap.containsKey(choice.key()) || choice.entry().unbound()) return false;
+        KeybindGroups.BindEntry e = choice.entry();
+        Choice ref = referenceChoice();
+        if (ref != null && !ref.entry().unbound() && !ref.key().equals(choice.key())) {
+            return CatalogGroupLayout.isExactSameKey(e.saveKey(), e.extraKeys(), ref.entry().saveKey(), ref.entry().extraKeys());
         }
-        return keys;
-    }
-
-    private boolean sharesKeyWithSelected(Choice choice, Set<String> selKeys) {
-        if (choice.keys().isEmpty() || selKeys.isEmpty()) return false;
-        if (selectedMap.containsKey(choice.key())) return false;
-        for (String k : choice.keys()) {
-            if (selKeys.contains(k)) return true;
+        for (String refKey : selectedMap.keySet()) {
+            Choice other = choiceByRefKey.get(refKey);
+            if (other == null || other.entry().unbound() || other.key().equals(choice.key())) continue;
+            if (CatalogGroupLayout.isExactSameKey(e.saveKey(), e.extraKeys(), other.entry().saveKey(), other.entry().extraKeys())) return true;
         }
         return false;
     }
 
+    private String modNameFor(Choice c) {
+        String mid = c.entry().functionModId() != null ? c.entry().functionModId() : c.group().groupKey();
+        if (mid != null) {
+            var mc = net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer(mid);
+            if (mc.isPresent() && mc.get().getMetadata().getName() != null) return mc.get().getMetadata().getName();
+        }
+        return c.group().displayName();
+    }
     private void applyFilter() {
         String q = searchBox == null ? searchValue : searchBox.getValue();
         boolean queryActive = q != null && !q.trim().isEmpty();
-        Set<String> selKeys = selectedKeys();
-
         List<Choice> strong = new ArrayList<>();
         List<Choice> weak = new ArrayList<>();
         for (Choice c : allChoices) {
-            if (filterMode == 1 && !c.conflicting() && !selectedMap.containsKey(c.key())) continue;
-            if (filterMode == 2 && !selectedMap.containsKey(c.key()) && !sharesKeyWithSelected(c, selKeys)) continue;
+            if (filterMode == 1 && !c.hardConflict()) continue;
+            if (filterMode == 2 && !c.conflicting()) continue;
             if (queryActive) {
                 int quality = SearchUtil.entryQuality(q, c.entry(), c.group());
                 if (quality == 0) continue;
-                if (quality >= 2) strong.add(c);
-                else weak.add(c);
+                if (quality >= 2) strong.add(c); else weak.add(c);
             } else {
                 strong.add(c);
             }
         }
-        List<Choice> merged = new ArrayList<>(strong);
-        for (Choice w : weak) if (!merged.contains(w)) merged.add(w);
-        List<Choice> result = merged;
-        // Sort same-key matches first, then conflicting entries, then bound, then alphabetically.
+        List<Choice> result = new ArrayList<>(strong);
+        for (Choice w : weak) if (!result.contains(w)) result.add(w);
+        // Order never depends on selection state, so clicking rows never reorders the list.
         result.sort(Comparator
                 .comparing((Choice c) -> !strong.contains(c))
-                .thenComparing(c -> !sharesKeyWithSelected(c, selKeys))
-                .thenComparing(c -> !selectedMap.containsKey(c.key()))
                 .thenComparing(c -> !c.conflicting())
                 .thenComparing(c -> c.entry().unbound())
                 .thenComparing(c -> MalilibCompat.stripFormatting(c.entry().display()), String.CASE_INSENSITIVE_ORDER));
         filteredChoices = List.copyOf(result);
-        leftScroll = Math.max(0, Math.min(leftScroll, Math.max(0, filteredChoices.size() - visibleLeft())));
+        leftSmooth.setBounds(filteredChoices.size() * LEFT_ROW_H, Math.max(1, leftH - 4));
     }
 
     private int visibleLeft() { return Math.max(1, (leftH - 4) / LEFT_ROW_H); }
-    private int visibleRight() { return Math.max(1, (rightH - 4) / RIGHT_ROW_H); }
 
     private String autoGroupName() {
         if (selectedMap.isEmpty()) return ModLanguage.get("gui.keybindoverview.catalog_group_name");
@@ -381,15 +346,11 @@ public final class CatalogGroupScreen extends Screen {
     }
 
     private void updateNameHint() {
-        if (nameBox != null) {
-            nameBox.setHint(Component.literal(autoGroupName()));
-        }
+        if (nameBox != null) nameBox.setHint(Component.literal(autoGroupName()));
     }
 
     private void updateSaveButton() {
-        if (saveBtn != null) {
-            saveBtn.active = selectedMap.size() >= 2;
-        }
+        if (saveBtn != null) saveBtn.active = selectedMap.size() >= 2;
     }
 
     private int countResolvedConflictPairs() {
@@ -419,6 +380,15 @@ public final class CatalogGroupScreen extends Screen {
         applyFilter();
     }
 
+    private void removeSelected(String refKey) {
+        if (selectedMap.remove(refKey) != null) {
+            error = null;
+            updateNameHint();
+            updateSaveButton();
+            applyFilter();
+        }
+    }
+
     private void save() {
         if (selectedMap.size() < 2) {
             error = ModLanguage.get("gui.keybindoverview.catalog_invalid_group");
@@ -436,10 +406,11 @@ public final class CatalogGroupScreen extends Screen {
         if (quickMode) {
             CoexistenceCatalogStore.QuickSaveResult saved = CoexistenceCatalogStore.saveQuickGroup(group);
             if (saved == null) {
+                if ("group_name_exists".equals(CoexistenceCatalogStore.lastQuickError())) { error = ModLanguage.get("gui.keybindoverview.group_name_exists"); return; }
                 String detail = CoexistenceCatalogStore.lastErrorDetail();
                 error = ModLanguage.get("gui.keybindoverview.catalog_error",
                         ModLanguage.get("gui.keybindoverview.coexistence_error.io"),
-                        detail == null ? "" : detail);
+                        detail == null ? "" : CatalogErrorText.fileNameOf(detail));
                 return;
             }
             KeybindOverviewScreen.recordCatalogUndo(saved.catalogId(), saved.before(), saved.beforePersonal());
@@ -477,28 +448,129 @@ public final class CatalogGroupScreen extends Screen {
         Ui.panel(g, x, Ui.S4, w, height - 2 * Ui.S4, transition.visibility());
     }
 
+    private boolean tipShowing() {
+        boolean active = CatalogGroupLayout.tipActive(tipOpenedAt, System.currentTimeMillis(), !tipVisible);
+        if (!active) tipVisible = false;
+        return active;
+    }
+
+    private void closeTip() {
+        tipVisible = false;
+    }
+
+    private record ChipHit(CatalogGroupLayout.Rect rect, String key) {}
+    private record ChipLayout(List<ChipHit> hits, int contentHeight, int viewportHeight, int maxScroll) {}
+
+    private String chipLabelFor(String refKey, CoexistenceCatalogs.FunctionRef ref) {
+        Choice c = choiceByRefKey.get(refKey);
+        String base = c != null ? MalilibCompat.stripFormatting(c.entry().display()) : ref.keybindingId();
+        return MalilibCompat.stripFormatting(base == null ? refKey : base);
+    }
+
+    private boolean isInChipViewport(double mx, double my) {
+        if (lay == null) return false;
+        CatalogGroupLayout.Rect a = lay.chipArea();
+        return mx >= a.x() && mx < a.right() - 5 && my >= a.y() + 2 && my < a.bottom() - 2;
+    }
+
+    private ChipLayout layoutChips() {
+        CatalogGroupLayout.Rect area = lay.chipArea();
+        List<ChipHit> hits = new ArrayList<>();
+        int vpH = Math.max(1, area.height() - 4);
+        int vpTop = area.y() + 2;
+        int ch = chipRowH - 2;
+        int cx = area.x() + 3, relY = 0, contentH = 0;
+        for (Map.Entry<String, CoexistenceCatalogs.FunctionRef> e : new ArrayList<>(selectedMap.entrySet())) {
+            String name = chipLabelFor(e.getKey(), e.getValue());
+            int cw = CatalogGroupLayout.chipWidth(font.width(name), area.width());
+            if (cx + cw > area.right() - 5 && cx > area.x() + 3) { cx = area.x() + 3; relY += chipRowH; }
+            int y = (int) Math.round(vpTop + relY - renderedChipScroll);
+            hits.add(new ChipHit(new CatalogGroupLayout.Rect(cx, y, cw, ch), e.getKey()));
+            contentH = relY + ch;
+            cx += cw + 4;
+        }
+        chipSmooth.setBounds(contentH, vpH);
+        return new ChipLayout(hits, contentH, vpH, (int) Math.ceil(chipSmooth.maxScroll()));
+    }
+
+    private void renderChips(GuiGraphics g, float v) {
+        CatalogGroupLayout.Rect area = lay.chipArea();
+        int vpTop = area.y() + 2, vpBottom = area.bottom() - 2;
+        layoutChips();
+        renderedChipScroll = chipSmooth.update(System.currentTimeMillis());
+        ChipLayout cl = layoutChips();
+        g.fill(area.x(), area.y(), area.right(), area.bottom(), Anim.alpha(0x14000000, v));
+        g.renderOutline(area.x(), area.y(), area.width(), area.height(), Anim.alpha(0x33424C66, v));
+        long nowMs = System.currentTimeMillis();
+        g.enableScissor(area.x() + 1, vpTop, area.right() - 2, vpBottom);
+        try {
+            for (ChipHit hit : cl.hits()) {
+                CatalogGroupLayout.Rect r = hit.rect();
+                if (r.bottom() <= vpTop || r.y() >= vpBottom) continue;
+                boolean hover = isInChipViewport(lastMouseX, lastMouseY) && r.contains(lastMouseX, lastMouseY) && !tipShowing();
+                g.fill(r.x(), r.y(), r.right(), r.bottom(), Anim.alpha(hover ? 0xFF34415A : 0xFF242B3A, v));
+                g.renderOutline(r.x(), r.y(), r.width(), r.height(), Anim.alpha(hover ? 0xFF6FB7FF : 0xFF49546E, v));
+                CoexistenceCatalogs.FunctionRef ref = selectedMap.get(hit.key());
+                String label = ref != null ? chipLabelFor(hit.key(), ref) : hit.key();
+                int ty = r.y() + (r.height() - font.lineHeight) / 2 + 1;
+                int textW = Math.max(10, r.width() - 21);
+                IndexMarquee.Clock clock = chipMarquees.computeIfAbsent(hit.key(), k -> new IndexMarquee.Clock());
+                IndexMarquee.draw(g, font, label, r.x() + 5, ty, textW, Anim.alpha(Ui.TEXT, v), false, nowMs, false, clock);
+                String cross = "\u00d7";
+                int cx = r.right() - font.width(cross) - 4;
+                g.drawString(font, cross, cx, ty, Anim.alpha(hover ? 0xFFFFFFFF : Ui.TEXT_DIM, v), false);
+            }
+        } finally {
+            g.disableScissor();
+        }
+        if (cl.maxScroll() > 0) {
+            int trackH = Math.max(1, vpBottom - vpTop);
+            int thumbH = Math.max(8, trackH * trackH / Math.max(trackH, cl.contentHeight()));
+            int ty = vpTop + (int) Math.round((trackH - thumbH) * (renderedChipScroll / chipSmooth.maxScroll()));
+            g.fill(area.right() - 4, vpTop, area.right() - 2, vpBottom, Anim.alpha(0x33000000, v));
+            g.fill(area.right() - 4, ty, area.right() - 2, Math.min(vpBottom, ty + thumbH), Anim.alpha(Ui.ACCENT, v));
+        }
+        if (selectedMap.isEmpty()) {
+            String guide = ModLanguage.get("gui.keybindoverview.quick_selected_empty");
+            g.drawString(font, KeybindOverviewScreen.clip(font, guide, area.width() - 10),
+                    area.x() + 5, area.y() + (area.height() - font.lineHeight) / 2 + 1, Anim.alpha(Ui.TEXT_FAINT, v), false);
+        }
+    }
+    private int lastMouseX, lastMouseY;
+
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (transition.tick() || !transition.inputReady()) return true;
         if (doubled) return true;
+        boolean tipUp = tipShowing();
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            for (int i = 0; i < leftRowRects.size(); i++) {
-                if (leftRowRects.get(i).contains(event.x(), event.y())) {
-                    int idx = leftScroll + i;
-                    if (idx >= 0 && idx < filteredChoices.size()) {
-                        toggleChoice(filteredChoices.get(idx));
+            if (tipUp) {
+                if (tipCloseRect != null && tipCloseRect.contains(event.x(), event.y())) {
+                    closeTip();
+                    return true;
+                }
+                if (tipCheckRect != null && tipCheckRect.contains(event.x(), event.y())) {
+                    tipSuppressChecked = !tipSuppressChecked;
+                    sessionHintSuppressed = tipSuppressChecked;
+                    return true;
+                }
+                return true;
+            }
+
+            if (lay != null && isInChipViewport(event.x(), event.y())) {
+                for (ChipHit hit : layoutChips().hits()) {
+                    if (hit.rect().contains(event.x(), event.y())) {
+                        removeSelected(hit.key());
                         return true;
                     }
                 }
+                return true;
             }
-            for (int i = 0; i < rightRemoveRects.size(); i++) {
-                if (rightRemoveRects.get(i).contains(event.x(), event.y())
-                        || rightRowRects.get(i).contains(event.x(), event.y())) {
-                    selectedMap.remove(rightRenderedRefs.get(i).key());
-                    error = null;
-                    updateNameHint();
-                    updateSaveButton();
-                    applyFilter();
+
+            if (lay != null && mouseInLeftPane(event.x(), event.y())) {
+                int idx = SmoothScroll.rowIndexAt(event.y(), leftY + 2, LEFT_ROW_H, renderedLeftScroll);
+                if (idx >= 0 && idx < filteredChoices.size()) {
+                    toggleChoice(filteredChoices.get(idx));
                     return true;
                 }
             }
@@ -506,16 +578,32 @@ public final class CatalogGroupScreen extends Screen {
         return super.mouseClicked(event, doubled);
     }
 
+    private boolean mouseInLeftPane(double mx, double my) {
+        return mx >= leftX + 2 && mx <= leftX + leftW - 2 && my >= leftY + 2 && my < leftY + leftH - 2;
+    }
+
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (transition.tick() || !transition.inputReady()) return true;
-        int delta = scrollY > 0 ? -1 : 1;
-        if (mouseX >= leftX && mouseX < leftX + leftW && mouseY >= leftY && mouseY < leftY + leftH) {
-            leftScroll = Math.max(0, Math.min(Math.max(0, filteredChoices.size() - visibleLeft()), leftScroll + delta));
+    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (tipShowing() && event.key() == GLFW.GLFW_KEY_ESCAPE) {
+            closeTip();
             return true;
         }
-        if (mouseX >= rightX && mouseX < rightX + rightW && mouseY >= rightY && mouseY < rightY + rightH) {
-            rightScroll = Math.max(0, Math.min(Math.max(0, selectedMap.size() - visibleRight()), rightScroll + delta));
+        return super.keyPressed(event);
+    }
+
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (transition.tick() || !transition.inputReady()) return true;
+        if (tipShowing()) return true;
+        if (lay != null && lay.chipArea().contains(mouseX, mouseY)) {
+            ChipLayout cl = layoutChips();
+            if (cl.maxScroll() > 0) {
+                chipSmooth.setBounds(cl.contentHeight(), cl.viewportHeight());
+                chipSmooth.onWheel(scrollY, chipRowH * SmoothScroll.DEFAULT_STEP_LINES);
+            }
+            return true;
+        }
+        if (mouseX >= leftX && mouseX < leftX + leftW && mouseY >= leftY && mouseY < leftY + leftH) {
+            leftSmooth.setBounds(filteredChoices.size() * LEFT_ROW_H, Math.max(1, leftH - 4)); leftSmooth.onWheel(scrollY, LEFT_ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -523,6 +611,8 @@ public final class CatalogGroupScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        lastMouseX = mouseX;
+        lastMouseY = mouseY;
         transition.tick();
         super.render(g, mouseX, mouseY, delta);
         float v = transition.visibility();
@@ -530,75 +620,236 @@ public final class CatalogGroupScreen extends Screen {
         g.drawCenteredString(font, title, width / 2, Ui.S8, Anim.alpha(Ui.TEXT, v));
         Ui.accentRule(g, width / 2, Ui.S8 + font.lineHeight + 2, Anim.alpha(Ui.ACCENT, v));
 
-        // Field labels
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.quick_group_name_label"),
-                nameBox.getX(), nameBox.getY() - 10, Anim.alpha(Ui.TEXT_DIM, v), false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_description"),
-                descriptionBox.getX(), descriptionBox.getY() - 10, Anim.alpha(Ui.TEXT_DIM, v), false);
+        g.drawString(font, KeybindOverviewScreen.clip(font, ModLanguage.get("gui.keybindoverview.quick_group_name_label"), nameBox.getWidth()),
+                nameBox.getX(), lay.nameLabel().y() + 1, Anim.alpha(Ui.TEXT_DIM, v), false);
+        g.drawString(font, KeybindOverviewScreen.clip(font, ModLanguage.get("gui.keybindoverview.catalog_group_description"), descriptionBox.getWidth()),
+                descriptionBox.getX(), lay.descLabel().y() + 1, Anim.alpha(Ui.TEXT_DIM, v), false);
 
-        // Inner framed panes
         Ui.innerBox(g, leftX, leftY, leftW, leftH, v);
-        Ui.innerBox(g, rightX, rightY, rightW, rightH, v);
-
         renderLeftPane(g, mouseX, mouseY, v);
-        renderRightPane(g, mouseX, mouseY, v);
+        renderStatusLine(g, v);
+        renderChips(g, v);
 
         if (error != null) {
             int toastMaxW = Math.max(60, width - 4 * Ui.S16);
-            Ui.pill(g, font, width / 2, Math.max(24, Math.min(height - Ui.BTN_H - 28, Ui.toastY(height, font.lineHeight))),
+            Ui.pill(g, font, width / 2, leftY + 12,
                     KeybindOverviewScreen.clip(font, error, toastMaxW - Ui.S16 - Ui.S8), Ui.FAIL, 1f, toastMaxW);
+        }
+        if (lay != null && selectedMap.size() >= 2) {
+            CatalogGroupLayout.Rect sb = lay.saveButton();
+            g.renderOutline(sb.x() - 1, sb.y() - 1, sb.width() + 2, sb.height() + 2, Anim.alpha(Ui.ACCENT, v));
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, width, height, overlay);
+        if (tipShowing()) {
+            renderTipOverlay(g);
+        } else {
+            String sk = simpleTipKey(mouseX, mouseY);
+            if (sk != null) {
+                Ui.hoverTooltip(g, font, sk, mouseX, mouseY);
+            } else {
+                List<Component> tip = computeHoverTip(mouseX, mouseY);
+                if (tip != null && !tip.isEmpty()) drawHoverTip(g, tip, mouseX, mouseY);
+            }
+        }
     }
 
+    private void renderTipOverlay(GuiGraphics g) {
+        int boxMaxW = (int) (width * 0.86);
+        int textW = Math.min(boxMaxW - 32, Math.max(200, (int) (width * 0.66)));
+        List<FormattedCharSequence> bodySeqs = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            bodySeqs.addAll(font.split(Component.literal(ModLanguage.get(PRE + "tip_overlay_l" + i)), Math.max(80, textW)));
+        }
+
+        boolean tight = height < 300;
+        int lineStep = font.lineHeight + (tight ? 2 : 3);
+        long remSec = CatalogGroupLayout.tipRemainingSeconds(tipOpenedAt, System.currentTimeMillis());
+        String countdown = ModLanguage.get(PRE + "tip_countdown", String.valueOf(remSec));
+        String checkLabel = ModLanguage.get(PRE + "tip_suppress_checkbox");
+        String title = ModLanguage.get(PRE + "tip_overlay_title");
+
+        int wantedH = 12 + font.lineHeight + (tight ? 3 : 6)
+                + bodySeqs.size() * lineStep + 6 + lineStep + 4 + 18 + 8;
+        CatalogGroupLayout.Rect box = CatalogGroupLayout.tipRect(width, height, textW + 14, wantedH);
+        int innerW = box.width() - 24;
+        if (innerW < textW) {
+            bodySeqs.clear();
+            for (int i = 1; i <= 5; i++) {
+                bodySeqs.addAll(font.split(Component.literal(ModLanguage.get(PRE + "tip_overlay_l" + i)), Math.max(60, innerW)));
+            }
+            wantedH = 12 + font.lineHeight + 3 + bodySeqs.size() * lineStep + 6 + lineStep + 4 + 18 + 8;
+            box = CatalogGroupLayout.tipRect(width, height, box.width() - 32, wantedH);
+        }
+        tipBox = box;
+        tipCloseRect = CatalogGroupLayout.tipCloseRect(box);
+        int checkHitH = 18;
+        int checkW = Math.min(box.width() - 20, font.width(checkLabel) + 26);
+        tipCheckRect = new CatalogGroupLayout.Rect(box.x() + 10, box.bottom() - checkHitH - 5, checkW, checkHitH);
+
+        g.fill(box.x() + 3, box.y() + 3, box.right() + 3, box.bottom() + 3, 0x77000000);
+        g.fill(box.x(), box.y(), box.right(), box.bottom(), 0xFF1B2030);
+        g.renderOutline(box.x(), box.y(), box.width(), box.height(), 0xFF5B8DEF);
+
+        int textX = box.x() + 11;
+        int y = box.y() + 8;
+        g.drawString(font, KeybindOverviewScreen.clip(font, title, box.width() - 44), textX, y, 0xFF7FD0FF, false);
+        y += font.lineHeight + (tight ? 3 : 6);
+
+        for (FormattedCharSequence seq : bodySeqs) {
+            if (y + font.lineHeight > tipCheckRect.y() - lineStep - 3) break;
+            g.drawString(font, Component.literal(seqToString(seq)), textX, y, 0xFFF2F5FA, false);
+            y += lineStep;
+        }
+
+        int cdY = tipCheckRect.y() - lineStep - 1;
+        g.drawString(font, KeybindOverviewScreen.clip(font, countdown, box.width() - 24), textX, cdY, 0xFFFFD97A, false);
+
+        int sq = 11;
+        int sqY = tipCheckRect.y() + (tipCheckRect.height() - sq) / 2;
+        g.fill(tipCheckRect.x(), sqY, tipCheckRect.x() + sq, sqY + sq, 0xFF0E111A);
+        g.renderOutline(tipCheckRect.x(), sqY, sq, sq, 0xFFD0D8E8);
+        if (tipSuppressChecked) {
+            g.drawString(font, "\u2713", tipCheckRect.x() + 1, sqY + 1, 0xFFA0E8A0, false);
+        }
+        g.drawString(font, KeybindOverviewScreen.clip(font, checkLabel, box.width() - 40),
+                tipCheckRect.x() + sq + 6, sqY + 1, 0xFFE8E8E8, false);
+
+        boolean closeHover = tipCloseRect.contains(lastMouseX, lastMouseY);
+        g.fill(tipCloseRect.x(), tipCloseRect.y(), tipCloseRect.right(), tipCloseRect.bottom(), closeHover ? 0xFF55627E : 0xFF353D4F);
+        g.renderOutline(tipCloseRect.x(), tipCloseRect.y(), tipCloseRect.width(), tipCloseRect.height(), closeHover ? 0xFFFFFFFF : 0xFFB8C4D8);
+        Component xText = Component.literal("X").withStyle(ChatFormatting.BOLD);
+        int tw = font.width(xText);
+        g.drawString(font, xText, tipCloseRect.x() + (tipCloseRect.width() - tw) / 2,
+                tipCloseRect.y() + (tipCloseRect.height() - font.lineHeight) / 2, 0xFFFFFFFF, false);
+    }
+
+    private List<Component> computeHoverTip(int mouseX, int mouseY) {
+        if (lay == null) return null;
+        if (lay.filterButton().contains(mouseX, mouseY)) {
+            return List.of(Component.literal(ModLanguage.get(filterTipKey(filterMode))),
+                    Component.literal(ModLanguage.get("gui.keybindoverview.quick_filter_tip")));
+        }
+        if (lay.saveButton().contains(mouseX, mouseY)) return List.of(Component.literal(ModLanguage.get(quickMode ? PRE + "tooltip.quick_group_save" : PRE + "tooltip.save")));
+        if (lay.clearButton().contains(mouseX, mouseY)) return List.of(Component.literal(ModLanguage.get(PRE + "tooltip.quick_group_clear")));
+        if (lay.statusRow().contains(mouseX, mouseY)) {
+            List<Component> st = new ArrayList<>(); st.add(Component.literal(ModLanguage.get("gui.keybindoverview.tooltip.quick_selected_status"))); st.add(Component.literal(ModLanguage.get("gui.keybindoverview.quick_selected_ready", selectedMap.size()))); return wrapComponents(st, Math.min(300, Math.max(80, width - 24)));
+        }
+        if (isInChipViewport(mouseX, mouseY)) {
+            for (ChipHit hit : layoutChips().hits()) {
+                if (hit.rect().contains(mouseX, mouseY)) {
+                    Choice c = choiceByRefKey.get(hit.key());
+                    CoexistenceCatalogs.FunctionRef ref = selectedMap.get(hit.key());
+                    String full = ref != null ? chipLabelFor(hit.key(), ref) : hit.key();
+                    if (c != null) {
+                        return wrapComponents(BindingTooltip.build(font, full, modNameFor(c), c.entry().keyText(), c.entry().conflict(), c.entry().description(), "gui.keybindoverview.tooltip.quick_click_remove", Math.min(280, Math.max(120, width - 40))), Math.min(300, Math.max(80, width - 24)));
+                    }
+                    List<Component> lines = new ArrayList<>();
+                    lines.add(Component.literal(full));
+                    lines.add(Component.empty());
+                    lines.add(ModLanguage.text("gui.keybindoverview.tooltip.quick_click_remove"));
+                    return wrapComponents(lines, Math.min(300, Math.max(80, width - 24)));
+                }
+            }
+        }
+        if (mouseInLeftPane(mouseX, mouseY)) {
+            int idx = SmoothScroll.rowIndexAt(mouseY, leftY + 2, LEFT_ROW_H, renderedLeftScroll);
+            if (idx >= 0 && idx < filteredChoices.size()) {
+                Choice c = filteredChoices.get(idx);
+                return buildTooltip(c, selectedMap.containsKey(c.key()));
+            }
+        }
+        return null;
+    }
+    private String simpleTipKey(int mx, int my) {
+        if (lay == null) return null;
+        if (lay.cancelButton().contains(mx, my)) return PRE + "tooltip.cancel";
+        if (lay.nameBox().contains(mx, my)) return PRE + "tooltip.catalog_group_name";
+        if (lay.descBox().contains(mx, my)) return PRE + "tooltip.catalog_group_description";
+        if (lay.searchBox().contains(mx, my)) return PRE + "tooltip.catalog_function_search";
+        return null;
+    }
+
+    private List<Component> wrapComponents(List<Component> src, int wrapW) {
+        List<Component> out = new ArrayList<>();
+        for (Component c : src) {
+            for (FormattedCharSequence seq : font.split(c, Math.max(60, wrapW))) {
+                out.add(Component.literal(seqToString(seq)));
+            }
+        }
+        return out;
+    }
+
+    private void drawHoverTip(GuiGraphics g, List<Component> lines, int mx, int my) {
+        int wrapW = Math.min(300, Math.max(80, width - 24));
+        List<Component> wrapped = wrapComponents(lines, wrapW);
+        int maxW = 0;
+        for (Component c : wrapped) maxW = Math.max(maxW, font.width(c));
+        int w = Math.min(width - 8, maxW + 14);
+        int lineStep = font.lineHeight + 2;
+        int h = Math.min(height - 8, wrapped.size() * lineStep + 10);
+        CatalogGroupLayout.Rect hoveredChip = null;
+        if (lay != null && isInChipViewport(mx, my)) {
+            for (ChipHit hit : layoutChips().hits()) {
+                if (hit.rect().contains(mx, my)) { hoveredChip = hit.rect(); break; }
+            }
+        }
+        CatalogGroupLayout.Rect r = CatalogGroupLayout.hoverChipTipRect(width, height, w, h, mx, my, hoveredChip, lay != null ? lay.statusRow() : null);
+        g.fill(r.x() - 1, r.y() - 1, r.right() + 1, r.bottom() + 1, 0xFF6A7B9A);
+        g.fill(r.x(), r.y(), r.right(), r.bottom(), 0xFF10141C);
+        int y = r.y() + 5;
+        int maxLines = Math.max(1, (r.height() - 8) / lineStep);
+        for (int i = 0; i < Math.min(wrapped.size(), maxLines); i++) {
+            g.drawString(font, wrapped.get(i), r.x() + 7, y, 0xFFE8E8E8, false);
+            y += lineStep;
+        }
+    }
     private void renderLeftPane(GuiGraphics g, int mouseX, int mouseY, float v) {
-        leftRowRects.clear();
-        Set<String> selKeys = selectedKeys();
         int visible = visibleLeft();
-        leftScroll = Math.max(0, Math.min(Math.max(0, filteredChoices.size() - visible), leftScroll));
+        leftSmooth.setBounds(filteredChoices.size() * LEFT_ROW_H, Math.max(1, leftH - 4));
+        double ls = leftSmooth.update(System.currentTimeMillis());
+        renderedLeftScroll = ls;
+        int vpTop = leftY + 2;
+        int vpBottom = vpTop + Math.max(1, leftH - 4);
+        int startIdx = SmoothScroll.firstDrawnIndex(ls, LEFT_ROW_H, filteredChoices.size());
+        int endIdx = SmoothScroll.lastDrawnExclusive(ls, LEFT_ROW_H, Math.max(1, leftH - 4), filteredChoices.size());
 
         if (filteredChoices.isEmpty()) {
-            String emptyKey = filterMode == 2 && selectedMap.isEmpty()
-                    ? "gui.keybindoverview.quick_same_key_empty"
-                    : "gui.keybindoverview.catalog_function_empty";
+            String emptyKey = "gui.keybindoverview.catalog_function_empty";
             g.drawCenteredString(font,
                     KeybindOverviewScreen.clip(font, ModLanguage.get(emptyKey), leftW - 12),
                     leftX + leftW / 2, leftY + Math.max(8, leftH / 2 - 4), Anim.alpha(Ui.TEXT_FAINT, v));
             return;
         }
 
-        for (int slot = 0; slot < visible && leftScroll + slot < filteredChoices.size(); slot++) {
-            Choice c = filteredChoices.get(leftScroll + slot);
-            int y = leftY + 2 + slot * LEFT_ROW_H;
-            ButtonFlow.Rect rect = new ButtonFlow.Rect(leftX + 2, y, leftW - 4, LEFT_ROW_H - 2);
-            leftRowRects.add(rect);
-
+        g.enableScissor(leftX + 2, vpTop, leftX + leftW - 2, vpBottom);
+        try {
+        for (int index = startIdx; index < endIdx; index++) {
+            Choice c = filteredChoices.get(index);
+            int y = SmoothScroll.rowScreenY(vpTop, LEFT_ROW_H, index, ls);
             boolean checked = selectedMap.containsKey(c.key());
-            boolean sameKey = sharesKeyWithSelected(c, selKeys);
-            boolean hover = rect.contains(mouseX, mouseY);
+            boolean sameKey = sharesKeyWithSelected(c);
+            boolean hover = !tipShowing() && mouseY >= vpTop && mouseY < vpBottom && mouseX >= leftX + 2 && mouseX <= leftX + leftW - 2 && mouseY >= y && mouseY < y + LEFT_ROW_H - 2;
+            int rx = leftX + 2, rw = leftW - 4, rb = y + LEFT_ROW_H - 2;
             if (checked) {
-                g.fill(rect.x(), rect.y(), rect.right(), rect.bottom(), Anim.alpha(0x2866CCFF, v));
-                g.fill(rect.x(), rect.y(), rect.x() + 2, rect.bottom(), Anim.alpha(Ui.ACCENT, v));
+                g.fill(rx, y, rx + rw, rb, Anim.alpha(0x2E66CCFF, v));
+                g.fill(rx, y, rx + 2, rb, Anim.alpha(Ui.ACCENT, v));
             } else if (sameKey) {
-                g.fill(rect.x(), rect.y(), rect.right(), rect.bottom(), Anim.alpha(0x1FFFA94D, v));
+                g.fill(rx, y, rx + rw, rb, Anim.alpha(0x1FFFA94D, v));
             } else if (hover) {
-                g.fill(rect.x(), rect.y(), rect.right(), rect.bottom(), Anim.alpha(0x1CFFFFFF, v));
+                g.fill(rx, y, rx + rw, rb, Anim.alpha(0x1CFFFFFF, v));
             }
 
-            // Toggle marker
-            g.drawString(font, checked ? "✓" : "+", rect.x() + 5, y + 7,
+            g.drawString(font, checked ? "\u2713" : "+", rx + 5, y + 7,
                     Anim.alpha(checked ? Ui.OK : Ui.TEXT_DIM, v), false);
-            // Mod color dot
-            Ui.swatch(g, rect.x() + 15, y + 8, 6, Anim.alpha(c.modColor(), v));
+            Ui.swatch(g, rx + 15, y + 8, 6, Anim.alpha(c.modColor(), v));
 
-            // Right-side keycap badge
             String keyLabel = c.entry().keyText();
-            int maxChipW = Math.max(36, rect.width() / 3);
+            int maxChipW = Math.max(36, rw / 3);
             String clippedKey = KeybindOverviewScreen.clip(font, keyLabel, maxChipW - Ui.S8);
             int chipW = font.width(clippedKey) + Ui.S8;
             int chipH = font.lineHeight + 3;
-            int chipX = rect.right() - chipW - 4;
+            int chipX = (rx + rw) - chipW - 4;
             int chipEdge = c.entry().conflict() == KeybindGroups.ConflictLevel.HARD ? Ui.HARD
                     : c.entry().conflict() == KeybindGroups.ConflictLevel.POTENTIAL ? Ui.POTENTIAL
                     : Ui.CHIP_EDGE;
@@ -606,7 +857,6 @@ public final class CatalogGroupScreen extends Screen {
             Ui.keycap(g, font, chipX, y + (LEFT_ROW_H - 2 - chipH) / 2, chipH, clippedKey,
                     Anim.alpha(chipEdge, v), Anim.alpha(keyCol, v));
 
-            // Optional "同键" pill
             int tagSpace = 0;
             if (sameKey) {
                 String tag = ModLanguage.get("gui.keybindoverview.quick_same_key_badge");
@@ -617,8 +867,7 @@ public final class CatalogGroupScreen extends Screen {
                 tagSpace = tw + 6;
             }
 
-            // Name & mod subtitle
-            int textX = rect.x() + 25;
+            int textX = rx + 25;
             int textMax = Math.max(20, chipX - textX - tagSpace - 6);
             boolean hasDesc = c.entry().description() != null && !c.entry().description().isBlank();
             int nameMax = hasDesc ? Math.max(12, textMax - 12) : textMax;
@@ -633,113 +882,35 @@ public final class CatalogGroupScreen extends Screen {
             String sub = c.group().displayName();
             g.drawString(font, KeybindOverviewScreen.clip(font, sub, textMax),
                     textX, y + 13, Anim.alpha(Ui.TEXT_DIM, v), false);
-
-            if (hover) {
-                g.setComponentTooltipForNextFrame(font, buildTooltip(c, checked), mouseX, mouseY);
-            }
         }
+        } finally { g.disableScissor(); }
 
-        // Scroll indicator
         if (filteredChoices.size() > visible) {
             int trackH = Math.max(12, leftH - 4);
             int thumbH = Math.max(10, trackH * visible / filteredChoices.size());
             int maxS = filteredChoices.size() - visible;
-            int thumbY = leftY + 2 + (trackH - thumbH) * leftScroll / Math.max(1, maxS);
+            int thumbY = leftY + 2 + (int) Math.round((trackH - thumbH) * (leftSmooth.maxScroll() <= 0 ? 0.0 : ls / leftSmooth.maxScroll()));
             g.fill(leftX + leftW - 3, thumbY, leftX + leftW - 1, thumbY + thumbH, Anim.alpha(0x888A94AC, v));
         }
     }
 
-    private void renderRightPane(GuiGraphics g, int mouseX, int mouseY, float v) {
-        rightRowRects.clear();
-        rightRemoveRects.clear();
-        rightRenderedRefs.clear();
-
+    private void renderStatusLine(GuiGraphics g, float v) {
         int resolved = countResolvedConflictPairs();
-        String header = selectedMap.size() < 2
-                ? ModLanguage.get("gui.keybindoverview.quick_selected_need", selectedMap.size(), Math.max(0, 2 - selectedMap.size()))
+        int n = selectedMap.size();
+        String header = n < 2
+                ? ModLanguage.get("gui.keybindoverview.quick_selected_need", n, Math.max(0, 2 - n))
                 : resolved > 0
-                ? ModLanguage.get("gui.keybindoverview.quick_selected_resolved", selectedMap.size(), resolved)
-                : ModLanguage.get("gui.keybindoverview.quick_selected_ready", selectedMap.size());
-        int headerColor = selectedMap.size() < 2 ? Ui.WARN : Ui.OK;
-        g.drawString(font, KeybindOverviewScreen.clip(font, header, rightW),
-                rightX, rightY - 11, Anim.alpha(headerColor, v), false);
-
-        List<CoexistenceCatalogs.FunctionRef> refs = new ArrayList<>(selectedMap.values());
-        if (refs.isEmpty()) {
-            String empty = ModLanguage.get("gui.keybindoverview.quick_selected_empty");
-            List<FormattedCharSequence> lines = font.split(Component.literal(empty), Math.max(40, rightW - 16));
-            int ey = rightY + Math.max(8, rightH / 2 - lines.size() * (font.lineHeight + 2) / 2);
-            for (FormattedCharSequence line : lines) {
-                g.drawCenteredString(font, line, rightX + rightW / 2, ey, Anim.alpha(Ui.TEXT_FAINT, v));
-                ey += font.lineHeight + 2;
-            }
-            return;
-        }
-
-        int visible = visibleRight();
-        rightScroll = Math.max(0, Math.min(Math.max(0, refs.size() - visible), rightScroll));
-        for (int slot = 0; slot < visible && rightScroll + slot < refs.size(); slot++) {
-            CoexistenceCatalogs.FunctionRef ref = refs.get(rightScroll + slot);
-            Choice c = choiceByRefKey.get(ref.key());
-            int y = rightY + 2 + slot * RIGHT_ROW_H;
-            ButtonFlow.Rect rect = new ButtonFlow.Rect(rightX + 2, y, rightW - 4, RIGHT_ROW_H - 2);
-            ButtonFlow.Rect rmRect = new ButtonFlow.Rect(rect.right() - 16, y + 3, 14, RIGHT_ROW_H - 8);
-            rightRowRects.add(rect);
-            rightRemoveRects.add(rmRect);
-            rightRenderedRefs.add(ref);
-
-            boolean hover = rect.contains(mouseX, mouseY);
-            if (hover) g.fill(rect.x(), rect.y(), rect.right(), rect.bottom(), Anim.alpha(0x1CFFFFFF, v));
-            else g.fill(rect.x(), rect.y(), rect.right(), rect.bottom(), Anim.alpha(0x14FFFFFF, v));
-
-            int textX = rect.x() + 5;
-            if (c != null) {
-                Ui.swatch(g, textX, y + 7, 6, Anim.alpha(c.modColor(), v));
-                textX += 10;
-            }
-            int textMax = Math.max(20, rmRect.x() - textX - 4);
-            String titleLine = c != null ? c.entry().display()
-                    : ModLanguage.get("gui.keybindoverview.catalog_function_missing", ref.modId());
-            String subLine = c != null
-                    ? c.group().displayName() + " · " + c.entry().keyText()
-                    : ref.keybindingId();
-            g.drawString(font, KeybindOverviewScreen.clip(font, titleLine, textMax),
-                    textX, y + 2, Anim.alpha(c != null ? Ui.functionNameColor() : Ui.WARN, v), true);
-            g.drawString(font, KeybindOverviewScreen.clip(font, subLine, textMax),
-                    textX, y + 12, Anim.alpha(Ui.TEXT_DIM, v), false);
-
-            g.drawCenteredString(font, "×", rmRect.x() + rmRect.width() / 2, y + 6,
-                    Anim.alpha(rmRect.contains(mouseX, mouseY) ? Ui.FAIL : Ui.TEXT_DIM, v));
-            if (hover) {
-                Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_function_selected_row",
-                        mouseX, mouseY);
-            }
-        }
+                ? ModLanguage.get("gui.keybindoverview.quick_selected_resolved", n, resolved)
+                : ModLanguage.get("gui.keybindoverview.quick_selected_ok_short", n);
+        int headerColor = n < 2 ? Ui.WARN : Ui.OK;
+        g.drawString(font, KeybindOverviewScreen.clip(font, header, lay.statusRow().width()),
+                lay.statusRow().x(), lay.statusRow().y(), Anim.alpha(headerColor, v), false);
     }
 
     private List<Component> buildTooltip(Choice c, boolean checked) {
-        List<Component> lines = new ArrayList<>();
-        lines.add(Component.literal(c.entry().display()));
-        lines.add(Component.literal(c.group().displayName() + " · " + c.entry().keyText())
-                .withStyle(net.minecraft.ChatFormatting.GRAY));
-        String desc = c.entry().description();
-        if (desc != null && !desc.isBlank()) {
-            lines.add(Component.empty());
-            int wrapW = Math.min(280, Math.max(120, width - 40));
-            for (String para : desc.split("\n")) {
-                if (para.isBlank()) continue;
-                for (FormattedCharSequence seq : font.split(Component.literal(para.trim()), wrapW)) {
-                    lines.add(Component.literal(seqToString(seq)).withStyle(net.minecraft.ChatFormatting.GRAY));
-                }
-            }
-        }
-        lines.add(Component.empty());
-        lines.add(ModLanguage.text(checked
-                ? "gui.keybindoverview.tooltip.quick_click_remove"
-                : "gui.keybindoverview.tooltip.quick_click_add"));
-        return lines;
+        String full = MalilibCompat.stripFormatting(c.entry().display());
+        return wrapComponents(BindingTooltip.build(font, full, modNameFor(c), c.entry().keyText(), c.entry().conflict(), c.entry().description(), checked ? "gui.keybindoverview.tooltip.quick_click_remove" : "gui.keybindoverview.tooltip.quick_click_add", Math.min(280, Math.max(120, width - 40))), Math.min(300, Math.max(80, width - 24)));
     }
-
     static String seqToString(FormattedCharSequence seq) {
         StringBuilder sb = new StringBuilder();
         final String[] lastCode = {""};
@@ -785,7 +956,6 @@ public final class CatalogGroupScreen extends Screen {
         if (style.isItalic()) sb.append("\u00A7o");
         return sb.toString();
     }
-
 
     Screen kbo$parent() { return parent; }
 }

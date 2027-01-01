@@ -22,7 +22,8 @@ public final class CatalogScreen extends Screen {
     private final List<ButtonFlow.Rect> rowRects = new ArrayList<>();
     private List<CoexistenceCatalogs.View> views = List.of();
     private int selected;
-    private int scroll;
+    private final SmoothScroll listScroll = new SmoothScroll();
+    private double renderedScroll;
     private int listTop;
     private int listBottom;
     private String message;
@@ -46,12 +47,12 @@ public final class CatalogScreen extends Screen {
         selected = Math.max(0, Math.min(selected, views.size() - 1));
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
-        List<String> labels = List.of("quick_group_btn", "catalog_new", "catalog_import", "catalog_open", "catalog_reload", "back");
+        List<String> labels = List.of("quick_group_btn", "catalog_new", "catalog_import", "catalog_open", "catalog_reload", "catalog_restore_default", "back");
         List<Integer> widths = labels.stream().map(k -> Ui.measuredWidth(font,
                 ModLanguage.text("gui.keybindoverview." + k))).toList();
         ButtonFlow.Result flow = ButtonFlow.flow(widths, x, 28, w, Ui.S4, Ui.BTN_H);
         List<Runnable> actions = List.of(this::quickAddGroup, this::addCatalog, this::importCatalog, this::openFolder,
-                this::reload, this::onClose);
+                this::reload, this::restoreDefaultCatalog, this::onClose);
         for (int i = 0; i < labels.size(); i++) {
             final int index = i;
             addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview." + labels.get(i),
@@ -164,7 +165,9 @@ public final class CatalogScreen extends Screen {
     private void toggleSelected() {
         CoexistenceCatalogs.View view = selected();
         if (view == null || !view.valid()) { say(ModLanguage.get("gui.keybindoverview.catalog_error_select_hint"), Ui.FAIL); return; }
+        CoexistenceCatalogs.View beforeToggle = CoexistenceCatalogStore.find(view.catalog().id());
         if (CoexistenceCatalogStore.setEnabled(view.catalog().id(), !view.catalog().enabled())) {
+            if (beforeToggle != null) KeybindOverviewScreen.recordCatalogUndo(beforeToggle.catalog().id(), beforeToggle.catalog(), beforeToggle.file() != null);
             parent.refreshCatalogs();
             say(ModLanguage.get("gui.keybindoverview.catalog_saved", view.catalog().name()), Ui.OK);
             rebuild();
@@ -212,8 +215,9 @@ public final class CatalogScreen extends Screen {
                 return;
             }
             if (CoexistenceCatalogStore.archive(view.catalog().id())) {
+                KeybindOverviewScreen.recordCatalogUndo(view.catalog().id(), view.catalog(), true);
                 parent.refreshCatalogs();
-                say(ModLanguage.text(restore ? "gui.keybindoverview.catalog_restored"
+                say(ModLanguage.text(restore ? "gui.keybindoverview.catalog_saved"
                         : "gui.keybindoverview.catalog_archived", nameArg).getString(), Ui.OK);
                 rebuild();
             } else sayError();
@@ -256,8 +260,8 @@ public final class CatalogScreen extends Screen {
         if (transition.tick() || !transition.inputReady()) return true;
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int i = 0; i < rowRects.size(); i++) {
-                if (rowRects.get(i).contains(event.x(), event.y())) {
-                    int idx = scroll + i;
+                if (rowRects.get(i).contains(event.x(), event.y()) && event.y() >= listTop + 1 && event.y() < listBottom) {
+                    int idx = SmoothScroll.rowIndexAt(event.y(), listTop + 1, ROW_H, renderedScroll);
                     if (idx < 0 || idx >= views.size()) continue;
                     selected = idx;
                     if (views.get(idx).error() != null && !views.get(idx).legacy()) {
@@ -274,8 +278,9 @@ public final class CatalogScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (transition.tick() || !transition.inputReady()) return true;
-        int visible = Math.max(1, (listBottom - listTop) / ROW_H);
-        scroll = Math.max(0, Math.min(Math.max(0, views.size() - visible), scroll + (scrollY > 0 ? -1 : 1)));
+        int vpH = Math.max(1, listBottom - listTop - 1);
+        listScroll.setBounds(views.size() * ROW_H, vpH);
+        listScroll.onWheel(scrollY, ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
         return true;
     }
 
@@ -295,16 +300,23 @@ public final class CatalogScreen extends Screen {
         int w = Ui.wideW(width);
         g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_list"), x, listTop - 12, Ui.TEXT_DIM, false);
         Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), transition.visibility());
-        int visible = Math.max(1, (listBottom - listTop) / ROW_H);
-        scroll = Math.max(0, Math.min(Math.max(0, views.size() - visible), scroll));
+        int vpTop = listTop + 1;
+        int vpBottom = listBottom;
+        int vpH = Math.max(1, vpBottom - vpTop);
+        listScroll.setBounds(views.size() * ROW_H, vpH);
+        double s = listScroll.update(Util.getMillis());
+        renderedScroll = s;
+        int start = SmoothScroll.firstDrawnIndex(s, ROW_H, views.size());
+        int end = SmoothScroll.lastDrawnExclusive(s, ROW_H, vpH, views.size());
         rowRects.clear();
-        for (int slot = 0; slot < visible && scroll + slot < views.size(); slot++) {
-            int index = scroll + slot;
+        g.enableScissor(x - 4, vpTop, x + w, vpBottom);
+        try {
+        for (int index = start; index < end; index++) {
             CoexistenceCatalogs.View view = views.get(index);
-            int y = listTop + 1 + slot * ROW_H;
+            int y = SmoothScroll.rowScreenY(vpTop, ROW_H, index, s);
             ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
             rowRects.add(rect);
-            boolean hover = rect.contains(mouseX, mouseY);
+            boolean hover = mouseY >= vpTop && mouseY < vpBottom && rect.contains(mouseX, mouseY);
             if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
             if (index == selected) {
                 g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x2466CCFF);
@@ -336,6 +348,7 @@ public final class CatalogScreen extends Screen {
                     rect.x() + 6, y + 13, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);
             if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
         }
+        } finally { g.disableScissor(); }
         if (views.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_empty"), x, listTop, Ui.TEXT_DIM, false);
         if (message != null && Util.getMillis() < messageUntil) {
             int toastMaxW = Math.min(w, this.width - Ui.S16); Ui.pill(g, font, x + w / 2, Math.max(24, Math.min(listBottom + 4, Ui.toastY(this.height, font.lineHeight))), KeybindOverviewScreen.clip(font, message, toastMaxW - Ui.S16 - Ui.S8), messageColor, 1f, toastMaxW);
@@ -346,4 +359,31 @@ public final class CatalogScreen extends Screen {
 
 
     Screen kbo$parent() { return parent; }
+
+    private void restoreDefaultCatalog() {
+        CoexistenceCatalogStore.reload();
+        CoexistenceCatalogs.View existing = CoexistenceCatalogStore.find(CoexistenceCatalogStore.QUICK_CATALOG_ID);
+        if (existing != null && existing.file() != null) {
+            views = CoexistenceCatalogStore.views();
+            say(ModLanguage.get("gui.keybindoverview.coexistence_error.conflict"), Ui.OK);
+            rebuild();
+            return;
+        }
+        String defName = existing != null && existing.catalog() != null ? existing.catalog().name()
+                : ModLanguage.get("gui.keybindoverview.default_catalog_name");
+        List<CoexistenceCatalogs.Group> defGroups = existing != null && existing.catalog() != null
+                ? existing.catalog().groups() : List.of();
+        CoexistenceCatalogs.Catalog def = new CoexistenceCatalogs.Catalog(CoexistenceCatalogStore.QUICK_CATALOG_ID, defName, "", "", true, defGroups);
+        KeybindColors.setDefaultCatalogSuppressed(false);
+        boolean ok = CoexistenceCatalogStore.saveNew(def);
+        if (ok) {
+            KeybindOverviewScreen.recordCatalogUndo(def.id(), existing != null ? existing.catalog() : null, false);
+            CoexistenceCatalogStore.clearDefaultSuppression();
+            CoexistenceCatalogStore.reload();
+            parent.refreshCatalogs();
+            views = CoexistenceCatalogStore.views();
+            say(ModLanguage.get("gui.keybindoverview.catalog_saved", def.name()), Ui.OK);
+        } else sayError();
+        rebuild();
+    }
 }

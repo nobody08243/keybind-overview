@@ -37,7 +37,9 @@ public class ProfileScreen extends Screen {
     private List<String> profiles = new ArrayList<>();
     private int selected = 0;
     private int lastSelected = -1;
-    private int scroll = 0;
+    private final SmoothScroll listScroll = new SmoothScroll();
+    private double renderedScroll;
+    private int viewTop, viewBottom;
     private int visibleRows = 1;
     private int listTop = 104;
     /** {x0, y0, x1, y1, index, action} where action 0 = load, 1 = delete. */
@@ -242,12 +244,12 @@ public class ProfileScreen extends Screen {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int[] r : arrowRects) {
                 if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
-                    scroll += r[4];
+                    listScroll.scrollByPixels(r[4] * ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
                     return true;
                 }
             }
             for (int[] r : rowRects) {
-                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                if (event.y() >= viewTop && event.y() < viewBottom && event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
                     if (r[4] < 0 || r[4] >= profiles.size()) continue;
                     selected = r[4];
                     String name = profiles.get(r[4]);
@@ -264,7 +266,8 @@ public class ProfileScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         // the wheel must not reach the list while a transition is running
         if (transition.tick() || !transition.inputReady()) return true;
-        scroll += scrollY > 0 ? -1 : 1;
+        listScroll.setBounds(profiles.size() * ROW_H, Math.max(1, viewBottom - viewTop));
+        listScroll.onWheel(scrollY, ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
         return true;
     }
 
@@ -315,17 +318,21 @@ public class ProfileScreen extends Screen {
 
         int bottom = this.height - 26;
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
-        int maxScroll = Math.max(0, profiles.size() - visibleRows);
-        scroll = Math.max(0, Math.min(maxScroll, scroll));
+        int vpTop = y;
+        int vpH = visibleRows * ROW_H;
+        viewTop = vpTop;
+        viewBottom = vpTop + vpH;
+        listScroll.setBounds(profiles.size() * ROW_H, vpH);
         if (selected != lastSelected) {
             lastSelected = selected;
-            if (selected < scroll) scroll = selected;
-            if (selected >= scroll + visibleRows) scroll = selected - visibleRows + 1;
+            listScroll.ensureIndexVisible(selected, ROW_H, vpH);
         }
+        double s = listScroll.update(Util.getMillis());
+        renderedScroll = s;
 
-        if (maxScroll > 0) {
-            Ui.triangle(g, x + w - 18, y - 9, false, scroll > 0 ? Ui.TEXT : Ui.TEXT_FAINT);
-            Ui.triangle(g, x + w - 8, y - 9, true, scroll < maxScroll ? Ui.TEXT : Ui.TEXT_FAINT);
+        if (listScroll.maxScroll() > 0) {
+            Ui.triangle(g, x + w - 18, y - 9, false, s > 0.5 ? Ui.TEXT : Ui.TEXT_FAINT);
+            Ui.triangle(g, x + w - 8, y - 9, true, s < listScroll.maxScroll() - 0.5 ? Ui.TEXT : Ui.TEXT_FAINT);
             arrowRects.add(new int[]{x + w - 22, y - 13, x + w - 11, y - 1, -1});
             arrowRects.add(new int[]{x + w - 12, y - 13, x + w - 1, y - 1, 1});
         }
@@ -335,10 +342,14 @@ public class ProfileScreen extends Screen {
         } else {
             int loadW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_load")) + 6;
             int delW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_delete")) + 6;
-            for (int i = scroll; i < Math.min(profiles.size(), scroll + visibleRows); i++) {
+            int start = SmoothScroll.firstDrawnIndex(s, ROW_H, profiles.size());
+            int end = SmoothScroll.lastDrawnExclusive(s, ROW_H, vpH, profiles.size());
+            g.enableScissor(x - 4, vpTop, x + w + 2, viewBottom);
+            try {
+            for (int i = start; i < end; i++) {
                 String name = profiles.get(i);
-                int rowY = y + (i - scroll) * ROW_H;
-                boolean hovered = mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
+                int rowY = SmoothScroll.rowScreenY(vpTop, ROW_H, i, s);
+                boolean hovered = mouseY >= vpTop && mouseY < viewBottom && mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
                 if (i == selected) {
                     // selected: solid left marker, no fill
                     g.fill(x - 3, rowY - 1, x - 1, rowY + ROW_H, Ui.ACCENT);
@@ -360,6 +371,7 @@ public class ProfileScreen extends Screen {
                     if (mouseX >= dx0 - 2 && mouseX <= dx0 + delW) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_delete", mouseX, mouseY);
                 }
             }
+            } finally { g.disableScissor(); }
         }
 
         boolean showMsg = message != null && Util.getMillis() < messageUntil;

@@ -511,8 +511,19 @@ public final class SearchUtil {
     }
 
     /** Unicode-case and separator-insensitive mod identity, e.g. "Item-Scroller" = "item scroller". */
+    private static final Map<String, String> NORMALIZED_MOD_CACHE = new ConcurrentHashMap<>();
+
     static String normalizeModName(String value) {
         if (value == null) return "";
+        String cached = NORMALIZED_MOD_CACHE.get(value);
+        if (cached != null) return cached;
+        String result = computeNormalizedModName(value);
+        if (NORMALIZED_MOD_CACHE.size() >= 4096) NORMALIZED_MOD_CACHE.clear();
+        NORMALIZED_MOD_CACHE.put(value, result);
+        return result;
+    }
+
+    private static String computeNormalizedModName(String value) {
         String normalized = Normalizer.normalize(MalilibCompat.stripFormatting(value), Normalizer.Form.NFKC)
                 .toLowerCase(Locale.ROOT);
         StringBuilder out = new StringBuilder(normalized.length());

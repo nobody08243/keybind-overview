@@ -56,4 +56,34 @@ public final class CoexistenceGroupEdits {
         }
         return candidate;
     }
+
+    /** True when another group (different id) in this catalog already uses group.name ignoring case/trim. */
+    public static boolean nameTakenByOther(CoexistenceCatalogs.Catalog catalog, CoexistenceCatalogs.Group group) {
+        if (catalog == null || group == null || group.name() == null) return false;
+        String target = group.name().trim();
+        for (CoexistenceCatalogs.Group g : catalog.groups()) {
+            if (g.id().equals(group.id())) continue;
+            if (g.name() != null && g.name().trim().equalsIgnoreCase(target)) return true;
+        }
+        return false;
+    }
+
+    /** Appends a short id tag when another group in the same list has the same name. */
+    public static String distinctGroupName(java.util.List<CoexistenceCatalogs.Group> all, CoexistenceCatalogs.Group g) {
+        if (all == null || g == null) return g == null ? "" : g.name();
+        String target = g.name() == null ? "" : g.name().trim();
+        java.util.List<CoexistenceCatalogs.Group> same = new java.util.ArrayList<>();
+        for (CoexistenceCatalogs.Group other : all) {
+            String n = other.name() == null ? "" : other.name().trim();
+            if (n.equalsIgnoreCase(target)) same.add(other);
+        }
+        if (same.size() <= 1) return g.name();
+        int idx = 0;
+        for (int i = 0; i < same.size(); i++) {
+            if (java.util.Objects.equals(same.get(i).id(), g.id())) { idx = i; break; }
+        }
+        String gid = g.id() == null ? "" : g.id();
+        String tail = gid.substring(Math.max(0, gid.length() - 4));
+        return g.name() + " (#" + tail + (idx > 0 ? "-" + (idx + 1) : "") + ")";
+    }
 }

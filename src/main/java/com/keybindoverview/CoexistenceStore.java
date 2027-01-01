@@ -42,7 +42,7 @@ public final class CoexistenceStore {
             builtIns = CoexistenceRules.readBuiltIns(in);
         } catch (Exception e) {
             lastError = e instanceof CoexistenceRules.SchemaException se ? se.code() : "io";
-            LOGGER.warn("Unable to load built-in coexistence rules; using no built-ins", e);
+            LOGGER.warn("Unable to load built-in coexistence rules; using no built-ins");
         }
         state = new CoexistenceRules.State(false, builtIns);
         file = baseDir().resolve("coexistence-rules.json");
@@ -62,10 +62,10 @@ public final class CoexistenceStore {
             readOnly = "version".equals(e.code());
             if (!readOnly) backupBroken(file);
             fallbackNotice = e.code();
-            LOGGER.warn("Unable to load coexistence config; using safe defaults", e);
+            LOGGER.warn("Unable to load coexistence config; using safe defaults");
         } catch (Exception e) {
             lastError = "io";
-            LOGGER.warn("Unable to read coexistence config; using safe defaults", e);
+            LOGGER.warn("Unable to read coexistence config; using safe defaults");
             fallbackNotice = "io";
         }
     }
@@ -79,31 +79,24 @@ public final class CoexistenceStore {
             Path target = source.resolveSibling("coexistence-rules.bad-" + STAMP.format(LocalDateTime.now()) + ".json");
             Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception backupError) {
-            LOGGER.warn("Unable to back up unreadable coexistence config", backupError);
+            LOGGER.warn("Unable to back up unreadable coexistence config");
         }
     }
 
     private static boolean save() {
         if (readOnly || file == null) return false;
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
-            Files.createDirectories(file.getParent());
-            Files.writeString(tmp, CoexistenceRules.writeUser(state));
+            String json = CoexistenceRules.writeUser(state);
             if (Files.isRegularFile(file)) {
                 Files.copy(file, file.resolveSibling(file.getFileName() + ".bak"),
                         StandardCopyOption.REPLACE_EXISTING);
             }
-            try {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-            }
+            JsonFileLimits.writeStringAtomically(file, json);
             lastError = null;
             return true;
         } catch (Exception e) {
             lastError = "io";
-            LOGGER.warn("Unable to save coexistence rules", e);
-            try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            LOGGER.warn("Unable to save coexistence rules");
             return false;
         }
     }
@@ -183,12 +176,12 @@ public final class CoexistenceStore {
             int suffix = 1;
             while (Files.exists(out)) out = dir.resolve("coexistence-" + STAMP.format(LocalDateTime.now())
                     + "-" + suffix++ + ".json");
-            Files.writeString(out, CoexistenceRules.writeUser(state));
+            JsonFileLimits.writeStringAtomically(out, CoexistenceRules.writeUser(state));
             lastError = null;
             return out;
         } catch (Exception e) {
             lastError = "io";
-            LOGGER.warn("Unable to export coexistence rules", e);
+            LOGGER.warn("Unable to export coexistence rules");
             return null;
         }
     }
@@ -200,6 +193,9 @@ public final class CoexistenceStore {
             return false;
         }
         try {
+            if (Files.isDirectory(source)) { lastError = "is_directory"; return false; }
+            if (!Files.isRegularFile(source)) { lastError = "missing"; return false; }
+            if (Files.size(source) > JsonFileLimits.IMPORT_MAX_BYTES) { lastError = "too_large"; return false; }
             CoexistenceRules.ParseResult parsed = CoexistenceRules.readUser(
                     JsonFileLimits.readJsonWithLimit(source, JsonFileLimits.IMPORT_MAX_BYTES), state.builtIns(), true);
             CoexistenceRules.State before = state;
@@ -207,10 +203,17 @@ public final class CoexistenceStore {
             if (save()) return true;
             state = before;
             return false;
+        } catch (JsonFileLimits.SizeLimitException e) {
+            lastError = "too_large";
+        } catch (JsonFileLimits.DepthLimitException e) {
+            lastError = "too_deep";
         } catch (CoexistenceRules.SchemaException e) {
             lastError = e.code();
         } catch (Exception e) {
-            lastError = Files.isRegularFile(source) ? "io" : "missing";
+            String m = String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (m.contains("exceeds size limit") || m.contains("size limit")) lastError = "too_large";
+            else if (m.contains("exceeds depth limit") || m.contains("depth limit")) lastError = "too_deep";
+            else lastError = Files.isRegularFile(source) ? "io" : "missing";
         }
         return false;
     }
@@ -218,15 +221,15 @@ public final class CoexistenceStore {
     public static synchronized List<Path> importCandidates() {
         List<Path> out = new ArrayList<>();
         Path direct = baseDir().resolve("coexistence-import.json");
-        if (Files.isRegularFile(direct)) out.add(direct);
+        if (Files.exists(direct)) out.add(direct);
         Path exports = baseDir().resolve("coexistence-exports");
         if (Files.isDirectory(exports)) {
             try (var stream = Files.list(exports)) {
-                stream.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
+                stream.filter(p -> (Files.isRegularFile(p) || Files.isDirectory(p)) && p.getFileName().toString().endsWith(".json"))
                         .sorted(Comparator.comparing(CoexistenceStore::modified).reversed())
                         .forEach(out::add);
             } catch (IOException e) {
-                LOGGER.debug("Unable to list coexistence imports", e);
+                LOGGER.debug("Unable to list coexistence imports ({})", e.getClass().getSimpleName());
             }
         }
         return out;

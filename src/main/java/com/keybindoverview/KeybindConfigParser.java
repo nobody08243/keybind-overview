@@ -40,15 +40,16 @@ public final class KeybindConfigParser {
             List<String> bad = new ArrayList<>();
             Map<String, Integer> colors = salvCo != null ? readColors(salvCo, bad) : Map.of();
             Map<String, String> groups = salvGo != null ? readGroups(salvGo, bad) : Map.of();
-            Boolean cb = salvageBoolean(raw, "colorblind");
-            Boolean dpi = salvageBoolean(raw, "dpiButton");
+            JsonObject topScalars = salvageTopLevelScalars(raw);
+        Boolean cb = topBool(topScalars, "colorblind");
+            Boolean dpi = topBool(topScalars, "dpiButton");
             JsonObject recovered = new JsonObject();
             if (salvCo != null) recovered.add("colorOverrides", salvCo);
             if (salvGo != null) recovered.add("groupOverrides", salvGo);
             if (cb != null) recovered.addProperty("colorblind", cb);
             if (dpi != null) recovered.addProperty("dpiButton", dpi);
             if (!bad.isEmpty()) bad.add("json"); else bad.add("json");
-            Boolean sd = salvageBoolean(raw, "suppressedDefaultCatalog");
+            Boolean sd = topBool(topScalars, "suppressedDefaultCatalog");
             if (sd != null) recovered.addProperty("suppressedDefaultCatalog", sd);
             String failDetail = t instanceof JsonFileLimits.DepthLimitException
                     ? "exceeds depth limit"
@@ -456,6 +457,90 @@ public final class KeybindConfigParser {
         } catch (Throwable t) { return java.util.Map.of(); }
     }
 
+    public static Boolean topBool(JsonObject obj, String key) {
+        try {
+            if (obj == null || !obj.has(key) || !obj.get(key).isJsonPrimitive()) return null;
+            String s = obj.get(key).getAsString().trim();
+            if ("true".equalsIgnoreCase(s)) return Boolean.TRUE;
+            if ("false".equalsIgnoreCase(s)) return Boolean.FALSE;
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    /** Extract only top-level (depth 1) primitive fields; nested objects/arrays are skipped intact. */
+    public static JsonObject salvageTopLevelScalars(String raw) {
+        JsonObject out = new JsonObject();
+        if (raw == null) return out;
+        int n = raw.length(), i = 0;
+        while (i < n && Character.isWhitespace(raw.charAt(i))) i++;
+        if (i >= n || raw.charAt(i) != '{') return out;
+        i++;
+        while (i < n) {
+            while (i < n && (Character.isWhitespace(raw.charAt(i)) || raw.charAt(i) == ',')) i++;
+            if (i >= n || raw.charAt(i) == '}' || raw.charAt(i) != '"') break;
+            int keyEnd = skipQuotedString(raw, i);
+            if (keyEnd <= i + 1) break;
+            String key;
+            try { key = JsonParser.parseString(raw.substring(i, keyEnd)).getAsString(); } catch (Throwable t) { break; }
+            i = keyEnd;
+            while (i < n && Character.isWhitespace(raw.charAt(i))) i++;
+            if (i >= n || raw.charAt(i) != ':') break;
+            i++;
+            while (i < n && Character.isWhitespace(raw.charAt(i))) i++;
+            if (i >= n) break;
+            char vc = raw.charAt(i);
+            if (vc == '"') {
+                int vEnd = skipQuotedString(raw, i);
+                if (vEnd <= i + 1) break;
+                try { out.addProperty(key, JsonParser.parseString(raw.substring(i, vEnd)).getAsString()); } catch (Throwable ignored) { }
+                i = vEnd;
+            } else if (vc == '{' || vc == '[') {
+                i = skipCompositeValue(raw, i);
+            } else {
+                int vEnd = i;
+                while (vEnd < n && raw.charAt(vEnd) != ',' && raw.charAt(vEnd) != '}' && !Character.isWhitespace(raw.charAt(vEnd))) vEnd++;
+                String tok = raw.substring(i, vEnd).trim();
+                if ("true".equals(tok) || "false".equals(tok)) out.addProperty(key, Boolean.parseBoolean(tok));
+                else { try { out.addProperty(key, Long.parseLong(tok)); } catch (Throwable ignored) { } }
+                i = vEnd;
+            }
+        }
+        return out;
+    }
+
+    public static JsonObject salvageTopLevelScalarsFromFile(java.nio.file.Path file) {
+        if (file == null) return new JsonObject();
+        try (java.io.InputStream in = java.nio.file.Files.newInputStream(file)) {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] tmp = new byte[8192];
+            int total = 0, r;
+            while (total < 32 * 1024 * 1024 && (r = in.read(tmp, 0, Math.min(tmp.length, 32 * 1024 * 1024 - total))) > 0) { buf.write(tmp, 0, r); total += r; }
+            return salvageTopLevelScalars(buf.toString(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Throwable ignored) { return new JsonObject(); }
+    }
+
+    private static int skipQuotedString(String raw, int start) {
+        int n = raw.length(); boolean esc = false;
+        for (int i = start + 1; i < n; i++) {
+            char c = raw.charAt(i);
+            if (esc) { esc = false; continue; }
+            if (c == '\\') { esc = true; continue; }
+            if (c == '"') return i + 1;
+        }
+        return -1;
+    }
+
+    private static int skipCompositeValue(String raw, int start) {
+        int n = raw.length(), depth = 0;
+        for (int i = start; i < n; i++) {
+            char c = raw.charAt(i);
+            if (c == '"') { int end = skipQuotedString(raw, i); if (end < 0) return n; i = end - 1; continue; }
+            if (c == '{' || c == '[') depth++;
+            else if (c == '}' || c == ']') { depth--; if (depth == 0) return i + 1; }
+        }
+        return n;
+    }
+
     private static boolean rawBlockHasContent(java.nio.file.Path file, String fieldName) {
         String block = extractFieldBlock(file, fieldName);
         if (block == null || block.length() < 2) return false;
@@ -469,40 +554,52 @@ public final class KeybindConfigParser {
      * pulls non-empty override blocks from the unparsed original file instead of wiping them,
      * and returns null (refuse to overwrite) if non-empty raw blocks cannot be recovered.
      */
+    /**
+     * Serializes ONLY the known config schema from current in-memory state.
+     * Normal mode keeps in-memory unknown fields except oversized "pad"; failed-load salvage drops unknowns. Never reads disk.
+     * Hydration from an unreadable file happens once at load(); memory is the sole source here.
+     */
+    /**
+     * Serializes ONLY the known config schema from current in-memory state.
+     * Normal mode keeps in-memory unknown fields except oversized "pad"; failed-load salvage drops unknowns. Never reads disk.
+     * Hydration from an unreadable file happens once at load(); memory is the sole source here.
+     */
+    public static boolean isExternalReset(boolean existedOnLoad, boolean existsNow) {
+        return existedOnLoad && !existsNow;
+    }
+
+    private static void stripOversizedPad(JsonObject root) {
+        if (root != null && root.has("pad") && root.get("pad").toString().length() > 65536) root.remove("pad");
+    }
+
     public static String buildConfigJson(JsonObject baseDoc, boolean dpiButton, boolean colorblind,
                                          boolean suppressedDefaultCatalog,
                                          java.util.Map<String, Integer> colorMap,
                                          java.util.Map<String, String> groupMap,
                                          boolean salvageFailedLoad,
                                          java.nio.file.Path diskFile) {
-        JsonObject root = baseDoc != null ? baseDoc.deepCopy() : new JsonObject();
-        JsonObject colors = new JsonObject();
-        for (var e : colorMap.entrySet()) {
-            if (e.getKey() != null && e.getValue() != null) colors.addProperty(e.getKey(), String.format("%06x", e.getValue()));
-        }
-        JsonObject groups = new JsonObject();
-        for (var e : groupMap.entrySet()) {
-            if (e.getKey() != null && e.getValue() != null) groups.addProperty(e.getKey(), e.getValue());
-        }
-        if (salvageFailedLoad && diskFile != null && java.nio.file.Files.isRegularFile(diskFile)) {
-            if (colors.size() == 0) {
-                java.util.Map<String, Integer> salvC = salvageColorsFromFile(diskFile);
-                for (var e : salvC.entrySet()) colors.addProperty(e.getKey(), String.format("%06x", e.getValue()));
-                if (colors.size() == 0 && rawBlockHasContent(diskFile, "colorOverrides")) return null;
-            }
-            if (groups.size() == 0) {
-                java.util.Map<String, String> salvG = salvageGroupsFromFile(diskFile);
-                for (var e : salvG.entrySet()) groups.addProperty(e.getKey(), e.getValue());
-                if (groups.size() == 0 && rawBlockHasContent(diskFile, "groupOverrides")) return null;
-            }
-        }
+        JsonObject root = !salvageFailedLoad && baseDoc != null ? baseDoc.deepCopy() : new JsonObject();
+        stripOversizedPad(root);
         root.addProperty("schemaVersion", 2);
         root.addProperty("dpiButton", dpiButton);
         root.addProperty("colorblind", colorblind);
-        root.remove("animMode");
         root.addProperty("suppressedDefaultCatalog", suppressedDefaultCatalog);
+        JsonObject colors = new JsonObject();
+        if (colorMap != null) {
+            for (java.util.Map.Entry<String, Integer> e : colorMap.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    colors.addProperty(e.getKey(), String.format(java.util.Locale.ROOT, "%06x", e.getValue()));
+                }
+            }
+        }
+        JsonObject groups = new JsonObject();
+        if (groupMap != null) {
+            for (java.util.Map.Entry<String, String> e : groupMap.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) groups.addProperty(e.getKey(), e.getValue());
+            }
+        }
         root.add("colorOverrides", colors);
         root.add("groupOverrides", groups);
-        return root.toString();
+        return root.toString() + "\n";
     }
 }

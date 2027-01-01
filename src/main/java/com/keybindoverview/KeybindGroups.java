@@ -653,14 +653,32 @@ public final class KeybindGroups {
         String override = cosmeticOverride ? KeybindColors.groupOverride("vanilla:" + km.getName()) : null;
         if (override != null && !override.isBlank()) return override;
 
-        String ns = km.getCategory().id().getNamespace();
-        if (!ns.equals("minecraft")) return ns;
+        return inferModGroup(km.getCategory().id().getNamespace(), km.getCategory().id().getPath(),
+                km.getName(), byId.keySet(), modByNormName);
+    }
 
-        String hint = km.getName();
-        if (hint.startsWith("key.")) hint = hint.substring(4);
-
+    /**
+     * Pure mod attribution: category namespace wins only when it is a verified loaded mod id;
+     * otherwise falls back to translation-key prefixes (key., keybind(s)., key.categories.),
+     * longest loaded mod-id prefix, segment / metadata-name match, then category path.
+     * Unknown namespaces are never returned as unverified group keys.
+     */
+    public static String inferModGroup(String categoryNamespace, String categoryPath, String keyName,
+                                       Set<String> loadedModIds, Map<String, String> modByNormName) {
+        Set<String> ids = loadedModIds == null ? Set.of() : loadedModIds;
+        // Generic Fabric loader/API namespaces are shared by many mods as default categories, not a mod identity.
+        Set<String> sharedNamespaces = Set.of("minecraft", "fabric", "fabric-api", "fabricloader", "quilt_loader");
+        if (categoryNamespace != null && !categoryNamespace.isBlank() && !sharedNamespaces.contains(categoryNamespace)
+                && ids.contains(categoryNamespace)) {
+            return categoryNamespace;
+        }
+        String hint = keyName == null ? "" : keyName;
+        for (String prefix : new String[]{"key.categories.", "keybinds.", "keybind.", "key."}) {
+            if (hint.startsWith(prefix)) { hint = hint.substring(prefix.length()); break; }
+        }
         String best = null;
-        for (String id : byId.keySet()) {
+        for (String id : ids) {
+            if (id == null || id.isEmpty() || "minecraft".equals(id)) continue;
             if (hint.equals(id) || hint.startsWith(id + ".") || hint.startsWith(id + "_")
                     || hint.startsWith(id + "-")) {
                 if (best == null || id.length() > best.length()) best = id;
@@ -670,25 +688,18 @@ public final class KeybindGroups {
 
         String[] segments = hint.split("[._\\-]");
         for (String seg : segments) {
-            if (byId.containsKey(seg)) return seg;
+            if (ids.contains(seg) && !"minecraft".equals(seg)) return seg;
         }
         for (String seg : segments) {
             String norm = normalizeId(seg);
             if (norm.isEmpty()) continue;
-            if (modByNormName != null) {
-                String matched = modByNormName.get(norm);
-                if (matched != null) return matched;
-            } else {
-                for (Map.Entry<String, ModContainer> e : byId.entrySet()) {
-                    String meta = e.getValue().getMetadata().getName();
-                    if (meta != null && norm.equals(normalizeId(meta))) return e.getKey();
-                }
-            }
+            String matched = modByNormName != null ? modByNormName.get(norm) : null;
+            if (matched != null && ids.contains(matched) && !"minecraft".equals(matched)) return matched;
         }
-
-        String path = km.getCategory().id().getPath();
-        for (String seg : path.split("[._\\-/]")) {
-            if (byId.containsKey(seg)) return seg;
+        if (categoryPath != null && !categoryPath.isBlank()) {
+            for (String seg : categoryPath.split("[._\\-/]")) {
+                if (ids.contains(seg) && !"minecraft".equals(seg)) return seg;
+            }
         }
         return "minecraft";
     }

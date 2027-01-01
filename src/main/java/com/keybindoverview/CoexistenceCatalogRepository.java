@@ -88,8 +88,13 @@ public final class CoexistenceCatalogRepository {
                                     "Duplicate catalog id '" + catalog.id() + "'"));
                         }
                     } catch (Exception e) {
-                        loaded.add(new CoexistenceCatalogs.View(null, file, false, false,
-                                CatalogErrorText.cleanDetail(e instanceof CoexistenceCatalogs.SchemaException ? e.getMessage() : null)));
+                        String m = e.getMessage();
+                        if (e instanceof JsonFileLimits.DepthLimitException || (m != null && m.contains("exceeds depth limit"))) m = "exceeds depth limit";
+                        else if (e instanceof JsonFileLimits.SizeLimitException || (m != null && m.contains("exceeds size limit"))) m = "exceeds size limit";
+                        if (m == null || m.isBlank()) m = "invalid catalog JSON (" + e.getClass().getSimpleName().replaceAll("Exception$|Error$", "") + ")";
+                        String cleaned = CatalogErrorText.cleanDetail(m);
+                        if (cleaned == null || cleaned.isBlank()) cleaned = "invalid catalog JSON";
+                        loaded.add(new CoexistenceCatalogs.View(null, file, false, false, cleaned));
                     }
                 }
             }
@@ -164,7 +169,7 @@ public final class CoexistenceCatalogRepository {
             load();
             return true;
         } catch (Exception e) {
-            return error("io", String.valueOf(current.file().getFileName()) + ": " + e.getMessage());
+            return error("io", String.valueOf(current.file().getFileName()) + ": " + e.getClass().getSimpleName());
         }
     }
 
@@ -185,7 +190,7 @@ public final class CoexistenceCatalogRepository {
             load();
             return target;
         } catch (Exception e) {
-            error("io", sourceFile.getFileName() + ": " + e.getMessage());
+            error("io", sourceFile.getFileName() + ": " + e.getClass().getSimpleName());
             return null;
         }
     }
@@ -202,7 +207,7 @@ public final class CoexistenceCatalogRepository {
             writeAtomic(out, CoexistenceCatalogs.write(current.catalog()), false);
             return out;
         } catch (Exception e) {
-            error("io", id + ": " + e.getMessage());
+            error("io", id + ": " + e.getClass().getSimpleName());
             return null;
         }
     }
@@ -267,23 +272,7 @@ public final class CoexistenceCatalogRepository {
     }
 
     private void writeAtomic(Path target, String json, boolean replace) throws IOException {
-        Files.createDirectories(target.getParent());
-        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
-        Files.writeString(tmp, json, StandardCharsets.UTF_8);
-        try {
-            if (replace) {
-                try {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } else {
-                try { Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE); }
-                catch (AtomicMoveNotSupportedException e) { Files.move(tmp, target); }
-            }
-        } finally {
-            if (Files.exists(tmp)) Files.deleteIfExists(tmp);
-        }
+        JsonFileLimits.writeStringAtomically(target, json, replace);
     }
 
     private void backup(Path source) throws IOException {

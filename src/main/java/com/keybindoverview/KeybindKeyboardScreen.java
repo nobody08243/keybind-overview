@@ -41,7 +41,9 @@ public class KeybindKeyboardScreen extends Screen {
     private boolean miscComboOnly = false;
     private int hoveredLegendGroup = -1;
     private final Set<Integer> activeLegendGroups = new HashSet<>();
-    private int legendScroll = 0;
+    private final SmoothScroll legendSmooth = new SmoothScroll();
+private double renderedLegendScroll;
+private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
     private int legendRows = 1;
     private boolean legendScrollable = false;
     private boolean freeKeysPaused = false;
@@ -392,7 +394,7 @@ public class KeybindKeyboardScreen extends Screen {
         if (!transition.inputReady()) return true;
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             for (int[] r : legendRects) {
-                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                if (event.y() >= legendViewTop && event.y() < legendViewBottom && event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
                     if (r[4] < 0 || r[4] >= groups.size()) continue;
                     SessionState.toggleKeyboardGroupLock(groups.get(r[4]).groupKey());
                     return true;
@@ -403,9 +405,9 @@ public class KeybindKeyboardScreen extends Screen {
             for (int[] r : uiRects) {
                 if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
                     if (r[4] == 0) {
-                        legendScroll--;
+                        legendSmooth.scrollByPixels(-legendViewStep * SmoothScroll.DEFAULT_STEP_LINES);
                     } else if (r[4] == 1) {
-                        legendScroll++;
+                        legendSmooth.scrollByPixels(legendViewStep * SmoothScroll.DEFAULT_STEP_LINES);
                     } else {
                         KeybindColors.setColorblind(!KeybindColors.isColorblind());
                         buildModel();
@@ -414,7 +416,7 @@ public class KeybindKeyboardScreen extends Screen {
                 }
             }
             for (int[] r : legendRects) {
-                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                if (event.y() >= legendViewTop && event.y() < legendViewBottom && event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
                     if (r[4] < 0 || r[4] >= groups.size()) continue;
                     KeybindGroups.Group g = groups.get(r[4]);
                     closeTo(new ColorPickerScreen(this, g.groupKey(), g.displayName()));
@@ -450,7 +452,8 @@ public class KeybindKeyboardScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (transition.tick() || !transition.inputReady()) return true;
         if (legendScrollable && mouseY >= lastLegendY && mouseY <= lastLegendY + lastLegendHeight) {
-            legendScroll += scrollY > 0 ? -1 : 1;
+            legendSmooth.setBounds(legendRows * legendViewStep, legendViewH);
+            legendSmooth.onWheel(scrollY, legendViewStep * SmoothScroll.DEFAULT_STEP_LINES);
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -633,14 +636,34 @@ public class KeybindKeyboardScreen extends Screen {
         boolean freeSuppressed = SessionState.freeKeysOnly && !freeOnly;
         if (freeSuppressed) freeKeysPaused = true;
         long now = Util.getMillis();
-        int pulseAlpha = 150 + Math.round(105f * Anim.pulse(now, 1400L));
-        boolean animating = now - openMs < KEY_ANIM_TOTAL_MS;
+        int pulseAlpha = 150;
+        boolean animating= now - openMs < KEY_ANIM_TOTAL_MS;
 
         double units = maxUnits(rows);
         float cx = x0 + (float) (units * u) / 2f;
         float cy = kbY + (float) (rows.size() * rowH) / 2f;
         float maxDist = Math.max(1f, (float) Math.hypot(units * u / 2f, rows.size() * rowH / 2f));
-
+        if (!freeOnly) {
+            double spanW = Math.max(1.0, units * u);
+            for (int ri = 0; ri < rows.size(); ri++) {
+                double ux = 0;
+                for (KeybindLayout.Key k : rows.get(ri)) {
+                    KeyboardLayoutMath.Rect hr = KeyboardLayoutMath.keyRect(x0, kbY, u, rowH, ri, ux, k);
+                    ux += k.widthUnits();
+                    if (k.isSpacer()) continue;
+                    List<Light> hls = lightsByKey.get(k.saveKey());
+                    boolean hlit = hls != null && !hls.isEmpty() && (!comboFilter || litKeys.contains(k.saveKey()));
+                    if (!hlit || (solo && !anyGroupMatch(hls, activeLegendGroups)) || !anyConflict(hls)) continue;
+                    float hp = ConflictPulseMath.intensity(now, (hr.x0() + (hr.x1() - hr.x0()) * 0.5 - x0) / spanW);
+                    if (hp <= 0.001f) continue;
+                    for (int d = 4; d >= 1; d--) {
+                        double fall = Math.pow(1.0 - (d - 0.5) / 4.5, 2.0);
+                        g.fill(hr.x0() - d, hr.y0() - d, hr.x1() + d, hr.y1() + d,
+                                Anim.alpha(0xFFC84B3C, hp * (float) fall * 0.14f));
+                    }
+                }
+            }
+        }
         for (int ri = 0; ri < rows.size(); ri++) {
             int y = kbY + ri * rowH;
             double ux = 0;
@@ -759,7 +782,36 @@ public class KeybindKeyboardScreen extends Screen {
                         g.renderOutline(px + 1, y + 1, kw - 2, kh - 2, conflictColor);
                     }
                 }
-                if (hover > 0.001f) {
+                double normX = (px + kw * 0.5 - x0) / Math.max(1.0, units * u);
+                float wave = conflict > 0.001f ? ConflictPulseMath.intensity(now, normX) * conflict : 0f;
+                if (wave > 0.001f && kw >= 8 && kh >= 8) {
+                    int topTint = ((int) (wave * 0.08f * 255f) << 24) | 0x9E3B32;
+                    int botTint = ((int) (wave * 0.03f * 255f) << 24) | 0x9E3B32;
+                    g.fillGradient(px + 1, y + 1, px + kw - 1, y + kh - 1, topTint, botTint);
+                    float sp = ConflictPulseMath.sheenProgress(now, normX);
+                    float sa = ConflictPulseMath.sheenAlpha(now, normX) * conflict * a;
+                    if (sp >= 0f && sa > 0.004f) {
+                        float centerX = px + (float) (ConflictPulseMath.bandCenterFraction(sp) * kw);
+                        int ss = Math.max(1, Math.round(kw / 22f));
+                        int[] offsets = {-3 * ss, -ss, ss, 3 * ss};
+                        float[] weights = {0.32f, 0.78f, 1.0f, 0.42f};
+                        g.enableScissor(px + 1, y + 1, kw - 2, kh - 2);
+                        try {
+                            for (int s = 0; s < offsets.length; s++) {
+                                int col = ((int) (sa * weights[s] * 0.34f * 255f) << 24) | 0xFFD9A6;
+                                for (int yy = 0; yy < kh; yy++) {
+                                    int sx = Math.round(centerX + offsets[s] - (yy - kh * 0.5f) * 0.7f);
+                                    g.fill(sx, y + yy, sx + 1, y + yy + 1, col);
+                                }
+                            }
+                        } finally {
+                            g.disableScissor();
+                        }
+                    }
+                    int rim = Ui.mix(0xFFB84A3E, 0xFFFFB56E, wave);
+                    g.renderOutline(px, y, kw, kh, Anim.alpha(rim, wave * 0.75f));
+                    g.renderOutline(px + 1, y + 1, kw - 2, kh - 2, Anim.alpha(0xFFFFD7A3, wave * 0.48f));
+                }                if (hover > 0.001f) {
                     g.renderOutline(px - 1, y - 1, kw + 2, kh + 2,
                             Anim.alpha(Ui.TEXT, a * hover * 0.72f));
                 }
@@ -1018,31 +1070,20 @@ public class KeybindKeyboardScreen extends Screen {
     }
 
     private String formatTooltip(List<Light> ls) {
-        StringBuilder sb = new StringBuilder();
-        int limit = Math.min(ls.size(), 8);
-        for (int i = 0; i < limit; i++) {
-            Light l = ls.get(i);
+        List<KeyboardConflictSupport.Item> items = new ArrayList<>();
+        for (Light l : ls) {
             String modName = l.groupIdx() >= 0 && l.groupIdx() < groups.size()
                     ? groups.get(l.groupIdx()).displayName() : "?";
-            if (i > 0) sb.append('\n');
-            // Not colour-only: conflicting rows are marked in text too.
-            sb.append(l.conflict() ? "! " : "  ");
-            sb.append('[').append(modName).append("] ").append(l.display()).append(" : ").append(l.keyText());
-            String description = l.entry().description();
-            if (description != null && !description.isBlank()) {
-                for (String para : description.split("\n")) {
-                    String trimmed = para.trim();
-                    if (!trimmed.isEmpty()) sb.append("\n    ").append(trimmed);
-                }
-            }
+            items.add(new KeyboardConflictSupport.Item(modName, l.display(), l.keyText(),
+                    KeyboardConflictSupport.toLevel(l.entry().conflict())));
         }
-        if (ls.size() > limit) {
-            sb.append("\n+").append(ls.size() - limit).append(" ")
-                    .append(ModLanguage.get("gui.keybindoverview.tooltip_more"));
-        }
-        return sb.toString();
+        return KeyboardConflictSupport.buildBody(items, new KeyboardConflictSupport.Labels(
+                ModLanguage.get("gui.keybindoverview.tooltip_conflict_hard"),
+                ModLanguage.get("gui.keybindoverview.tooltip_conflict_potential"),
+                ModLanguage.get("gui.keybindoverview.tooltip_conflict_soft"),
+                ModLanguage.get("gui.keybindoverview.tooltip_coexist_ok"),
+                ModLanguage.get("gui.keybindoverview.tooltip_more")), 16);
     }
-
     private static String clip(net.minecraft.client.gui.Font font, String s, int maxWidth) {
         return KeybindOverviewScreen.clip(font, s, maxWidth);
     }
@@ -1091,7 +1132,7 @@ public class KeybindKeyboardScreen extends Screen {
         int wanted = 18 + rows * rowStep;
         int height = KeyboardLayoutMath.legendHeight(rows, availableHeight);
         legendScrollable = wanted > height;
-        if (!legendScrollable) legendScroll = 0;
+        if (!legendScrollable) legendSmooth.setImmediate(0);
         return height;
     }
 
@@ -1100,8 +1141,15 @@ public class KeybindKeyboardScreen extends Screen {
         int rowStep = legendRowStep();
         int top = legendY + 14;
         int visibleRows = Math.max(1, (legendH - 18) / rowStep);
-        int maxScroll = Math.max(0, legendRows - visibleRows);
-        legendScroll = Math.max(0, Math.min(maxScroll, legendScroll));
+        legendViewTop = top;
+        legendViewH = visibleRows * rowStep;
+        legendViewBottom = top + legendViewH;
+        legendViewStep = rowStep;
+        legendSmooth.setBounds(legendRows * rowStep, legendViewH);
+        double ls = legendSmooth.update(Util.getMillis());
+        renderedLegendScroll = ls;
+        int firstRow = SmoothScroll.firstDrawnIndex(ls, rowStep, legendRows);
+        int lastRow = SmoothScroll.lastDrawnExclusive(ls, rowStep, legendViewH, legendRows);
 
         int left = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + Ui.S12;
         int right = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + KeyboardLayoutMath.contentWidth(this.width) - Ui.S8;
@@ -1121,8 +1169,8 @@ public class KeybindKeyboardScreen extends Screen {
         if (legendScrollable) {
             // Placed left of the colour-blind toggle so the two hit areas cannot overlap.
             int ax = cbX - 26;
-            Ui.triangle(g, ax + 4, top - 9, false, legendScroll > 0 ? Ui.TEXT : Ui.TEXT_FAINT);
-            Ui.triangle(g, ax + 16, top - 9, true, legendScroll < maxScroll ? Ui.TEXT : Ui.TEXT_FAINT);
+            Ui.triangle(g, ax + 4, top - 9, false, renderedLegendScroll > 0.5 ? Ui.TEXT : Ui.TEXT_FAINT);
+            Ui.triangle(g, ax + 16, top - 9, true, renderedLegendScroll < legendSmooth.maxScroll() - 0.5 ? Ui.TEXT : Ui.TEXT_FAINT);
             uiRects.add(new int[]{ax - 2, top - 13, ax + 10, top - 1, 0});
             uiRects.add(new int[]{ax + 10, top - 13, ax + 22, top - 1, 1});
         }
@@ -1138,6 +1186,8 @@ public class KeybindKeyboardScreen extends Screen {
         int x = left;
         int row = 0;
         int maxTextW = Math.max(1, right - left - 28);
+        g.enableScissor(left - 4, legendViewTop, right + 2, legendViewBottom);
+        try {
         for (int gi = 0; gi < groups.size(); gi++) {
             KeybindGroups.Group grp = groups.get(gi);
             int color = groupColor.getOrDefault(grp.groupKey(), 0xFF888888);
@@ -1148,15 +1198,13 @@ public class KeybindKeyboardScreen extends Screen {
                 x = left;
                 row++;
             }
-            if (row < legendScroll) {
+            if (row < firstRow) {
                 x += totalW;
                 continue;
             }
-            if (row >= legendScroll + visibleRows) break;
-            // y is derived from the row index: accumulating it made the bottom rows
-            // unreachable once the legend was scrolled.
-            int y = top + (row - legendScroll) * rowStep;
-            boolean hovered = mouseX >= x && mouseX <= x + totalW && mouseY >= y && mouseY < y + 11;
+            if (row >= lastRow) break;
+            int y = SmoothScroll.rowScreenY(top, rowStep, row, ls);
+            boolean hovered = mouseY >= legendViewTop && mouseY < legendViewBottom && mouseX >= x && mouseX <= x + totalW && mouseY >= y && mouseY < y + 11;
             boolean kbSelected = soloSticky && gi == soloIndex;
             boolean locked = SessionState.isKeyboardGroupLocked(grp.groupKey());
             if (hovered) {
@@ -1191,6 +1239,7 @@ public class KeybindKeyboardScreen extends Screen {
             legendRects.add(new int[]{x - 2, y - 1, x + totalW, y + 11, gi});
             x += totalW;
         }
+        } finally { g.disableScissor(); }
     }
 
 

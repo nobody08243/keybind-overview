@@ -124,15 +124,8 @@ public final class KeybindSnapshots {
     }
 
     private static void write(Path file, JsonObject root) throws IOException {
-        Files.createDirectories(file.getParent());
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(tmp, new GsonBuilder().setPrettyPrinting().create().toJson(root));
-        try {
-            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException atomicUnsupported) {
-            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
+        JsonFileLimits.writeStringAtomically(file, new GsonBuilder().setPrettyPrinting().create().toJson(root));
+
     }
 
     /** Writes a timestamped snapshot into {@code config/keybindoverview/exports}. */
@@ -323,6 +316,14 @@ public final class KeybindSnapshots {
     }
 
     /** @return null when the file is a usable snapshot, otherwise a stable error code. */
+    public static String errorCodeForFailure(Throwable t) {
+        if (t == null) return "unreadable";
+        String m = String.valueOf(t.getMessage()).toLowerCase(java.util.Locale.ROOT);
+        if (t instanceof JsonFileLimits.SizeLimitException || m.contains("exceeds size limit") || m.contains("size limit")) return "too_large";
+        if (t instanceof JsonFileLimits.DepthLimitException || m.contains("exceeds depth limit") || m.contains("depth limit") || t instanceof StackOverflowError) return "too_deep";
+        return "unreadable";
+    }
+
     public static String validate(Path file) {
         if (file == null || !Files.isRegularFile(file)) return "missing";
         try {
@@ -358,7 +359,7 @@ public final class KeybindSnapshots {
         try {
             ops = readOps(parse(file));
         } catch (Throwable t) {
-            return new ApplyResult(0, 0, 0, 0, "unreadable", displayName(file), null);
+            return new ApplyResult(0, 0, 0, 0, errorCodeForFailure(t), displayName(file), null);
         }
 
         Map<String, KeybindGroups.BindEntry> live = new HashMap<>();
@@ -425,7 +426,8 @@ public final class KeybindSnapshots {
                 try {
                     KeyMapping.resetMapping();
                     mc.options.save();
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+            new ApplyResult(0, 0, 0, 0, errorCodeForFailure(t), displayName(file), null);
                     // best effort - memory state still matches what the UI shows
                 }
             }
@@ -451,7 +453,8 @@ public final class KeybindSnapshots {
                 return apply(mc, groups, p, undo);
             }
         }
-        return new ApplyResult(0, 0, 0, 0, "unreadable", displayName(candidates.get(0)), null);
+String firstCode = validate(candidates.get(0));
+        return new ApplyResult(0, 0, 0, 0, (firstCode != null && !"missing".equals(firstCode)) ? firstCode : "unreadable", displayName(candidates.get(0)), null);
     }
 
     private static String optString(JsonObject obj, String member, String def) {

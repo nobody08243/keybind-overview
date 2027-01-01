@@ -40,7 +40,7 @@ public final class MainToolbarLayout {
         int listTop = row2Y + btnH + 8;
         int hintY = screenH - btnH - 8;
         int hw = Math.min(Math.max(24, hintW), Math.max(24, contentW / 3));
-        Rect hint = new Rect(contentX + contentW - hw, hintY, hw, btnH);
+        Rect hint = row2.isEmpty() ? (new Rect(contentX + contentW - hw, hintY, hw, btnH)) : row2.get(row2.size() - 1);
         int listBottom = hintY - 6;
         return new Layout(row1, row2, listTop, listBottom, hint, Math.max(20, listBottom - listTop));
     }
@@ -62,6 +62,21 @@ public final class MainToolbarLayout {
             int w = Math.max(1, endX - x);
             out.add(new Rect(x, y, w, h));
             x = endX + gap;
+        }
+        return out;
+    }
+
+    /** Dropdown item rectangles directly under a toolbar anchor; clamped inside screen and non-overlapping. */
+    public static List<Rect> popupItems(Rect anchor, int count, int itemH, int minW, int gap, int screenW, int screenH) {
+        List<Rect> out = new java.util.ArrayList<>();
+        if (anchor == null || count <= 0) return out;
+        int w = Math.max(40, Math.min(minW, screenW - 4));
+        int x = Math.max(2, Math.min(anchor.x(), screenW - w - 2));
+        int y = anchor.bottom() + 2;
+        for (int i = 0; i < count; i++) {
+            if (y + itemH > screenH - 2) y = Math.max(2, screenH - 2 - (count - i) * (itemH + gap));
+            out.add(new Rect(x, y, w, itemH));
+            y += itemH + gap;
         }
         return out;
     }

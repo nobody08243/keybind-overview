@@ -24,7 +24,8 @@ public final class CatalogFunctionPickerScreen extends Screen {
     private List<Choice> filtered = List.of();
     private final List<ButtonFlow.Rect> rows = new ArrayList<>();
     private EditBox search;
-    private int scroll;
+    private final SmoothScroll listScroll = new SmoothScroll();
+    private double renderedScroll;
     private int listTop;
     private int listBottom;
 
@@ -92,7 +93,7 @@ public final class CatalogFunctionPickerScreen extends Screen {
         List<Choice> merged = new ArrayList<>(strong);
         for (Choice w : weak) if (!merged.contains(w)) merged.add(w);
         filtered = List.copyOf(merged);
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
+        listScroll.setBounds(filtered.size() * ROW_H, listBottom - listTop);
     }
 
     private int visible() { return Math.max(1, (listBottom - listTop) / ROW_H); }
@@ -102,8 +103,8 @@ public final class CatalogFunctionPickerScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y())) {
-                int idx = scroll + i;
+            for (int i = 0; i < rows.size(); i++) if (rows.get(i).contains(event.x(), event.y()) && event.y() >= listTop && event.y() < listBottom) {
+                int idx = SmoothScroll.rowIndexAt(event.y(), listTop, ROW_H, renderedScroll);
                 if (idx < 0 || idx >= filtered.size()) continue;
                 Choice choice = filtered.get(idx);
                 String key = choice.ref().key();
@@ -117,8 +118,8 @@ public final class CatalogFunctionPickerScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        scroll = Math.max(0, Math.min(Math.max(0, filtered.size() - visible()),
-                scroll + (scrollY > 0 ? -1 : 1)));
+        listScroll.setBounds(filtered.size() * ROW_H, listBottom - listTop);
+        listScroll.onWheel(scrollY, ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
         return true;
     }
 
@@ -141,11 +142,20 @@ public final class CatalogFunctionPickerScreen extends Screen {
                 x, listTop - 10, Ui.TEXT_DIM, false);
         Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), 1f);
         rows.clear();
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - visible())));
-        for (int slot = 0; slot < visible() && scroll + slot < filtered.size(); slot++) {
-            int index = scroll + slot;
+        listScroll.setBounds(filtered.size() * ROW_H, listBottom - listTop);
+        int vpTop = listTop;
+        int vpBottom = listBottom;
+        int vpH = Math.max(1, vpBottom - vpTop);
+        listScroll.setBounds(filtered.size() * ROW_H, vpH);
+        double s = listScroll.update(System.currentTimeMillis());
+        renderedScroll = s;
+        int start = SmoothScroll.firstDrawnIndex(s, ROW_H, filtered.size());
+        int end = SmoothScroll.lastDrawnExclusive(s, ROW_H, vpH, filtered.size());
+        g.enableScissor(x - 4, vpTop, x + w, vpBottom);
+        try {
+        for (int index = start; index < end; index++) {
             Choice choice = filtered.get(index);
-            int y = listTop + slot * ROW_H;
+            int y = SmoothScroll.rowScreenY(vpTop, ROW_H, index, s);
             ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
             rows.add(rect);
             boolean checked = selected.containsKey(choice.ref().key());
@@ -167,9 +177,10 @@ public final class CatalogFunctionPickerScreen extends Screen {
                     rect.x() + 28, y + 2, Ui.functionNameColor(), true);
             g.drawString(font, KeybindOverviewScreen.clip(font, choice.group().displayName() + " · "
                     + choice.ref().keybindingId(), textMax), rect.x() + 28, y + 14, Ui.TEXT_DIM, false);
-            if (rect.contains(mouseX, mouseY)) Ui.hoverTooltip(g, font,
+            if (rect.contains(mouseX, mouseY) && mouseY >= vpTop && mouseY < vpBottom) Ui.hoverTooltip(g, font,
                     "gui.keybindoverview.tooltip.catalog_function_row", mouseX, mouseY);
         }
+        } finally { g.disableScissor(); }
         if (filtered.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"),
                 x + 8, listTop + 8, Ui.TEXT_DIM, false);
     }

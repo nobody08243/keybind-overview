@@ -30,10 +30,13 @@ public class CoexistenceScreen extends Screen {
     private final List<RowModel> allRows = new ArrayList<>();
     private EditBox searchBox;
     private String searchQuery = "";
+    private int levelFilter;
     private final List<Button> rowButtons = new ArrayList<>();
     private final Map<String, String> pairLevels = new HashMap<>();
     private final Map<String, IndexMarquee.Clock> modMarqueeClocks = new HashMap<>();
-    private int scroll;
+    private final SmoothScroll rowScroll = new SmoothScroll();
+    private double renderedRowScroll;
+    private final List<int[]> rowBtnMeta = new ArrayList<>();
     private int visibleRows;
     private int listTop;
     private String message;
@@ -88,7 +91,7 @@ public class CoexistenceScreen extends Screen {
                 default -> this::onClose;
             };
             addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview." + key,
-                    "gui.keybindoverview.tooltip." + key, flow.rects().get(i), b -> action.run()));
+                    (key.equals("import_btn") ? "gui.keybindoverview.tooltip.coexistence_import" : "gui.keybindoverview.tooltip." + key), flow.rects().get(i), b -> action.run()));
         }
 
         searchBox = new EditBox(this.font, x, flow.bottom() + 6, Math.min(w, Math.max(160, Math.round(this.width * 0.43f))), Ui.BTN_H,
@@ -98,14 +101,22 @@ public class CoexistenceScreen extends Screen {
         searchBox.setValue(searchQuery);
         searchBox.setResponder(q -> {
             searchQuery = q;
-            scroll = 0;
+            rowScroll.setImmediate(0);
             applyFilter();
             rebuildRowWidgets();
         });
         addRenderableWidget(searchBox);
+        int filterW = Math.min(96, Math.max(60, w - searchBox.getWidth() - 6));
+        addRenderableWidget(new Button.Builder(Component.literal(levelFilterLabel()), btn -> {
+            levelFilter = (levelFilter + 1) % 4;
+            btn.setMessage(Component.literal(levelFilterLabel()));
+            rowScroll.setImmediate(0);
+            applyFilter();
+            rebuildRowWidgets();
+        }).bounds(searchBox.getX() + searchBox.getWidth() + 6, searchBox.getY(), filterW, Ui.BTN_H).build());
         listTop = searchBox.getY() + Ui.BTN_H + 20;
         visibleRows = Math.max(1, (this.height - listTop - 28) / ROW_H);
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows)));
+        rowScroll.setBounds(rows.size() * ROW_H, Math.max(1, visibleRows * ROW_H));
         rowButtons.clear();
         String fallback = CoexistenceStore.consumeFallbackNotice();
         if (fallback != null) {
@@ -118,25 +129,25 @@ public class CoexistenceScreen extends Screen {
         int x = Ui.wideX(this.width);
         int w = Ui.wideW(this.width);
         int gap = Ui.S4;
-        for (int i = scroll; i < Math.min(rows.size(), scroll + visibleRows); i++) {
+        rowButtons.clear();
+        rowBtnMeta.clear();
+        for (int i = 0; i < rows.size(); i++) {
             RowModel row = rows.get(i);
-            int y = listTop + (i - scroll) * ROW_H + 3;
             CoexistenceRules.RuleView view = row.view();
             boolean builtIn = view != null && view.origin() == CoexistenceRules.Origin.BUILT_IN;
             boolean hasDelete = view != null && (!builtIn || view.active());
-            boolean hasPrimary = true;
             int actionW = actionWidth(row);
             int deleteW = deleteWidth();
             int actionX = x + w - actionW - (hasDelete ? deleteW + gap : 0);
             String actionKey = actionLabelKey(row);
-            if (hasPrimary) {
-                trackRowWidget(addRenderableWidget(Ui.button(font, ModLanguage.text(actionKey), actionTooltip(row),
-                        actionX, y + 18, actionW, Ui.BTN_H, b -> onPrimary(row))));
-            }
+            rowButtons.add(Ui.button(font, ModLanguage.text(actionKey), actionTooltip(row),
+                    actionX, 0, actionW, Ui.BTN_H, b -> onPrimary(row)));
+            rowBtnMeta.add(new int[]{i, actionX, actionW, 0});
             if (hasDelete) {
-                trackRowWidget(addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.preset_delete"),
-                        "gui.keybindoverview.tooltip.coexistence_delete", x + w - deleteW, y + 18,
-                        deleteW, Ui.BTN_H, b -> onDelete(row))));
+                rowButtons.add(Ui.button(font, ModLanguage.text("gui.keybindoverview.preset_delete"),
+                        "gui.keybindoverview.tooltip.coexistence_delete", x + w - deleteW, 0,
+                        deleteW, Ui.BTN_H, b -> onDelete(row)));
+                rowBtnMeta.add(new int[]{i, x + w - deleteW, deleteW, 1});
             }
         }
     }
@@ -175,12 +186,13 @@ public class CoexistenceScreen extends Screen {
         rows.clear();
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(java.util.Locale.ROOT);
         for (RowModel r : allRows) {
+            if (!CoexistenceFilter.matchesLevelFilter(pairLevels.getOrDefault(r.pair().key(), ""), levelFilter)) continue;
             if (q.isEmpty()) { rows.add(r); continue; }
             String hay = (r.firstName() + " " + r.secondName() + " " + r.firstMod() + " " + r.secondMod()
                     + " " + r.pair().firstId() + " " + r.pair().secondId() + " " + r.firstKeys() + " " + r.secondKeys()).toLowerCase(java.util.Locale.ROOT);
             if (hay.contains(q)) rows.add(r);
         }
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows)));
+        rowScroll.setBounds(rows.size() * ROW_H, Math.max(1, visibleRows * ROW_H));
     }
 
     private void rebuildRows() {
@@ -309,15 +321,24 @@ public class CoexistenceScreen extends Screen {
                 KeybindOverviewScreen.recordCoexistenceUndo(beforeRulesDelete);
                 parent.refreshCoexistence();
                 say(ModLanguage.get("gui.keybindoverview.coexistence_imported"), Ui.OK);
-            } else sayError();
+            } else sayError(source.getFileName() != null ? source.getFileName().toString() : source.toString());
             refreshWidgets();
         }, true));
     }
 
-    private void sayError() {
+    private String levelFilterLabel() {
+        String[] keys = { "level_filter_all", "level_filter_hard", "level_filter_pot", "level_filter_soft" };
+        return ModLanguage.get("gui.keybindoverview." + keys[Math.floorMod(levelFilter, 4)]);
+    }
+
+    private void sayError() { sayError(null); }
+
+    private void sayError(String fileName) {
         String code = CoexistenceStore.lastError();
-        if (code == null || !List.of("parse", "type", "version", "io", "missing").contains(code)) code = "io";
-        say(ModLanguage.get("gui.keybindoverview.coexistence_error." + code), Ui.FAIL);
+        if (code == null || !List.of("parse", "type", "version", "io", "missing", "too_large", "too_deep", "is_directory").contains(code)) code = "io";
+        String text = ModLanguage.get("gui.keybindoverview.coexistence_error." + code)
+                + (fileName == null || fileName.isBlank() ? "" : " (" + fileName + ")");
+        say(text, Ui.FAIL);
     }
 
     private void say(String text, int color) {
@@ -355,16 +376,30 @@ public class CoexistenceScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (transition.tick() || !transition.inputReady()) return true;
-        int old = scroll;
-        scroll += scrollY > 0 ? -1 : 1;
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows)));
-        if (old != scroll) rebuildRowWidgets();
+        rowScroll.setBounds(rows.size() * ROW_H, Math.max(1, visibleRows * ROW_H));
+        rowScroll.onWheel(scrollY, ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
         return true;
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (transition.tick() || !transition.inputReady()) return true;
+        if (event.button() == 0) {
+            int vpTop = listTop;
+            int vpBottom = listTop + visibleRows * ROW_H;
+            if (event.y() >= vpTop && event.y() < vpBottom) {
+                for (int j = 0; j < rowButtons.size(); j++) {
+                    int[] m = rowBtnMeta.get(j);
+                    int by = SmoothScroll.rowScreenY(vpTop, ROW_H, m[0], renderedRowScroll) + 21;
+                    if (event.x() >= m[1] && event.x() < m[1] + m[2] && event.y() >= by && event.y() < by + Ui.BTN_H) {
+                        if (m[0] >= 0 && m[0] < rows.size()) {
+                            if (m[3] == 0) onPrimary(rows.get(m[0])); else onDelete(rows.get(m[0]));
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
         return super.mouseClicked(event, doubled);
     }
 
@@ -393,38 +428,50 @@ public class CoexistenceScreen extends Screen {
             g.drawString(this.font, ModLanguage.get("gui.keybindoverview.coexistence_empty"),
                     x, listTop + 4, Ui.TEXT_FAINT, false);
         }
-        for (int i = scroll; i < Math.min(rows.size(), scroll + visibleRows); i++) {
-            RowModel row = rows.get(i);
-            int y = listTop + (i - scroll) * ROW_H;
-            boolean builtIn = row.view() != null && row.view().origin() == CoexistenceRules.Origin.BUILT_IN;
-            boolean hasDelete = row.view() != null && (!builtIn || row.view().active());
-            boolean hasPrimary = true;
-            int reserved = actionWidth(row) + (hasDelete ? deleteWidth() + Ui.S4 : 0);
-            int textW = Math.max(60, w - reserved - Ui.S12);
-            int colW = Math.max(30, (textW - 28) / 2);
-            if (i % 2 == 0) g.fill(x - 2, y, x + w, y + ROW_H - 2, 0x18FFFFFF);
-            renderEndpoint(g, row, true, x, y + 2, colW, mouseX, mouseY);
-            renderEndpoint(g, row, false, x + colW + 28, y + 2, colW, mouseX, mouseY);
-            g.drawCenteredString(this.font, " vs ", x + colW + 14, y + 16, Ui.TEXT_DIM);
-            boolean ruleOn = row.view() != null && row.view().active();
-            String origin = ModLanguage.get(ruleOn
-                    ? "gui.keybindoverview.coexistence_state_enabled"
-                    : "gui.keybindoverview.coexistence_state_disabled");
-            String levelTag = pairLevels.getOrDefault(row.pair().key(), "");
-            String levelPart = levelTag.isEmpty() ? "" : " \u00b7 " + ModLanguage.get(CoexistenceRules.levelLabelKey(levelTag));
-            String fullLine2 = origin + levelPart;
-            g.drawString(this.font, KeybindOverviewScreen.clip(this.font, fullLine2, textW),
-                    x, y + 49, ruleOn ? Ui.OK : Ui.TEXT_DIM, false);
-            if (this.font.width(fullLine2) > textW && mouseX >= x && mouseX < x + textW
-                    && mouseY >= y + 47 && mouseY < y + ROW_H - 2) {
-                g.setComponentTooltipForNextFrame(this.font,
-                        List.of(Component.literal(fullLine2)), mouseX, mouseY);
+        rowScroll.setBounds(rows.size() * ROW_H, Math.max(1, visibleRows * ROW_H));
+        double s = rowScroll.update(Util.getMillis());
+        renderedRowScroll = s;
+        int vpTop = listTop;
+        int vpBottom = listTop + visibleRows * ROW_H;
+        int startIdx = SmoothScroll.firstDrawnIndex(s, ROW_H, rows.size());
+        int endIdx = SmoothScroll.lastDrawnExclusive(s, ROW_H, Math.max(1, visibleRows * ROW_H), rows.size());
+        g.enableScissor(x - 4, vpTop, x + w + 2, vpBottom);
+        try {
+            for (int i = startIdx; i < endIdx; i++) {
+                RowModel row = rows.get(i);
+                int y = SmoothScroll.rowScreenY(vpTop, ROW_H, i, s);
+                boolean builtIn = row.view() != null && row.view().origin() == CoexistenceRules.Origin.BUILT_IN;
+                boolean hasDelete = row.view() != null && (!builtIn || row.view().active());
+                int reserved = actionWidth(row) + (hasDelete ? deleteWidth() + Ui.S4 : 0);
+                int textW = Math.max(60, w - reserved - Ui.S12);
+                int colW = Math.max(30, (textW - 28) / 2);
+                if (i % 2 == 0) g.fill(x - 2, y, x + w, y + ROW_H - 2, 0x18FFFFFF);
+                renderEndpoint(g, row, true, x, y + 2, colW, mouseX, mouseY);
+                renderEndpoint(g, row, false, x + colW + 28, y + 2, colW, mouseX, mouseY);
+                g.drawCenteredString(this.font, " vs ", x + colW + 14, y + 16, Ui.TEXT_DIM);
+                boolean ruleOn = row.view() != null && row.view().active();
+                String origin = ModLanguage.get(ruleOn
+                        ? "gui.keybindoverview.coexistence_state_enabled"
+                        : "gui.keybindoverview.coexistence_state_disabled");
+                String levelTag = pairLevels.getOrDefault(row.pair().key(), "");
+                String levelPart = levelTag.isEmpty() ? "" : " \u00b7 " + ModLanguage.get(CoexistenceRules.levelLabelKey(levelTag));
+                String fullLine2 = origin + levelPart;
+                g.drawString(this.font, KeybindOverviewScreen.clip(this.font, fullLine2, textW),
+                        x, y + 49, ruleOn ? Ui.OK : Ui.TEXT_DIM, false);
             }
-        }
+            for (int j = 0; j < rowButtons.size(); j++) {
+                int[] m = rowBtnMeta.get(j);
+                if (m[0] < startIdx || m[0] >= endIdx) continue;
+                Button b = rowButtons.get(j);
+                b.setX(m[1]);
+                b.setY(SmoothScroll.rowScreenY(vpTop, ROW_H, m[0], s) + 21);
+                b.render(g, mouseX, mouseY, delta);
+            }
+        } finally { g.disableScissor(); }
         if (rows.size() > visibleRows) {
             int trackH = visibleRows * ROW_H;
             int thumbH = Math.max(16, trackH * visibleRows / rows.size());
-            int thumbY = listTop + (trackH - thumbH) * scroll / Math.max(1, rows.size() - visibleRows);
+            int thumbY = listTop + (int) Math.round((trackH - thumbH) * (rowScroll.maxScroll() <= 0 ? 0.0 : s / rowScroll.maxScroll()));
             g.fill(x + w - 4, listTop, x + w - 1, listTop + trackH, 0x44000000);
             g.fill(x + w - 4, thumbY, x + w - 1, thumbY + thumbH, Ui.ACCENT);
         }

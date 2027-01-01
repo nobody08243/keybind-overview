@@ -155,4 +155,12 @@ public final class CoexistenceFilter {
             default -> false;
         };
     }
+
+    /** Pure conflict-level filter: 0=All, 1=Hard, 2=Potential, 3=Soft. */
+    public static boolean matchesLevelFilter(String levelTag, int mode) {
+        if (mode == 1) return "HARD".equals(levelTag);
+        if (mode == 2) return "POTENTIAL".equals(levelTag) || "POT".equals(levelTag);
+        if (mode == 3) return "SOFT".equals(levelTag);
+        return true;
+    }
 }

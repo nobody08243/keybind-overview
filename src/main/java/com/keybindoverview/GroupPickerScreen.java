@@ -30,7 +30,9 @@ public class GroupPickerScreen extends Screen {
     private String entryId;
     private String currentGroupKey;
     private List<KeybindGroups.Group> groups = new ArrayList<>();
-    private int scroll = 0;
+    private final SmoothScroll listScroll = new SmoothScroll();
+    private double renderedScroll;
+    private int viewTop, viewBottom;
     private int visibleRows = 1;
     private int selected = 0;
     private int lastSelected = -1;
@@ -51,22 +53,14 @@ public class GroupPickerScreen extends Screen {
 
     @Override
     protected void init() {
-        groups = new ArrayList<>(parent.currentGroups());
-        currentGroupKey = null;
-        for (KeybindGroups.Group g : groups) {
-            for (KeybindGroups.BindEntry e : g.entries()) {
-                if (entryId != null && entryId.equals(e.id())) {
-                    currentGroupKey = g.groupKey();
-                    break;
-                }
-            }
-        }
+        refreshCurrentMarker();
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
         addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.regroup_auto"),
                 "gui.keybindoverview.tooltip.regroup_auto", x, height - 46, w, Ui.BTN_H, b -> {
             KeybindColors.setGroupOverride(overrideKey(), null);
             parent.refreshAfterExternalChange(entryId);
+            refreshCurrentMarker();
             onClose();
         }));
         addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.back"),
@@ -98,6 +92,20 @@ public class GroupPickerScreen extends Screen {
     }
 
     /** The reader looks overrides up by entry id, so the writer must use the same key. */
+    private void refreshCurrentMarker() {
+        groups = new ArrayList<>(parent.currentGroups());
+        List<String> keys = new ArrayList<>();
+        List<List<String>> ids = new ArrayList<>();
+        for (KeybindGroups.Group g : groups) {
+            keys.add(g.groupKey());
+            List<String> gid = new ArrayList<>();
+            for (KeybindGroups.BindEntry e : g.entries()) gid.add(e.id());
+            ids.add(gid);
+        }
+        currentGroupKey = GroupPickerModel.currentGroupKey(keys, ids, entryId);
+        int idx = GroupPickerModel.selectedIndex(keys, currentGroupKey);
+        if (idx >= 0) selected = idx;
+    }
     private String overrideKey() {
         return entryId != null && !entryId.isEmpty() ? entryId : keybindName;
     }
@@ -115,7 +123,7 @@ public class GroupPickerScreen extends Screen {
         if (doubled) return true;
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             for (int[] r : rowRects) {
-                if (event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
+                if (event.y() >= viewTop && event.y() < viewBottom && event.x() >= r[0] && event.x() <= r[2] && event.y() >= r[1] && event.y() <= r[3]) {
                     assign(r[4]);
                     return true;
                 }
@@ -128,7 +136,8 @@ public class GroupPickerScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         // the wheel must not reach the list while a transition is running
         if (transition.tick() || !transition.inputReady()) return true;
-        scroll += scrollY > 0 ? -1 : 1;
+        listScroll.setBounds(groups.size() * ROW_H, Math.max(1, viewBottom - viewTop));
+        listScroll.onWheel(scrollY, ROW_H * SmoothScroll.DEFAULT_STEP_LINES);
         return true;
     }
 
@@ -165,20 +174,27 @@ public class GroupPickerScreen extends Screen {
         int y = 34;
         int bottom = this.height - 68;
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
-        int maxScroll = Math.max(0, groups.size() - visibleRows);
-        scroll = Math.max(0, Math.min(maxScroll, scroll));
+        int vpTop = y;
+        int vpH = visibleRows * ROW_H;
+        viewTop = vpTop;
+        viewBottom = vpTop + vpH;
+        listScroll.setBounds(groups.size() * ROW_H, vpH);
         if (selected != lastSelected) {
             lastSelected = selected;
-            if (selected < scroll) scroll = selected;
-            if (selected >= scroll + visibleRows) scroll = selected - visibleRows + 1;
+            listScroll.ensureIndexVisible(selected, ROW_H, vpH);
         }
-
+        double s = listScroll.update(Util.getMillis());
+        renderedScroll = s;
+        int start = SmoothScroll.firstDrawnIndex(s, ROW_H, groups.size());
+        int end = SmoothScroll.lastDrawnExclusive(s, ROW_H, vpH, groups.size());
         rowRects.clear();
         long marqueeNow = Util.getMillis();
-        for (int i = scroll; i < Math.min(groups.size(), scroll + visibleRows); i++) {
+        g.enableScissor(x - 4, vpTop, x + w + 2, viewBottom);
+        try {
+        for (int i = start; i < end; i++) {
             KeybindGroups.Group grp = groups.get(i);
-            int rowY = y + (i - scroll) * ROW_H;
-            boolean hovered = mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
+            int rowY = SmoothScroll.rowScreenY(vpTop, ROW_H, i, s);
+            boolean hovered = mouseY >= vpTop && mouseY < viewBottom && mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
             if (hovered) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.regroup_entry", mouseX, mouseY);
             boolean isCurrent = grp.groupKey().equals(currentGroupKey);
             if (i == selected) {
@@ -197,6 +213,7 @@ public class GroupPickerScreen extends Screen {
             }
             rowRects.add(new int[]{x - 2, rowY, x + w, rowY + ROW_H, i});
         }
+        } finally { g.disableScissor(); }
 
         g.drawCenteredString(this.font,
                 KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.regroup_footer"), this.width - 2 * Ui.S8),
