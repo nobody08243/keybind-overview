@@ -19,7 +19,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Pair-level marking, restore, import/export and reset. Also reachable with filtering off. */
+/**
+ * Legacy exhaustive pair list kept for reference only.
+ *
+ * @deprecated Menu entry was intentionally removed in 1.7.13; do not reconnect this screen
+ *             to any toolbar or Groups menu entry. Source file is retained for reference only.
+ */
+@Deprecated
 public class CoexistenceScreen extends Screen {
     private static final int ROW_H = 64;
 

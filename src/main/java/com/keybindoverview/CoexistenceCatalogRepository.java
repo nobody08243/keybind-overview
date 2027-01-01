@@ -56,20 +56,6 @@ public final class CoexistenceCatalogRepository {
             CoexistenceCatalogs.View view = new CoexistenceCatalogs.View(builtIn, null, true, false, null);
             byId.put(builtIn.id(), view);
         }
-        boolean anyCatalogFile = false;
-        try {
-            if (Files.isDirectory(catalogDir())) try (var stream = Files.list(catalogDir())) {
-                // Count JSON files before parsing so any existing catalog suppresses the default fallback.
-            }
-        } catch (IOException ignored) { }
-        try {
-            if (Files.isDirectory(catalogDir())) try (var stream = Files.list(catalogDir())) {
-                for (Path f : stream.filter(Files::isRegularFile).filter(p -> p.getFileName().toString().toLowerCase().endsWith(".json")).toList()) {
-                    anyCatalogFile = true;
-                    break;
-                }
-            }
-        } catch (IOException ignored) { }
         try {
             if (Files.isDirectory(catalogDir())) try (var stream = Files.list(catalogDir())) {
                 for (Path file : stream.filter(Files::isRegularFile)
@@ -159,13 +145,15 @@ public final class CoexistenceCatalogRepository {
     /** Moves a personal file into backups. Built-in restoration never deletes the backup. */
     public synchronized boolean archive(String id) {
         clearError();
+        if (CoexistenceDeletion.isDefaultCatalogId(id)) {
+            return error("protected", "Default coexistence catalog cannot be deleted: " + id);
+        }
         CoexistenceCatalogs.View current = find(id);
         if (current == null || current.file() == null) return error("missing", "No personal file for: " + id);
         try {
             Files.createDirectories(backupDir());
             Path target = unique(backupDir(), current.file().getFileName().toString());
             Files.move(current.file(), target);
-            if ("local-coexistence".equals(id)) suppressDefaultCatalog = true;
             load();
             return true;
         } catch (Exception e) {
@@ -181,6 +169,11 @@ public final class CoexistenceCatalogRepository {
         clearError();
         if (sourceFile == null || !Files.isRegularFile(sourceFile)) {
             error("missing", "No personal file for broken catalog row");
+            return null;
+        }
+        String baseName = sourceFile.getFileName().toString().replaceAll("(?i)\\.json$", "");
+        if (CoexistenceDeletion.isDefaultCatalogId(baseName)) {
+            error("protected", "Default coexistence catalog file cannot be archived");
             return null;
         }
         try {
@@ -217,7 +210,7 @@ public final class CoexistenceCatalogRepository {
         clearError();
         try {
             if (source == null || !Files.isRegularFile(source)) return error("missing", source == null ? "" : String.valueOf(source.getFileName()));
-            if (!CoexistenceCatalogs.isSizeAllowed(Files.size(source))) { lastError = "parse"; lastErrorDetail = source.getFileName() + ": exceeds size limit"; return false; } CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
+            if (!CoexistenceCatalogs.isSizeAllowed(Files.size(source))) return error("too_large", source.getFileName() + ": exceeds size limit (" + Files.size(source) + " / " + JsonFileLimits.IMPORT_MAX_BYTES + ")"); CoexistenceCatalogs.Catalog imported = CoexistenceCatalogs.parse(
                     JsonFileLimits.readJsonWithLimit(source, JsonFileLimits.IMPORT_MAX_BYTES));
             CoexistenceCatalogs.View current = find(imported.id());
             if (current != null && !overwrite) {
@@ -235,7 +228,7 @@ public final class CoexistenceCatalogRepository {
             }
             return write(imported, target, true);
         } catch (JsonFileLimits.SizeLimitException e) {
-            return error("parse", source.getFileName() + ": exceeds size limit");
+            return error("too_large", source.getFileName() + ": exceeds size limit (" + sizeQuietly(source) + " / " + JsonFileLimits.IMPORT_MAX_BYTES + ")");
         } catch (JsonFileLimits.DepthLimitException e) {
             return error("parse", source.getFileName() + ": exceeds depth limit");
         } catch (CoexistenceCatalogs.SchemaException e) {
@@ -245,7 +238,7 @@ public final class CoexistenceCatalogRepository {
             }
             return error("parse", source.getFileName() + ": " + m);
         } catch (Exception e) {
-            return error("io", String.valueOf(source.getFileName()));
+            return error("io", source.getFileName() + ": " + shortReason(e));
         }
     }
 
@@ -296,10 +289,44 @@ public final class CoexistenceCatalogRepository {
         return out;
     }
 
+    /** Archives all valid custom catalogs into backups, strictly skipping the default catalog. */
+    public synchronized CoexistenceDeletion.DeleteSummary archiveAllCustom() {
+        clearError();
+        List<Path> toMove = new ArrayList<>();
+        int protectedKept = 0;
+        for (CoexistenceCatalogs.View v : views) {
+            if (CoexistenceDeletion.isProtectedView(v)) { protectedKept++; continue; }
+            if (v.valid() && v.file() != null && (!v.builtIn() || v.personalOverride())) {
+                toMove.add(v.file());
+            }
+        }
+        int deleted = 0;
+        int failed = 0;
+        try {
+            if (!toMove.isEmpty()) Files.createDirectories(backupDir());
+            for (Path f : toMove) {
+                try {
+                    Files.move(f, unique(backupDir(), f.getFileName().toString()));
+                    deleted++;
+                } catch (Exception e) { failed++; }
+            }
+        } catch (Exception e) { failed = toMove.size() - deleted; }
+        load();
+        if (failed > 0) error("io", "archiveAllCustom failed for " + failed + " files");
+        return new CoexistenceDeletion.DeleteSummary(deleted, protectedKept);
+    }
+
     private void clearError() { lastError = null; lastErrorDetail = null; }
     private boolean error(String code, String detail) {
         lastError = code;
         lastErrorDetail = detail;
         return false;
     }
-}
+
+    private static long sizeQuietly(Path p) { try { return Files.size(p); } catch (Exception e) { return -1; } }
+    private static String shortReason(Throwable t) {
+        String m = t.getMessage();
+        if (m == null || m.isBlank()) m = t.getClass().getSimpleName();
+        m = m.replaceAll("[\\r\\n]+", " ");
+        return m.length() > 80 ? m.substring(0, 80) : m;
+    }}

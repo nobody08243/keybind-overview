@@ -114,13 +114,15 @@ class Fix1611LogicTest {
         Files.createDirectories(dir3.resolve("coexistence").resolve("catalogs")); Files.writeString(dir3.resolve("coexistence").resolve("catalogs").resolve("local-coexistence.json"), CoexistenceCatalogs.write(new CoexistenceCatalogs.Catalog("local-coexistence", "Default Coexistence Catalog", "", "", true, List.of())));
         CoexistenceCatalogRepository repo3 = new CoexistenceCatalogRepository(dir3, List.of(), "Default Coexistence Catalog");
         repo3.load();
-        assertTrue(repo3.archive("local-coexistence"));
-        assertFalse(repo3.views().stream().anyMatch(v -> v.catalog() != null && "local-coexistence".equals(v.catalog().id())), "no immediate resurrection in same session");
+        assertFalse(repo3.archive("local-coexistence"));
+        assertEquals("protected", repo3.lastError());
+        assertTrue(repo3.views().stream().anyMatch(v -> v.catalog() != null && "local-coexistence".equals(v.catalog().id())), "default catalog protected and still present");
         repo3.load();
-        assertFalse(repo3.views().stream().anyMatch(v -> v.catalog() != null && "local-coexistence".equals(v.catalog().id())), "still suppressed on reload in same session");
+        assertTrue(repo3.views().stream().anyMatch(v -> v.catalog() != null && "local-coexistence".equals(v.catalog().id())), "default catalog still present on reload");
         CoexistenceCatalogRepository fresh = new CoexistenceCatalogRepository(dir3, List.of(), "Default Coexistence Catalog");
         fresh.load();
-        assertTrue(fresh.views().stream().anyMatch(v -> v.catalog() != null && "local-coexistence".equals(v.catalog().id())), "restart restores initial default rule");
+        assertTrue(fresh.views().stream().anyMatch(v -> v.catalog() != null && "local-coexistence".equals(v.catalog().id())), "default catalog present after restart");
+        assertTrue(Files.exists(repo3.catalogDir().resolve("local-coexistence.json")));
     }
 
     @Test

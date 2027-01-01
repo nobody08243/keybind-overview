@@ -80,8 +80,8 @@ public final class KeybindLayout {
                     k("key.keyboard.backspace", "\u232B", 2), gap(0.5),
                     k("key.keyboard.insert", "Ins", 1), k("key.keyboard.home", "Home", 1),
                     k("key.keyboard.page.up", "PgUp", 1), gap(0.5),
-                    keypad("num.lock", "Num"), keypad("divide", "/"), keypad("multiply", "*"),
-                    keypad("subtract", "-")),
+                    keypad("num.lock", "Num"), keypad("divide", "KP/"), keypad("multiply", "KP*"),
+                    keypad("subtract", "KP-")),
             // Tab row + Del/End/PgDn + numpad (+ spans rows 2-3)
             List.of(
                     k("key.keyboard.tab", "Tab", 1.5),
@@ -91,8 +91,8 @@ public final class KeybindLayout {
                     k("key.keyboard.backslash", "\\", 1.5), gap(0.5),
                     k("key.keyboard.delete", "Del", 1), k("key.keyboard.end", "End", 1),
                     k("key.keyboard.page.down", "PgDn", 1), gap(0.5),
-                    keypad("7", "7"), keypad("8", "8"), keypad("9", "9"),
-                    k("key.keyboard.keypad.add", "+", 1, 2)),
+                    keypad("7", "KP7"), keypad("8", "KP8"), keypad("9", "KP9"),
+                    k("key.keyboard.keypad.add", "KP+", 1, 2)),
             // Caps row + Up + numpad
             List.of(
                     k("key.keyboard.caps.lock", "Caps", 1.75),
@@ -103,30 +103,30 @@ public final class KeybindLayout {
                     // Reserve both outer nav columns: Up is centred over Down, while keypad 4/5/6
                     // starts at exactly the same unit as 7/8/9 above and 1/2/3 below.
                     gap(0.5), gap(1), k("key.keyboard.up", "\u2191", 1), gap(1), gap(0.5),
-                    keypad("4", "4"), keypad("5", "5"), keypad("6", "6")),
+                    keypad("4", "KP4"), keypad("5", "KP5"), keypad("6", "KP6")),
             // Shift row + arrows + numpad (keypad.enter spans rows 4-5)
             List.of(
-                    k("key.keyboard.left.shift", "Shift", 2.25),
+                    k("key.keyboard.left.shift", "LShift", 2.25),
                     letter('z'), letter('x'), letter('c'), letter('v'), letter('b'), letter('n'), letter('m'),
                     k("key.keyboard.comma", ",", 1), k("key.keyboard.period", ".", 1),
                     k("key.keyboard.slash", "/", 1),
-                    k("key.keyboard.right.shift", "Shift", 2.75), gap(0.5),
+                    k("key.keyboard.right.shift", "RShift", 2.75), gap(0.5),
                     k("key.keyboard.left", "\u2190", 1), k("key.keyboard.down", "\u2193", 1),
                     k("key.keyboard.right", "\u2192", 1), gap(0.5),
-                    keypad("1", "1"), keypad("2", "2"), keypad("3", "3"),
-                    k("key.keyboard.keypad.enter", "Ent", 1, 2)),
+                    keypad("1", "KP1"), keypad("2", "KP2"), keypad("3", "KP3"),
+                    k("key.keyboard.keypad.enter", "KPEnt", 1, 2)),
             // bottom row + numpad
             List.of(
-                    k("key.keyboard.left.control", "Ctrl", 1.25),
-                    k("key.keyboard.left.win", "Win", 1.25),
-                    k("key.keyboard.left.alt", "Alt", 1.25),
+                    k("key.keyboard.left.control", "LCtrl", 1.25),
+                    k("key.keyboard.left.win", "LWin", 1.25),
+                    k("key.keyboard.left.alt", "LAlt", 1.25),
                     k("key.keyboard.space", "Space", 6.25),
-                    k("key.keyboard.right.alt", "Alt", 1.25),
-                    k("key.keyboard.right.win", "Win", 1.25),
+                    k("key.keyboard.right.alt", "RAlt", 1.25),
+                    k("key.keyboard.right.win", "RWin", 1.25),
                     k("key.keyboard.menu", "Menu", 1.25),
-                    k("key.keyboard.right.control", "Ctrl", 1.25),
+                    k("key.keyboard.right.control", "RCtrl", 1.25),
                     gap(0.5), gap(3.5),
-                    k("key.keyboard.keypad.0", "0", 2), keypad("decimal", ".")));
+                    k("key.keyboard.keypad.0", "KP0", 2), keypad("decimal", "KP.")));
 
     public enum LayoutMode {
         FULL, TKL, SIXTY
@@ -227,6 +227,42 @@ public final class KeybindLayout {
 
     public static boolean isModifier(String saveKey) {
         return MODIFIER_KEYS.contains(saveKey);
+    }
+
+    /**
+     * Pure compact keycap label for diagram rendering (does not alter {@code keyDisplay}
+     * or tooltips). Distinguishes numpad keys ({@code KP0}..{@code KP9}) and left/right
+     * modifiers ({@code LCtrl}/{@code RCtrl}, etc.).
+     */
+    public static String shortKeyLabel(String saveKey, String fallback) {
+        if (saveKey == null) return fallback == null ? "" : fallback;
+        if (saveKey.startsWith("key.keyboard.keypad.")) {
+            String suffix = saveKey.substring("key.keyboard.keypad.".length());
+            if (suffix.length() == 1 && suffix.charAt(0) >= '0' && suffix.charAt(0) <= '9') {
+                return "KP" + suffix;
+            }
+            return switch (suffix) {
+                case "decimal" -> "KP.";
+                case "enter" -> "KPEnt";
+                case "add" -> "KP+";
+                case "subtract" -> "KP-";
+                case "multiply" -> "KP*";
+                case "divide" -> "KP/";
+                case "num.lock" -> "Num";
+                default -> fallback == null ? suffix : fallback;
+            };
+        }
+        return switch (saveKey) {
+            case "key.keyboard.left.control" -> "LCtrl";
+            case "key.keyboard.right.control" -> "RCtrl";
+            case "key.keyboard.left.alt" -> "LAlt";
+            case "key.keyboard.right.alt" -> "RAlt";
+            case "key.keyboard.left.shift" -> "LShift";
+            case "key.keyboard.right.shift" -> "RShift";
+            case "key.keyboard.left.win" -> "LWin";
+            case "key.keyboard.right.win" -> "RWin";
+            default -> fallback == null ? saveKey : fallback;
+        };
     }
 
     public static String modifierLabel(String saveKey) {

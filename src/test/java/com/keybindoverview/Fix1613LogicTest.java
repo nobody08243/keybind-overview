@@ -294,7 +294,7 @@ class Fix1613LogicTest {
         Path bigFile = dir.resolve("huge.json");
         Files.writeString(bigFile, big.toString(), StandardCharsets.UTF_8);
         assertFalse(repo.importFile(bigFile, false));
-        assertEquals("parse", repo.lastError());
+        assertEquals("too_large", repo.lastError());
         assertTrue(repo.lastErrorDetail().contains("exceeds size limit"), repo.lastErrorDetail());
         assertFalse(repo.lastErrorDetail().contains(dir.toAbsolutePath().toString()));
 

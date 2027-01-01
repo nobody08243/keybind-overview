@@ -114,16 +114,80 @@ public final class CoexistenceCatalogStore {
         repo().setSuppressDefaultCatalog(false);
     }
 
+
+
+    public record DefaultRestoreResult(boolean ok, boolean alreadyDefault, String reason) {}
+
+    public static boolean isDefaultBrokenOnDisk() {
+        java.nio.file.Path target = repo().catalogDir().resolve(CoexistenceCatalogs.safeFileName(QUICK_CATALOG_ID));
+        if (!java.nio.file.Files.isRegularFile(target)) return false;
+        try { return !DefaultCatalogRepair.isHealthyCatalogJson(java.nio.file.Files.readString(target)); }
+        catch (Exception e) { return true; }
+    }
+
+    /** Saves the fresh default to disk first; memory suppression flags only change after a successful write. */
+    public static DefaultRestoreResult restoreDefaultCatalog() {
+        java.nio.file.Path target = repo().catalogDir().resolve(CoexistenceCatalogs.safeFileName(QUICK_CATALOG_ID));
+        if (isDefaultBrokenOnDisk()) return new DefaultRestoreResult(false, false, "corrupt");
+        if (java.nio.file.Files.isRegularFile(target)) {
+            clearDefaultSuppression();
+            reload();
+            return new DefaultRestoreResult(true, true, null);
+        }
+        CoexistenceCatalogs.Catalog def = new CoexistenceCatalogs.Catalog(QUICK_CATALOG_ID,
+                ModLanguage.get("gui.keybindoverview.default_catalog_name"), "", "", true, java.util.List.of());
+        if (!saveNew(def)) {
+            String reason = repo().lastErrorDetail() != null ? repo().lastErrorDetail() : repo().lastError();
+            return new DefaultRestoreResult(false, false, reason == null ? "io" : reason);
+        }
+        clearDefaultSuppression();
+        reload();
+        return new DefaultRestoreResult(true, false, null);
+    }    public static void suppressDefaultCatalog() {
+        sessionDefaultArchived = true;
+        KeybindColors.setDefaultCatalogSuppressed(true);
+        repo().setSuppressDefaultCatalog(true);
+        repo().load();
+    }
+
+    public static boolean isDefaultBrokenView(CoexistenceCatalogs.View v) {
+        if (v == null || v.file() == null) return false;
+        String expected = CoexistenceCatalogs.safeFileName(QUICK_CATALOG_ID);
+        if (!expected.equals(v.file().getFileName().toString())) return false;
+        if (v.catalog() == null) return true;
+        try { return !DefaultCatalogRepair.isHealthyCatalogJson(java.nio.file.Files.readString(v.file())); }
+        catch (Exception e) { return false; }
+    }
+
+        public static DefaultCatalogRepair.RepairResult repairDefaultCatalog() {
+        java.nio.file.Path target = repo().catalogDir().resolve(CoexistenceCatalogs.safeFileName(QUICK_CATALOG_ID));
+        CoexistenceCatalogs.Catalog def = new CoexistenceCatalogs.Catalog(QUICK_CATALOG_ID,
+                ModLanguage.get("gui.keybindoverview.default_catalog_name"), "", "", true, java.util.List.of());
+        String json = CoexistenceCatalogs.write(def);
+        DefaultCatalogRepair.RepairResult r = DefaultCatalogRepair.repair(target, backupDir(), json);
+        if (r.ok()) { clearDefaultSuppression(); reload(); }
+        return r;
+    }
+
     public static Path archiveBrokenFile(Path sourceFile) { return repo().archiveBrokenFile(sourceFile); }
     public static Path backupDir() { return repo().backupDir(); }
 
     public static boolean archive(String id) {
-        boolean ok = repo().archive(id);
-        if (ok && QUICK_CATALOG_ID.equals(id)) {
-            sessionDefaultArchived = true;
-            KeybindColors.setDefaultCatalogSuppressed(true);
-            repo().setSuppressDefaultCatalog(true);
+        if (CoexistenceDeletion.isDefaultCatalogId(id)) {
+            repo().archive(id);
+            return false;
         }
-        return ok;
+        return repo().archive(id);
+    }
+
+    public static CoexistenceDeletion.DeleteSummary archiveAllCustom() {
+        return repo().archiveAllCustom();
+    }
+
+    /** Restores a full catalog snapshot for local undo without duplicating an existing entry. */
+    public static boolean restoreCatalogSnapshot(CoexistenceCatalogs.Catalog catalog) {
+        if (catalog == null) return false;
+        CoexistenceCatalogs.View cur = find(catalog.id());
+        return cur == null ? repo().saveNew(catalog) : repo().saveExisting(catalog);
     }
 }

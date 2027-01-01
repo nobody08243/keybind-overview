@@ -59,7 +59,7 @@ public final class KeybindGroups {
 
     /** Mods that keep (some of) their keybinds outside the vanilla registry and malilib. */
     private static final List<String> INTERNAL_KEY_MODS = List.of(
-            "roughlyenoughitems", "inventoryprofilesnext", "wthit", "jade");
+            "roughlyenoughitems", "wthit", "jade");
 
     /**
      * @param display    entry display name (translated bind name / macro label)
@@ -351,12 +351,52 @@ public final class KeybindGroups {
                 r.saveKey = me.unbound() ? "" : me.saveKey();
                 r.extras = me.limitSaveKey() != null ? List.of(me.limitSaveKey()) : List.of();
                 r.unbound = me.unbound();
-                r.isDefault = Boolean.FALSE;
+                // External read-only IPN entries: null keeps them out of modified-only filter and badges.
+                r.isDefault = null;
                 raws.add(r);
             }
             groupNames.put("commandkeys", dn);
         }
 
+        // 3b) Inventory Profiles Next adapter entries (single read-only group, only when present)
+        IpnAdapter.ParseResult ipn = IpnAdapter.read();
+        if (ipn != null && !ipn.bindings().isEmpty()) {
+            String ipnGroupName;
+            try {
+                ipnGroupName = ModLanguage.get("gui.keybindoverview.ipn_group");
+            } catch (Throwable t) {
+                ipnGroupName = "Inventory Profiles Next";
+            }
+            for (IpnAdapter.IpnBinding b : ipn.bindings()) {
+                Raw r = new Raw();
+                r.baseId = b.id();
+                r.ruleId = uniqueId(usedRuleIds, r.baseId);
+                r.id = uniqueId(usedIds, r.baseId);
+                r.groupKey = IpnAdapter.GROUP_KEY;
+                r.functionModId = IpnAdapter.GROUP_KEY;
+                r.rawName = b.hotkeyId();
+                String label = "";
+                String desc = "";
+                try {
+                    label = ModLanguage.optional("inventoryprofiles.config.name." + b.hotkeyId());
+                    desc = ModLanguage.optional("inventoryprofiles.config.description." + b.hotkeyId());
+                } catch (Throwable ignored) {}
+                if (label == null || label.isBlank()) label = IpnAdapter.prettyId(b.hotkeyId());
+                if (b.alternative()) label = label + " (alt)";
+                r.display = label;
+                r.description = desc == null ? "" : desc;
+                r.keyText = b.unbound() ? ModLanguage.get("gui.keybindoverview.unbound")
+                        : comboDisplay(b.saveKey(), b.extras());
+                r.saveKey = b.unbound() ? "" : b.saveKey();
+                r.extras = b.extras();
+                r.unbound = b.unbound();
+                // External read-only IPN entries: null keeps them out of modified-only filter and badges.
+                r.isDefault = null;
+                r.modifierAware = false;
+                raws.add(r);
+            }
+            groupNames.put(IpnAdapter.GROUP_KEY, ipnGroupName);
+        }
         classifyConflicts(raws);
         // drop regroup overrides whose entry no longer exists, so the config cannot rot
         Set<String> validOverrideKeys = new HashSet<>();

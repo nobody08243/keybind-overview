@@ -44,7 +44,7 @@ public class KeybindOverviewScreen extends Screen {
     private static final long SPECIAL_WINDOW_MS = 1200;
     /** A modifier must be pressed twice to be bound on its own. */
     private static final long MODIFIER_DOUBLE_MS = 1200;
-    private static final int UNDO_LIMIT = 50;
+    private static final int UNDO_LIMIT = 20;
 
     private static final int TOAST_OK = 0xFFA0E8A0;
     private static final int TOAST_WARN = 0xFFFFD97A;
@@ -114,8 +114,95 @@ public class KeybindOverviewScreen extends Screen {
                     : CoexistenceCatalogStore.saveExisting(before);
         }
     }
-    private record UndoBatch(List<UndoAction> bindings, CatalogUndo catalog, CoexistenceRules.State rulesBefore) {
-        int size() { return bindings.size() + (catalog == null ? 0 : 1) + (rulesBefore == null ? 0 : 1); }
+    public record FileMoveUndo(java.nio.file.Path movedTo, java.nio.file.Path original) {}
+    public record SharedUndoResult(boolean hadAny, int restored, int failed) {}
+    private record UndoBatch(List<UndoAction> bindings, CatalogUndo catalog, CoexistenceRules.State rulesBefore,
+                             List<CatalogUndo> catalogBatch, List<FileMoveUndo> fileMoves) {
+        UndoBatch(List<UndoAction> b, CatalogUndo c, CoexistenceRules.State r) { this(b, c, r, List.of(), List.of()); }
+        int size() { return bindings.size() + (catalog == null ? 0 : 1) + (rulesBefore == null ? 0 : 1) + catalogBatch.size() + fileMoves.size(); }
+    }
+
+    public static String classifyUndoOutcome(SharedUndoResult r) {
+        return UndoHistory.classifyOutcome(r != null && r.hadAny(), r == null ? 0 : r.restored(), r == null ? 0 : r.failed());
+    }
+
+    public static boolean hasSharedUndo() { return UNDO_STACK.canUndo(); }
+    public static int sharedUndoDepth() { return UNDO_STACK.size(); }
+
+    public static void recordCatalogBatchUndo(List<CoexistenceCatalogs.Catalog> beforeList) {
+        if (beforeList == null || beforeList.isEmpty()) return;
+        List<CatalogUndo> items = new ArrayList<>();
+        for (CoexistenceCatalogs.Catalog c : beforeList) if (c != null) items.add(new CatalogUndo(c.id(), c, true));
+        if (!items.isEmpty()) UNDO_STACK.push(new UndoBatch(List.of(), null, null, List.copyOf(items), List.of()));
+    }
+
+    public static void recordFileMoveUndo(List<FileMoveUndo> moves) {
+        if (moves == null || moves.isEmpty()) return;
+        UNDO_STACK.push(new UndoBatch(List.of(), null, null, List.of(), List.copyOf(moves)));
+    }
+
+    /** Shared session undo core. Failed remainders are pushed back so history never vanishes. */
+    public static SharedUndoResult performSharedUndo() {
+        UndoBatch batch = UNDO_STACK.pop();
+        if (batch == null) return new SharedUndoResult(false, 0, 0);
+        int restored = 0, failed = 0;
+        boolean vanillaTouched = false;
+        List<UndoAction> remBindings = new ArrayList<>();
+        List<CatalogUndo> remCats = new ArrayList<>();
+        List<FileMoveUndo> remMoves = new ArrayList<>();
+        List<UndoAction> bindings = batch.bindings();
+        for (int i = bindings.size() - 1; i >= 0; i--) {
+            UndoAction act = bindings.get(i);
+            boolean itemOk = false;
+            try {
+                if (act.vanilla() != null) {
+                    act.vanilla().setKey(InputConstants.getKey(act.oldVanillaKey()));
+                    itemOk = AmecsCompat.restoreBoundModifiers(act.vanilla(), act.oldAmecs());
+                    vanillaTouched = true;
+                } else if (act.malilib() != null) {
+                    String oldRaw = act.oldMalilibStr();
+                    String curRaw = MalilibCompat.getHotkeyStringValue(act.malilib());
+                    var action = KeybindSnapshots.undoMalilibAction(oldRaw, curRaw);
+                    boolean applied = false;
+                    if (action == KeybindSnapshots.RestoreAction.UNBIND) applied = MalilibCompat.unbindLive(act.malilib());
+                    else if (action != KeybindSnapshots.RestoreAction.SKIP && oldRaw != null) applied = MalilibCompat.setHotkeyStringValue(act.malilib(), oldRaw);
+                    itemOk = KeybindSnapshots.countUndoRestored(applied, action) > 0;
+                }
+            } catch (Throwable ignored) { itemOk = false; }
+            if (itemOk) restored++; else { failed++; remBindings.add(0, act); }
+        }
+        if (batch.catalog() != null) {
+            boolean ok;
+            try { ok = batch.catalog().restore(); } catch (Throwable t) { ok = false; }
+            if (ok) restored++; else { failed++; remCats.add(batch.catalog()); }
+        }
+        for (int i = batch.catalogBatch().size() - 1; i >= 0; i--) {
+            CatalogUndo cu = batch.catalogBatch().get(i);
+            boolean ok;
+            try { ok = cu.restore(); } catch (Throwable t) { ok = false; }
+            if (ok) restored++; else { failed++; remCats.add(0, cu); }
+        }
+        CoexistenceRules.State remRules = null;
+        if (batch.rulesBefore() != null) {
+            boolean ok;
+            try { ok = CoexistenceStore.restoreState(batch.rulesBefore()); } catch (Throwable t) { ok = false; }
+            if (ok) restored++; else { failed++; remRules = batch.rulesBefore(); }
+        }
+        for (int i = batch.fileMoves().size() - 1; i >= 0; i--) {
+            FileMoveUndo m = batch.fileMoves().get(i);
+            String err;
+            try { err = DefaultCatalogRepair.undoRepair(m.movedTo(), m.original(), CoexistenceCatalogStore.backupDir()); }
+            catch (Throwable t) { err = "io"; }
+            if (err == null) restored++; else { failed++; remMoves.add(0, m); }
+        }
+        if (vanillaTouched) {
+            try { KeyMapping.resetMapping(); Minecraft mc = Minecraft.getInstance(); if (mc != null && mc.options != null) mc.options.save(); } catch (Throwable ignored) {}
+        }
+        if (!remBindings.isEmpty() || !remCats.isEmpty() || !remMoves.isEmpty() || remRules != null) {
+            UNDO_STACK.requeue(new UndoBatch(List.copyOf(remBindings), null, remRules, List.copyOf(remCats), List.copyOf(remMoves)));
+        }
+        if (!batch.fileMoves().isEmpty()) { try { CoexistenceCatalogStore.reload(); } catch (Throwable ignored) {} }
+        return new SharedUndoResult(true, restored, failed);
     }
     private static final UndoHistory<UndoBatch> UNDO_STACK = new UndoHistory<>(UNDO_LIMIT);
     private static List<UndoAction> openBatch = null;
@@ -190,7 +277,7 @@ public class KeybindOverviewScreen extends Screen {
         findKeys = null;
         pendingFindCodes.clear();
         pendingFindAt = 0;
-        if (findButton != null) findButton.setMessage(findLabel());
+        if (findButton != null) findButton.setMessage(Ui.fittedLabel(font, findLabel(), findButton.getWidth()));
         rebuild(false);
     }
 
@@ -272,28 +359,28 @@ public class KeybindOverviewScreen extends Screen {
 
         MainToolbarLayout.Rect fr = r1.get(1);
         MainToolbarLayout.Rect kr = r1.get(2);
-        Button filterButton = Ui.button(font, filterLabel(), "gui.keybindoverview.tooltip.filter",
+        Button filterButton = Ui.button(font, Ui.fittedLabel(font, filterLabel(), fr.width()), "gui.keybindoverview.tooltip.filter",
                 fr.x(), fr.y(), fr.width(), fr.height(), b -> {
             int next = (SessionState.filterMode + 1) % 5;
             SessionState.filterMode = next;
-            b.setMessage(filterLabel());
+            b.setMessage(Ui.fittedLabel(font, filterLabel(), b.getWidth()));
             rebuild(false);
         });
         filterButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.filter")));
         addRenderableWidget(filterButton);
-        addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.view_keyboard"),
+        addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.view_keyboard"), kr.width()),
                 "gui.keybindoverview.tooltip.view_keyboard", kr.x(), kr.y(), kr.width(), kr.height(),
                 b -> closeTo(new KeybindKeyboardScreen(this))));
 
         MainToolbarLayout.Rect smr = r1.get(3);
-        smartFilterButton = Ui.button(font, smartFilterLabel(), "gui.keybindoverview.tooltip.smart_filter",
+        smartFilterButton = Ui.button(font, Ui.fittedLabel(font, smartFilterLabel(), smr.width()), "gui.keybindoverview.tooltip.smart_filter",
                 smr.x(), smr.y(), smr.width(), smr.height(), b -> {
             if (CoexistenceStore.setEnabled(!CoexistenceStore.isEnabled())) refreshCoexistence();
             else fail("gui.keybindoverview.coexistence_error." + safeCoexistenceError());
         });
         addRenderableWidget(smartFilterButton);
 
-        findButton = Ui.button(font, findLabel(), "gui.keybindoverview.tooltip.find_key",
+        findButton = Ui.button(font, Ui.fittedLabel(font, findLabel(), r2.get(0).width()), "gui.keybindoverview.tooltip.find_key",
                 r2.get(0).x(), r2.get(0).y(), r2.get(0).width(), r2.get(0).height(), b -> {
             findMode = !findMode;
             if (!findMode) {
@@ -301,44 +388,44 @@ public class KeybindOverviewScreen extends Screen {
                 pendingFindCodes.clear();
                 pendingFindAt = 0;
             }
-            b.setMessage(findLabel());
+            b.setMessage(Ui.fittedLabel(font, findLabel(), b.getWidth()));
             rebuild(false);
         });
         addRenderableWidget(findButton);
-        hideUnboundButton = Ui.button(font, hideUnboundLabel(), "gui.keybindoverview.tooltip.hide_unbound",
+        hideUnboundButton = Ui.button(font, Ui.fittedLabel(font, hideUnboundLabel(), r2.get(1).width()), "gui.keybindoverview.tooltip.hide_unbound",
                 r2.get(1).x(), r2.get(1).y(), r2.get(1).width(), r2.get(1).height(), b -> {
             SessionState.hideUnbound = !SessionState.hideUnbound;
             SessionState.forceShow.clear();
             SessionState.pinned.clear();
-            b.setMessage(hideUnboundLabel());
+            b.setMessage(Ui.fittedLabel(font, hideUnboundLabel(), b.getWidth()));
             rebuild(false);
         });
         addRenderableWidget(hideUnboundButton);
-        undoButton = Ui.button(font, undoLabel(), "gui.keybindoverview.tooltip.undo",
+        undoButton = Ui.button(font, Ui.fittedLabel(font, undoLabel(), r2.get(2).width()), "gui.keybindoverview.tooltip.undo",
                 r2.get(2).x(), r2.get(2).y(), r2.get(2).width(), r2.get(2).height(), b -> performUndo());
         updateUndoButton();
         addRenderableWidget(undoButton);
         MainToolbarLayout.Rect ioR = r2.get(4);
-        ioMenuButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.menu_import"), "gui.keybindoverview.tooltip.menu_import",
+        ioMenuButton = Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.menu_import"), ioR.width()), "gui.keybindoverview.tooltip.menu_import",
                 ioR.x(), ioR.y(), ioR.width(), ioR.height(), b -> toggleToolbarMenu("io"));
         ioMenuButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.menu_import")));
         addRenderableWidget(ioMenuButton);
-        colorblindButton = Ui.button(font, colorblindLabel(), "gui.keybindoverview.tooltip.colorblind",
+        colorblindButton = Ui.button(font, Ui.fittedLabel(font, colorblindLabel(), r2.get(3).width()), "gui.keybindoverview.tooltip.colorblind",
                 r2.get(3).x(), r2.get(3).y(), r2.get(3).width(), r2.get(3).height(), b -> {
             KeybindColors.setColorblind(!KeybindColors.isColorblind());
-            b.setMessage(colorblindLabel());
+            b.setMessage(Ui.fittedLabel(font, colorblindLabel(), b.getWidth()));
             rebuild(false);
         });
         addRenderableWidget(colorblindButton);
 
         MainToolbarLayout.Rect gr = r2.get(5);
-        groupsMenuButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.menu_groups"), "gui.keybindoverview.tooltip.menu_groups",
+        groupsMenuButton = Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.menu_groups"), gr.width()), "gui.keybindoverview.tooltip.menu_groups",
                 gr.x(), gr.y(), gr.width(), gr.height(), b -> toggleToolbarMenu("groups"));
         groupsMenuButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.menu_groups")));
         addRenderableWidget(groupsMenuButton);
 
         MainToolbarLayout.Rect hr = r2.get(6);
-        hintButton = Ui.button(font, hintLabel, "gui.keybindoverview.tooltip.hints_button",
+        hintButton = Ui.button(font, Ui.fittedLabel(font, hintLabel, hr.width()), "gui.keybindoverview.tooltip.hints_button",
                 hr.x(), hr.y(), hr.width(), hr.height(), b -> closeTo(new HintsScreen(this)));
         hintButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.hints_button")));
         addRenderableWidget(hintButton);
@@ -378,6 +465,14 @@ public class KeybindOverviewScreen extends Screen {
         int x = Math.max(0, Ui.wideX(this.width) - Ui.S8);
         int w = Math.min(this.width - x, Ui.wideW(this.width) + 2 * Ui.S8);
         Ui.panel(g, x, Ui.S4, w, this.height - 2 * Ui.S4, transition.visibility());
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (capturing == null && list != null && IpnAdapter.pollIfChanged()) {
+            refreshModel();
+        }
     }
 
     @Override
@@ -662,6 +757,8 @@ public class KeybindOverviewScreen extends Screen {
     private final java.util.List<MainToolbarLayout.Rect> menuItemRects = new java.util.ArrayList<>();
     private final java.util.List<String[]> menuItemKeys = new java.util.ArrayList<>();
     private final java.util.List<Runnable> menuItemActions = new java.util.ArrayList<>();
+    private final java.util.List<String> menuItemTipKeys = new java.util.ArrayList<>();
+    private final ToolbarMenuTips.HoverState menuTipHover = new ToolbarMenuTips.HoverState();
     private int footerReservedHeight() {
         return Ui.S16 + 10;
     }
@@ -725,7 +822,7 @@ public class KeybindOverviewScreen extends Screen {
         groups = KeybindGroups.collect(this.minecraft);
         countHardConflicts();
         lastRebuildKey = null;
-        if (smartFilterButton != null) smartFilterButton.setMessage(smartFilterLabel());
+        if (smartFilterButton != null) smartFilterButton.setMessage(Ui.fittedLabel(font, smartFilterLabel(), smartFilterButton.getWidth()));
         if (hiddenCoexistenceButton != null) hiddenCoexistenceButton.setMessage(hiddenCoexistenceLabel());
         rebuild(true);
     }
@@ -804,59 +901,23 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     void performUndo() {
-        if (!UNDO_STACK.canUndo()) return;
-        UndoBatch batch = UNDO_STACK.pop();
-        List<UndoAction> bindings = batch.bindings();
-        boolean vanillaTouched = false;
-        boolean failed = false;
-        int undone = 0;
-        // revert in reverse so overlapping changes unwind correctly
-        for (int i = bindings.size() - 1; i >= 0; i--) {
-            UndoAction act = bindings.get(i);
-            try {
-                if (act.vanilla() != null) {
-                    act.vanilla().setKey(InputConstants.getKey(act.oldVanillaKey()));
-                    boolean modsOk = AmecsCompat.restoreBoundModifiers(act.vanilla(), act.oldAmecs());
-                    vanillaTouched = true;
-                    undone++;
-                    if (!modsOk) failed = true;
-                } else if (act.malilib() != null) {
-                    String oldRaw = act.oldMalilibStr();
-                    String curRaw = MalilibCompat.getHotkeyStringValue(act.malilib());
-                    var action = KeybindSnapshots.undoMalilibAction(oldRaw, curRaw);
-                    boolean applied = false;
-                    if (action == KeybindSnapshots.RestoreAction.UNBIND) {
-                        applied = MalilibCompat.unbindLive(act.malilib());
-                    } else if (action != KeybindSnapshots.RestoreAction.SKIP && oldRaw != null) {
-                        applied = MalilibCompat.setHotkeyStringValue(act.malilib(), oldRaw);
-                    }
-                    int n = KeybindSnapshots.countUndoRestored(applied, action);
-                    undone += n;
-                    if (n == 0) failed = true;
-                }
-            } catch (Throwable t) {
-                failed = true;
-            }
-        }
-        if (batch.catalog() != null) {
-            if (batch.catalog().restore()) undone++; else failed = true;
-        }
-        if (batch.rulesBefore() != null) {
-            if (CoexistenceStore.restoreState(batch.rulesBefore())) undone++; else failed = true;
-        }
-        if (vanillaTouched) {
-            try {
-                KeyMapping.resetMapping();
-                this.minecraft.options.save();
-            } catch (Throwable ignored) {
-                // best effort
-            }
-        }
+        SharedUndoResult r = performSharedUndo();
         updateUndoButton();
-        if (batch.catalog() != null || batch.rulesBefore() != null) refreshCoexistence();
-        else refreshModel();
-        if (undone == 0) fail("gui.keybindoverview.undo_nothing");
-        else toast("gui.keybindoverview.undo_done", undone);
+        refreshCoexistence();
+        refreshModel();
+        switch (classifyUndoOutcome(r)) {
+            case "ok" -> toast("gui.keybindoverview.undo_done", r.restored());
+            case "partial" -> warnToast("gui.keybindoverview.undo_partial", r.restored(), r.failed());
+            case "fail" -> fail("gui.keybindoverview.undo_failed", r.failed());
+            default -> warnToast("gui.keybindoverview.undo_nothing");
+        }
+    }
+
+    private void warnToast(String key, Object... args) {
+        toastText = tr(key, args);
+        toastColor = TOAST_WARN;
+        toastStartMs = Util.getMillis();
+        toastUntil = toastStartMs + 3500;
     }
     private boolean matchesFind(KeybindGroups.BindEntry e) {
         if (findKeys == null || findKeys.isEmpty()) return true;
@@ -1277,7 +1338,7 @@ public class KeybindOverviewScreen extends Screen {
             // Right click opens pair management; left click remains the existing rebind path.
             for (KeybindListWidget.Row r : rowModel) {
                 if (r instanceof KeybindListWidget.BindRow br && my >= list.getY() && my < list.getY() + list.getHeight() && br.isMouseOver(mx, my)) {
-                    closeTo(new CoexistenceScreen(this, br.ruleId()));
+                    closeTo(new CoexistenceGroupWizardScreen(this, this, br.ruleId(), this::refreshCoexistence));
                     return true;
                 }
             }
@@ -1357,7 +1418,7 @@ public class KeybindOverviewScreen extends Screen {
         findKeys = null;
         pendingFindCodes.clear();
         pendingFindAt = 0;
-        if (findButton != null) findButton.setMessage(findLabel());
+        if (findButton != null) findButton.setMessage(Ui.fittedLabel(font, findLabel(), findButton.getWidth()));
     }
 
     @Override
@@ -1723,12 +1784,19 @@ public class KeybindOverviewScreen extends Screen {
 
         int listCenterX = list.getX() + list.getWidth() / 2;
         if (visibleGroupNames.isEmpty()) {
-            String msg = ModLanguage.get("gui.keybindoverview.no_results")
-                    + (hiddenByFilter > 0
-                    ? "  (" + ModLanguage.get("gui.keybindoverview.no_results_filtered", hiddenByFilter) + ")"
-                    : "");
-            g.drawCenteredString(this.font, clip(this.font, msg, Math.max(40, list.getWidth() - 16)),
-                    listCenterX, list.getY() + Math.max(16, list.getHeight() / 2 - 4), 0xFF9A9A9A);
+            String msg = ModLanguage.get("gui.keybindoverview.no_results");
+            int cardW = Math.min(Math.max(120, list.getWidth() - Ui.S16), 340);
+            int cardH = hiddenByFilter > 0 ? 42 : 28;
+            int cx = listCenterX - cardW / 2;
+            int cy = list.getY() + Math.max(8, (list.getHeight() - cardH) / 2);
+            Ui.innerBox(g, cx, cy, cardW, cardH, transition.visibility());
+            g.drawCenteredString(this.font, clip(this.font, msg, cardW - Ui.S16),
+                    listCenterX, cy + 10, Ui.TEXT_DIM);
+            if (hiddenByFilter > 0) {
+                String sub = ModLanguage.get("gui.keybindoverview.no_results_filtered", hiddenByFilter);
+                g.drawCenteredString(this.font, clip(this.font, sub, cardW - Ui.S16),
+                        listCenterX, cy + 24, Ui.TEXT_FAINT);
+            }
         }
         // Hint sits cleanly in its reserved slot between toolbar divider and list top.
         if (hiddenMatched > 0) {
@@ -1750,10 +1818,11 @@ public class KeybindOverviewScreen extends Screen {
         if (overlay != 0) {
             g.fill(0, 0, this.width, this.height, overlay);
         }
-        if (capturing == null && !transition.closing()) {
+        if (capturing == null && !transition.closing() && openToolbarMenu == null) {
             renderHoveredRowTooltip(g, mouseX, mouseY);
         }
         renderCaptureOverlay(g);
+        renderMenuItemTooltip(g);
     }
 
     private void renderHoveredRowTooltip(GuiGraphics g, int mouseX, int mouseY) {
@@ -1825,7 +1894,6 @@ public class KeybindOverviewScreen extends Screen {
 
     private void renderFooter(GuiGraphics g) {
         int leftX = Ui.wideX(this.width);
-        int hintW = hintButton != null ? hintButton.getWidth() : 64;
         int maxW = Math.max(40, this.width - leftX - Ui.S16);
         int y = this.height - Ui.BTN_H - Ui.S8 + 5;
         long now = Util.getMillis();
@@ -1867,9 +1935,11 @@ public class KeybindOverviewScreen extends Screen {
         g.pose().translate(-(ovX + ovW / 2f) + shake,
                 -(ovY + ovH / 2f) + (1f - fa) * 4f);
 
-        g.fill(ovX, ovY, ovX + ovW, ovY + ovH, Anim.alpha(0xE8101018, fa));
+        g.fill(ovX - 1, ovY + 2, ovX + ovW + 1, ovY + ovH + 2, Anim.alpha(0x52000000, fa));
+        g.fill(ovX, ovY, ovX + ovW, ovY + ovH, Anim.alpha(Ui.PANEL, fa));
+        g.fill(ovX + 1, ovY + 1, ovX + ovW - 1, ovY + 2, Anim.alpha(0x20FFFFFF, fa));
         g.renderOutline(ovX, ovY, ovW, ovH,
-                Anim.alpha(Ui.mix(0xFF3B3F52, captureFeedbackColor, feedback), fa));
+                Anim.alpha(Ui.mix(Ui.PANEL_EDGE, captureFeedbackColor, feedback), fa));
 
         int y = ovY + 8;
         int lineH = this.font.lineHeight + 3;
@@ -1992,7 +2062,8 @@ public class KeybindOverviewScreen extends Screen {
         hoveredBarIndex = barIndexAt(mouseX, mouseY);
         hoveredNameTooltipIndex = (hoveredBarIndex >= 0 && hoveredBarIndex < n && this.font.width(visibleGroupNames.get(hoveredBarIndex)) > barWidth) ? hoveredBarIndex : -1;
 
-        g.fill(barX - 4, barY - 2, barX + barWidth + 4, barY + barRowHeight * barVisibleRows + 2, 0x40303440);
+        g.fill(barX - 4, barY - 2, barX + barWidth + 4, barY + barRowHeight * barVisibleRows + 2, 0x60141720);
+        g.renderOutline(barX - 4, barY - 2, barWidth + 8, barRowHeight * barVisibleRows + 4, 0xFF2B3042);
 
         if (maxScroll > 0) {
             int cx = barX + barWidth / 2;
@@ -2045,6 +2116,8 @@ public class KeybindOverviewScreen extends Screen {
         menuItemRects.clear();
         menuItemKeys.clear();
         menuItemActions.clear();
+        menuItemTipKeys.clear();
+        menuTipHover.clear();
     }
 
     private void toggleToolbarMenu(String which) {
@@ -2057,8 +2130,8 @@ public class KeybindOverviewScreen extends Screen {
             addToolbarMenuItem("gui.keybindoverview.presets_short", () -> closeTo(new ProfileScreen(this)));
         } else {
             anchor = new MainToolbarLayout.Rect(groupsMenuButton.getX(), groupsMenuButton.getY(), groupsMenuButton.getWidth(), groupsMenuButton.getHeight());
-            addToolbarMenuItem("gui.keybindoverview.quick_group_btn", () -> closeTo(new CoexistenceGroupWizardScreen(this, this, null, this::refreshCoexistence)));
-            addToolbarMenuItem("gui.keybindoverview.menu_coexistence", () -> closeTo(new CoexistenceScreen(this, null)));
+            addToolbarMenuItem("gui.keybindoverview.menu_coexistence", () -> closeTo(new CoexistenceGroupWizardScreen(this, this, null, this::refreshCoexistence)));
+            addToolbarMenuItem("gui.keybindoverview.menu_custom_group", () -> closeTo(CatalogGroupScreen.quickAdd(this, this, null, this::refreshCoexistence)));
         }
         int maxW = 120;
         for (String[] mk : menuItemKeys) maxW = Math.max(maxW, Ui.measuredWidth(font, ModLanguage.text(mk[0])) + 16);
@@ -2068,6 +2141,7 @@ public class KeybindOverviewScreen extends Screen {
     private void addToolbarMenuItem(String labelKey, Runnable action) {
         menuItemKeys.add(new String[]{labelKey});
         menuItemActions.add(action);
+        menuItemTipKeys.add(ToolbarMenuTips.tooltipKeyForLabel(labelKey));
     }
 
     private boolean handleToolbarMenuClick(double mx, double my, int button) {
@@ -2096,13 +2170,41 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private void renderToolbarMenus(GuiGraphics g, int mouseX, int mouseY) {
-        if (openToolbarMenu == null) return;
+        if (openToolbarMenu == null) { menuTipHover.clear(); return; }
+        menuTipHover.update(true, menuItemRects, menuItemTipKeys, mouseX, mouseY);
         for (int i = 0; i < menuItemRects.size() && i < menuItemKeys.size(); i++) {
             MainToolbarLayout.Rect r = menuItemRects.get(i);
-            boolean hov = mouseX >= r.x() && mouseX < r.right() && mouseY >= r.y() && mouseY < r.bottom();
-            g.fill(r.x() - 1, r.y() - 1, r.right() + 1, r.bottom() + 1, 0xFF5A6A7E);
-            g.fill(r.x(), r.y(), r.right(), r.bottom(), hov ? 0xFF3A4A5E : 0xFF1B2028);
-            String lbl = clip(this.font, ModLanguage.get(menuItemKeys.get(i)[0]), r.width() - 8);
-            g.drawString(this.font, lbl, r.x() + 4, r.y() + (r.height() - this.font.lineHeight) / 2 + 1, 0xFFFFFFFF, false);
+            boolean hov = menuTipHover.hoveredIndex() == i;
+            g.fill(r.x() - 1, r.y() + 1, r.right() + 2, r.bottom() + 2, 0x48000000);
+            g.fill(r.x(), r.y(), r.right(), r.bottom(), hov ? Ui.CARD_HOVER : 0xF51A1F2B);
+            g.renderOutline(r.x(), r.y(), r.width(), r.height(), hov ? Ui.ACCENT : Ui.PANEL_EDGE);
+            if (hov) g.fill(r.x() + 1, r.y() + 2, r.x() + 3, r.bottom() - 2, Ui.ACCENT);
+            String lbl = clip(this.font, ModLanguage.get(menuItemKeys.get(i)[0]), r.width() - 12);
+            g.drawString(this.font, lbl, r.x() + 6, r.y() + (r.height() - this.font.lineHeight) / 2, hov ? 0xFFFFFFFF : Ui.TEXT, false);
+        }
+    }
+
+    private void renderMenuItemTooltip(GuiGraphics g) {
+        String key = menuTipHover.tooltipKey();
+        int idx = menuTipHover.hoveredIndex();
+        if (key == null || idx < 0 || idx >= menuItemRects.size()) return;
+        MainToolbarLayout.Rect row = menuItemRects.get(idx);
+        int maxTextW = Math.max(80, Math.min(280, width - 32));
+        List<net.minecraft.util.FormattedCharSequence> lines =
+                this.font.split(Component.literal(ModLanguage.get(key)), maxTextW);
+        int textW = 0;
+        for (var seq : lines) textW = Math.max(textW, this.font.width(seq));
+        int tipW = Math.min(width - 8, textW + 14);
+        int lineStep = this.font.lineHeight + 2;
+        int tipH = Math.min(height - 8, lines.size() * lineStep + 10);
+        MainToolbarLayout.Rect r = MainToolbarLayout.itemTooltipRect(width, height, tipW, tipH, row);
+        g.fill(r.x() + 1, r.y() + 2, r.right() + 2, r.bottom() + 2, 0x52000000);
+        g.fill(r.x(), r.y(), r.right(), r.bottom(), 0xF5121620);
+        g.renderOutline(r.x(), r.y(), r.width(), r.height(), Ui.PANEL_EDGE);
+        int y = r.y() + 5;
+        int maxLines = Math.max(1, (r.height() - 8) / lineStep);
+        for (int i = 0; i < Math.min(lines.size(), maxLines); i++) {
+            g.drawString(this.font, lines.get(i), r.x() + 7, y, 0xFFE8E8E8, false);
+            y += lineStep;
         }
     }}

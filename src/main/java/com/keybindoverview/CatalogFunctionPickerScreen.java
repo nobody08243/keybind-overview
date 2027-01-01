@@ -167,9 +167,12 @@ public final class CatalogFunctionPickerScreen extends Screen {
             }
             g.drawString(font, checked ? "✓" : "+", rect.x() + 6, y + 7, checked ? Ui.OK : Ui.TEXT_DIM, false);
             Ui.swatch(g, rect.x() + 18, y + 9, 6, choice.modColor());
-            int chipW = font.width(choice.entry().keyText()) + Ui.S8;
+            int maxChipW = Math.max(36, rect.width() / 3);
+            String clippedKey = KeybindOverviewScreen.clip(font, choice.entry().keyText(), maxChipW - Ui.S8);
+            int chipW = font.width(clippedKey) + Ui.S8;
+            int chipH = font.lineHeight + 3;
             int chipX = rect.right() - chipW - 4;
-            Ui.keycap(g, font, chipX, y + 5, font.lineHeight + 3, choice.entry().keyText(),
+            Ui.keycap(g, font, chipX, y + (ROW_H - 2 - chipH) / 2, chipH, clippedKey,
                     choice.entry().hasConflict() ? Ui.HARD : Ui.CHIP_EDGE,
                     choice.entry().unbound() ? Ui.TEXT_FAINT : Ui.TEXT);
             int textMax = Math.max(20, chipX - (rect.x() + 28) - 6);
@@ -181,8 +184,12 @@ public final class CatalogFunctionPickerScreen extends Screen {
                     "gui.keybindoverview.tooltip.catalog_function_row", mouseX, mouseY);
         }
         } finally { g.disableScissor(); }
-        if (filtered.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"),
-                x + 8, listTop + 8, Ui.TEXT_DIM, false);
+        Ui.scrollbar(g, x + w - 4, vpTop + 1, vpBottom - 1, s, listScroll.maxScroll(),
+                filtered.size() * ROW_H, vpH, false, 1f);
+        if (filtered.isEmpty()) {
+            String empty = KeybindOverviewScreen.clip(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"), Math.max(40, w - Ui.S16));
+            g.drawCenteredString(font, empty, x + w / 2, vpTop + Math.max(6, (vpH - font.lineHeight) / 2), Ui.TEXT_DIM);
+        }
     }
 
 

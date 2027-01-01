@@ -88,15 +88,17 @@ public class ColorPickerScreen extends Screen {
 
     private int gridY() {
         int contentHeight = gridRows() * (SWATCH + Ui.S4) + 78;
-        return Math.max(36, (height - contentHeight) / 2 + 24);
+        int minTop = 32;
+        int maxTop = Math.max(minTop, height - (gridRows() * (SWATCH + Ui.S4) + 28 + Ui.BTN_H + Ui.S8) - 4);
+        return Math.max(minTop, Math.min(maxTop, (height - contentHeight) / 2 + 24));
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.renderBackground(g, mouseX, mouseY, delta);
         int w = Math.min(this.width, Math.max(gridWidth(), Ui.narrowW(this.width)) + 2 * Ui.S16);
-        int y = gridY() - 28;
-        int bottom = gridY() + gridRows() * (SWATCH + Ui.S4) + 28 + Ui.BTN_H + Ui.S8;
+        int y = Math.max(Ui.S4, gridY() - 28);
+        int bottom = Math.min(this.height - Ui.S4, gridY() + gridRows() * (SWATCH + Ui.S4) + 28 + Ui.BTN_H + Ui.S8);
         Ui.panel(g, (this.width - w) / 2, y, w, Math.max(40, bottom - y), transition.visibility());
     }
 
@@ -164,6 +166,7 @@ public class ColorPickerScreen extends Screen {
 
         // preview row: what the group will look like with the highlighted swatch
         int py = y0 + gridRows() * (SWATCH + Ui.S4) + Ui.S8;
+        Ui.innerBox(g, x0 - 4, py - 3, gridWidth() + 8, font.lineHeight + 7, transition.visibility());
         int targetColor = palette[Math.floorMod(selected, palette.length)];
         int previewColor = (Math.round(previewR.update((targetColor >> 16) & 0xFF, now, 18f)) << 16)
                 | (Math.round(previewG.update((targetColor >> 8) & 0xFF, now, 18f)) << 8)

@@ -28,7 +28,7 @@ public final class CatalogGroupScreen extends Screen {
     private static final int TOOLBAR_H = 20;
     private static final String PRE = "gui.keybindoverview.";
     /** In-memory session flag only: never written into config JSON or to disk. Resets on game restart. */
-    private static boolean sessionHintSuppressed = false;
+
 
     private final Screen parent;
     private final Consumer<CoexistenceCatalogs.Group> onSave;
@@ -58,7 +58,7 @@ public final class CatalogGroupScreen extends Screen {
     private String descriptionValue;
     private String searchValue = "";
     /** 0 = all, 1 = hard conflicts only, 2 = hard + potential conflicts. */
-    private int filterMode = 0;
+    private int filterMode = 1;
     private final SmoothScroll leftSmooth = new SmoothScroll();
     private double renderedLeftScroll;
     private final SmoothScroll chipSmooth = new SmoothScroll();
@@ -159,8 +159,9 @@ public final class CatalogGroupScreen extends Screen {
         if (!tipInitialized) {
             tipInitialized = true;
             tipOpenedAt = System.currentTimeMillis();
-            tipSuppressChecked = sessionHintSuppressed;
-            tipVisible = CatalogGroupLayout.initialTipVisible(sessionHintSuppressed);
+            CatalogGroupLayout.syncSessionToken(net.minecraft.client.Minecraft.getInstance() != null ? net.minecraft.client.Minecraft.getInstance().level : null);
+            tipSuppressChecked = CatalogGroupLayout.sessionTipSuppressed();
+            tipVisible = CatalogGroupLayout.initialTipVisible(tipSuppressChecked);
         }
 
         String saveKey = quickMode ? "gui.keybindoverview.quick_group_save" : "gui.keybindoverview.save";
@@ -507,7 +508,7 @@ public final class CatalogGroupScreen extends Screen {
             for (ChipHit hit : cl.hits()) {
                 CatalogGroupLayout.Rect r = hit.rect();
                 if (r.bottom() <= vpTop || r.y() >= vpBottom) continue;
-                boolean hover = isInChipViewport(lastMouseX, lastMouseY) && r.contains(lastMouseX, lastMouseY) && !tipShowing();
+                boolean hover = isInChipViewport(lastMouseX, lastMouseY) && r.contains(lastMouseX, lastMouseY) && !CatalogGroupLayout.tipSuppressesHover(tipShowing(), tipBox, lastMouseX, lastMouseY);
                 g.fill(r.x(), r.y(), r.right(), r.bottom(), Anim.alpha(hover ? 0xFF34415A : 0xFF242B3A, v));
                 g.renderOutline(r.x(), r.y(), r.width(), r.height(), Anim.alpha(hover ? 0xFF6FB7FF : 0xFF49546E, v));
                 CoexistenceCatalogs.FunctionRef ref = selectedMap.get(hit.key());
@@ -543,20 +544,20 @@ public final class CatalogGroupScreen extends Screen {
         if (transition.tick() || !transition.inputReady()) return true;
         if (doubled) return true;
         boolean tipUp = tipShowing();
+        CatalogGroupLayout.TipMouseRoute tipRoute = CatalogGroupLayout.tipMouseRoute(
+                tipUp, tipBox, tipCloseRect, tipCheckRect, event.x(), event.y(),
+                event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        if (tipRoute == CatalogGroupLayout.TipMouseRoute.TIP_CLOSE) {
+            closeTip();
+            return true;
+        }
+        if (tipRoute == CatalogGroupLayout.TipMouseRoute.TIP_TOGGLE_CHECK) {
+            tipSuppressChecked = !tipSuppressChecked;
+            CatalogGroupLayout.setSessionTipSuppressed(tipSuppressChecked);
+            return true;
+        }
+        if (tipRoute == CatalogGroupLayout.TipMouseRoute.TIP_CONSUME) return true;
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            if (tipUp) {
-                if (tipCloseRect != null && tipCloseRect.contains(event.x(), event.y())) {
-                    closeTip();
-                    return true;
-                }
-                if (tipCheckRect != null && tipCheckRect.contains(event.x(), event.y())) {
-                    tipSuppressChecked = !tipSuppressChecked;
-                    sessionHintSuppressed = tipSuppressChecked;
-                    return true;
-                }
-                return true;
-            }
-
             if (lay != null && isInChipViewport(event.x(), event.y())) {
                 for (ChipHit hit : layoutChips().hits()) {
                     if (hit.rect().contains(event.x(), event.y())) {
@@ -593,7 +594,7 @@ public final class CatalogGroupScreen extends Screen {
 
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (transition.tick() || !transition.inputReady()) return true;
-        if (tipShowing()) return true;
+        if (tipShowing() && tipBox != null && tipBox.contains(mouseX, mouseY)) return true;
         if (lay != null && lay.chipArea().contains(mouseX, mouseY)) {
             ChipLayout cl = layoutChips();
             if (cl.maxScroll() > 0) {
@@ -631,8 +632,9 @@ public final class CatalogGroupScreen extends Screen {
         renderChips(g, v);
 
         if (error != null) {
-            int toastMaxW = Math.max(60, width - 4 * Ui.S16);
-            Ui.pill(g, font, width / 2, leftY + 12,
+            int toastMaxW = Math.max(60, Math.min(leftW, width - 4 * Ui.S16));
+            int pillY = Math.max(leftY + 4, lay.statusRow().y() - font.lineHeight - Ui.S8);
+            Ui.pill(g, font, width / 2, pillY,
                     KeybindOverviewScreen.clip(font, error, toastMaxW - Ui.S16 - Ui.S8), Ui.FAIL, 1f, toastMaxW);
         }
         if (lay != null && selectedMap.size() >= 2) {
@@ -641,9 +643,9 @@ public final class CatalogGroupScreen extends Screen {
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, width, height, overlay);
-        if (tipShowing()) {
-            renderTipOverlay(g);
-        } else {
+        boolean tipUpNow = tipShowing();
+        if (tipUpNow) renderTipOverlay(g);
+        if (!CatalogGroupLayout.tipSuppressesHover(tipUpNow, tipBox, mouseX, mouseY)) {
             String sk = simpleTipKey(mouseX, mouseY);
             if (sk != null) {
                 Ui.hoverTooltip(g, font, sk, mouseX, mouseY);
@@ -683,9 +685,7 @@ public final class CatalogGroupScreen extends Screen {
         }
         tipBox = box;
         tipCloseRect = CatalogGroupLayout.tipCloseRect(box);
-        int checkHitH = 18;
-        int checkW = Math.min(box.width() - 20, font.width(checkLabel) + 26);
-        tipCheckRect = new CatalogGroupLayout.Rect(box.x() + 10, box.bottom() - checkHitH - 5, checkW, checkHitH);
+        tipCheckRect = CatalogGroupLayout.tipCheckRect(box, font.width(checkLabel));
 
         g.fill(box.x() + 3, box.y() + 3, box.right() + 3, box.bottom() + 3, 0x77000000);
         g.fill(box.x(), box.y(), box.right(), box.bottom(), 0xFF1B2030);
@@ -829,7 +829,7 @@ public final class CatalogGroupScreen extends Screen {
             int y = SmoothScroll.rowScreenY(vpTop, LEFT_ROW_H, index, ls);
             boolean checked = selectedMap.containsKey(c.key());
             boolean sameKey = sharesKeyWithSelected(c);
-            boolean hover = !tipShowing() && mouseY >= vpTop && mouseY < vpBottom && mouseX >= leftX + 2 && mouseX <= leftX + leftW - 2 && mouseY >= y && mouseY < y + LEFT_ROW_H - 2;
+            boolean hover = !CatalogGroupLayout.tipSuppressesHover(tipShowing(), tipBox, mouseX, mouseY) && mouseY >= vpTop && mouseY < vpBottom && mouseX >= leftX + 2 && mouseX <= leftX + leftW - 2 && mouseY >= y && mouseY < y + LEFT_ROW_H - 2;
             int rx = leftX + 2, rw = leftW - 4, rb = y + LEFT_ROW_H - 2;
             if (checked) {
                 g.fill(rx, y, rx + rw, rb, Anim.alpha(0x2E66CCFF, v));
@@ -840,7 +840,7 @@ public final class CatalogGroupScreen extends Screen {
                 g.fill(rx, y, rx + rw, rb, Anim.alpha(0x1CFFFFFF, v));
             }
 
-            g.drawString(font, checked ? "\u2713" : "+", rx + 5, y + 7,
+            g.drawString(font, checked ? "\u2713" : "+", rx + 5, y + (LEFT_ROW_H - 2 - font.lineHeight) / 2,
                     Anim.alpha(checked ? Ui.OK : Ui.TEXT_DIM, v), false);
             Ui.swatch(g, rx + 15, y + 8, 6, Anim.alpha(c.modColor(), v));
 
@@ -886,12 +886,13 @@ public final class CatalogGroupScreen extends Screen {
         } finally { g.disableScissor(); }
 
         if (filteredChoices.size() > visible) {
-            int trackH = Math.max(12, leftH - 4);
-            int thumbH = Math.max(10, trackH * visible / filteredChoices.size());
-            int maxS = filteredChoices.size() - visible;
-            int thumbY = leftY + 2 + (int) Math.round((trackH - thumbH) * (leftSmooth.maxScroll() <= 0 ? 0.0 : ls / leftSmooth.maxScroll()));
-            g.fill(leftX + leftW - 3, thumbY, leftX + leftW - 1, thumbY + thumbH, Anim.alpha(0x888A94AC, v));
+            Ui.scrollbar(g, leftX + leftW - 4, vpTop, vpBottom, ls, leftScrollMax(),
+                    filteredChoices.size() * LEFT_ROW_H, Math.max(1, leftH - 4), false, v);
         }
+    }
+
+    private double leftScrollMax() {
+        return leftSmooth.maxScroll();
     }
 
     private void renderStatusLine(GuiGraphics g, float v) {

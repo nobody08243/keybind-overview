@@ -95,6 +95,7 @@ public final class KeybindSnapshots {
             go.addProperty("mod", g.displayName());
             go.addProperty("modId", g.groupKey());
             JsonArray binds = new JsonArray();
+            if (isExternalReadOnlyGroup(g.groupKey(), g.entries())) continue;
             for (KeybindGroups.BindEntry e : g.entries()) {
                 JsonObject bo = new JsonObject();
                 bo.addProperty("id", e.id());
@@ -250,7 +251,7 @@ public final class KeybindSnapshots {
 
     // ------------------------------------------------------------------ applying
 
-    private record Op(String id, boolean unbound, String primary, String raw) {}
+    private record Op(String id, boolean unbound, String primary, String raw, String modId) {}
 
     /** True when a stored malilib storage value represents an unbound key. */
     public static boolean isUnboundRaw(String raw) {
@@ -309,7 +310,7 @@ public final class KeybindSnapshots {
                 String id = optString(bo, "id", null);
                 boolean unbound = bo.has("unbound") && bo.get("unbound").isJsonPrimitive()
                         && bo.get("unbound").getAsBoolean();
-                ops.add(new Op(id, unbound, optString(bo, "primary", ""), optString(bo, "raw", null)));
+                ops.add(new Op(id, unbound, optString(bo, "primary", ""), optString(bo, "raw", null), optString(g.getAsJsonObject(), "modId", "")));
             }
         }
         return ops;
@@ -375,6 +376,7 @@ public final class KeybindSnapshots {
         int skipped = 0;
         int missing = 0;
         int failed = 0;
+        int externalSkipped = 0;
         boolean vanillaTouched = false;
 
         if (undo != null) undo.begin();
@@ -386,7 +388,8 @@ public final class KeybindSnapshots {
                 }
                 KeybindGroups.BindEntry entry = live.get(op.id());
                 if (entry == null) {
-                    missing++;
+                    if (isExternalReadOnlyGroupId(op.modId())) { skipped++; externalSkipped++; }
+                    else missing++;
                     continue;
                 }
                 try {
@@ -415,7 +418,7 @@ public final class KeybindSnapshots {
                         } else if (MalilibCompat.setHotkeyStringValue(entry.liveHotkey(), op.raw())) applied++;
                         else failed++;
                     } else {
-                        skipped++; // read-only entry (Command Keys adapter)
+                        skipped++; externalSkipped++; // read-only external entry (IPN / Command Keys)
                     }
                 } catch (Throwable t) {
                     failed++; // one bad binding must not abort the import
@@ -481,4 +484,16 @@ String firstCode = validate(candidates.get(0));
         if (hasVanillaSource) return (primary == null || primary.isBlank()) ? RestoreAction.SKIP : RestoreAction.REBIND;
         return (raw == null || raw.isBlank()) ? RestoreAction.SKIP : RestoreAction.REBIND;
     }
-}
+
+    public static boolean isExternalReadOnlyGroup(String groupKey, List<KeybindGroups.BindEntry> entries) {
+        if (isExternalReadOnlyGroupId(groupKey)) return true;
+        if (entries == null || entries.isEmpty()) return false;
+        for (KeybindGroups.BindEntry e : entries) if (e.source() != null || e.liveHotkey() != null) return false;
+        return true;
+    }
+
+    public static boolean isExternalReadOnlyGroupId(String groupKey) {
+        String k = groupKey == null ? "" : groupKey.toLowerCase(java.util.Locale.ROOT);
+        return k.equals(IpnAdapter.GROUP_KEY.toLowerCase(java.util.Locale.ROOT)) || k.contains("inventoryprofiles")
+            || k.contains("command_keys") || k.contains("commandkeys") || k.contains("command-keys");
+    }}

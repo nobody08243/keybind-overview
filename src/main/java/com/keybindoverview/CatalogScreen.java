@@ -33,6 +33,12 @@ public final class CatalogScreen extends Screen {
     private Button toggleButton;
     private Button exportButton;
     private Button archiveButton;
+    private static final int DEL_BTN_W = 46;
+    private final List<ButtonFlow.Rect> rowDeleteRects = new ArrayList<>();
+    private Button bottomDeleteAllButton;
+    private long deleteAllArmedAt;
+    private int toastAnchorY;
+    private BackupStats.Snapshot backupStats = BackupStats.Snapshot.empty(true);
 
     public CatalogScreen(CoexistenceScreen parent) {
         super(ModLanguage.text("gui.keybindoverview.catalogs_title"));
@@ -44,6 +50,7 @@ public final class CatalogScreen extends Screen {
     @Override
     protected void init() {
         views = CoexistenceCatalogStore.views();
+        backupStats = BackupStats.scan(CoexistenceCatalogStore.backupDir());
         selected = Math.max(0, Math.min(selected, views.size() - 1));
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
@@ -76,7 +83,23 @@ public final class CatalogScreen extends Screen {
                 "gui.keybindoverview.tooltip.catalog_archive", operations.rects().get(3).x(), operations.rects().get(3).y(),
                 operations.rects().get(3).width(), Ui.BTN_H, b -> archiveSelected()));
         listTop = operations.bottom() + 20;
-        listBottom = Math.max(listTop + ROW_H, height - 32);
+        int btnH = 20;
+        int footerY = height - CoexistenceFooterLayout.FOOTER_BOTTOM_MARGIN - btnH;
+        toastAnchorY = footerY - 23;
+        listBottom = Math.max(listTop + ROW_H, footerY - 27);
+        List<ButtonFlow.Rect> bottomRects = CoexistenceFooterLayout.rowRects(x, w, footerY, btnH, Ui.S8, 3);
+        String backLabel = CoexistenceFooterLayout.fitLabel(ModLanguage.get("gui.keybindoverview.wizard_prev"),
+                ModLanguage.get("gui.keybindoverview.wizard_prev_short"), bottomRects.get(0).width() - 12, s -> font.width(s));
+        addRenderableWidget(Ui.button(font, Component.literal(backLabel),
+                "gui.keybindoverview.tooltip.back", bottomRects.get(0).x(), bottomRects.get(0).y(),
+                bottomRects.get(0).width(), bottomRects.get(0).height(), b -> { deleteAllArmedAt = 0; onClose(); }));
+        Button undoB = Ui.button(font, ModLanguage.text("gui.keybindoverview.undo"),
+                KeybindOverviewScreen.hasSharedUndo() ? "gui.keybindoverview.tooltip.undo_ready" : "gui.keybindoverview.tooltip.undo_empty",
+                bottomRects.get(1).x(), bottomRects.get(1).y(), bottomRects.get(1).width(), bottomRects.get(1).height(),
+                b -> { deleteAllArmedAt = 0; undoCatalogBatch(); });
+        undoB.active = KeybindOverviewScreen.hasSharedUndo();
+        addRenderableWidget(undoB);
+        addBottomDeleteAllButton(bottomRects.get(2));
         updateButtons();
     }
 
@@ -103,7 +126,11 @@ public final class CatalogScreen extends Screen {
         if (editButton != null) editButton.active = valid || view != null && view.legacy();
         if (toggleButton != null) toggleButton.active = valid;
         if (exportButton != null) exportButton.active = valid;
-        if (archiveButton != null) archiveButton.active = view != null && view.file() != null;
+        if (archiveButton != null) {
+            boolean prot = CoexistenceDeletion.isProtectedView(view);
+            archiveButton.active = view != null && view.file() != null && !prot;
+            if (prot) Ui.tooltip(archiveButton, "gui.keybindoverview.tooltip.default_catalog_protected");
+        }
         if (toggleButton != null) toggleButton.setMessage(operationLabel("catalog_toggle"));
         if (archiveButton != null) archiveButton.setMessage(operationLabel("catalog_archive"));
         if (editButton != null) {
@@ -185,6 +212,14 @@ public final class CatalogScreen extends Screen {
     private void archiveSelected() {
         CoexistenceCatalogs.View view = selected();
         if (view == null) { sayError(); return; }
+        if (CoexistenceCatalogStore.isDefaultBrokenView(view)) {
+            say(ModLanguage.get("gui.keybindoverview.catalog_error_select_hint"), Ui.WARN);
+            return;
+        }
+        if (CoexistenceDeletion.isProtectedView(view)) {
+            say(ModLanguage.get("gui.keybindoverview.default_catalog_protected"), Ui.WARN);
+            return;
+        }
         if (view.file() == null) {
             say(ModLanguage.get("gui.keybindoverview.catalog_error",
                     ModLanguage.get("gui.keybindoverview.coexistence_error.missing"), "-"), Ui.FAIL);
@@ -204,6 +239,7 @@ public final class CatalogScreen extends Screen {
             if (broken) {
                 java.nio.file.Path moved = CoexistenceCatalogStore.archiveBrokenFile(view.file());
                 if (moved != null) {
+                    KeybindOverviewScreen.recordFileMoveUndo(List.of(new KeybindOverviewScreen.FileMoveUndo(moved, view.file())));
                     parent.refreshCatalogs();
                     views = CoexistenceCatalogStore.views();
                     if (selected >= views.size()) selected = Math.max(0, views.size() - 1);
@@ -223,21 +259,135 @@ public final class CatalogScreen extends Screen {
             } else sayError();
         }, true));
     }
+    private void addBottomDeleteAllButton(ButtonFlow.Rect r) {
+        boolean armed = CoexistenceDeletion.confirmWindowActive(deleteAllArmedAt, Util.getMillis());
+        String label = armed ? ModLanguage.get("gui.keybindoverview.wizard_confirm_all")
+                : ModLanguage.get("gui.keybindoverview.wizard_delete_all");
+        bottomDeleteAllButton = addRenderableWidget(Ui.button(font,
+                Component.literal(CoexistenceFooterLayout.fitLabel(label,
+                        ModLanguage.get("gui.keybindoverview.wizard_delete_all_short"), r.width() - 12, s -> font.width(s))),
+                armed ? "gui.keybindoverview.tooltip.coexist_confirm_all" : "gui.keybindoverview.tooltip.coexist_delete_all_catalogs",
+                r.x(), r.y(), r.width(), r.height(), b -> onCatalogDeleteAll()));
+    }
+
+    private void refreshBottomDeleteAll() {
+        if (bottomDeleteAllButton == null) return;
+        boolean armed = CoexistenceDeletion.confirmWindowActive(deleteAllArmedAt, Util.getMillis());
+        String label = armed ? ModLanguage.get("gui.keybindoverview.wizard_confirm_all")
+                : ModLanguage.get("gui.keybindoverview.wizard_delete_all");
+        bottomDeleteAllButton.setMessage(Component.literal(CoexistenceFooterLayout.fitLabel(label,
+                ModLanguage.get("gui.keybindoverview.wizard_delete_all_short"), bottomDeleteAllButton.getWidth() - 12, s -> font.width(s))));
+        bottomDeleteAllButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text(
+                armed ? "gui.keybindoverview.tooltip.coexist_confirm_all" : "gui.keybindoverview.tooltip.coexist_delete_all_catalogs")));
+    }
+
+    private void onCatalogDeleteAll() {
+        long now = Util.getMillis();
+        if (!CoexistenceDeletion.confirmWindowActive(deleteAllArmedAt, now)) {
+            deleteAllArmedAt = now;
+            refreshBottomDeleteAll();
+            return;
+        }
+        deleteAllArmedAt = 0;
+        refreshBottomDeleteAll();
+        List<CoexistenceCatalogs.Catalog> snapshot = new ArrayList<>();
+        for (CoexistenceCatalogs.View v : views) {
+            if (CoexistenceDeletion.isProtectedView(v)) continue;
+            if (v.valid() && v.catalog() != null && v.file() != null && (!v.builtIn() || v.personalOverride())) {
+                snapshot.add(v.catalog());
+            }
+        }
+        CoexistenceDeletion.DeleteSummary sum = CoexistenceCatalogStore.archiveAllCustom();
+        if (sum.deleted() > 0) KeybindOverviewScreen.recordCatalogBatchUndo(List.copyOf(snapshot));
+        parent.refreshCatalogs();
+        views = CoexistenceCatalogStore.views();
+        backupStats = BackupStats.scan(CoexistenceCatalogStore.backupDir());
+        selected = Math.max(0, Math.min(selected, views.size() - 1));
+        listScroll.setBounds(views.size() * ROW_H, Math.max(1, listBottom - listTop - 1));
+        say(ModLanguage.get("gui.keybindoverview.coexist_deleted_summary", sum.deleted(), sum.skippedProtected()), sum.deleted() > 0 ? Ui.OK : Ui.WARN);
+        rebuild();
+    }
+
+        private void undoCatalogBatch() {
+        KeybindOverviewScreen.SharedUndoResult r = KeybindOverviewScreen.performSharedUndo();
+        CoexistenceCatalogStore.reload();
+        parent.refreshCatalogs();
+        views = CoexistenceCatalogStore.views();
+        rebuild();
+        switch (KeybindOverviewScreen.classifyUndoOutcome(r)) {
+            case "ok" -> say(ModLanguage.get("gui.keybindoverview.undo_done", r.restored()), Ui.OK);
+            case "partial" -> say(ModLanguage.get("gui.keybindoverview.undo_partial", r.restored(), r.failed()), Ui.WARN);
+            case "fail" -> say(ModLanguage.get("gui.keybindoverview.undo_failed", r.failed()), Ui.FAIL);
+            default -> say(ModLanguage.get("gui.keybindoverview.undo_nothing"), Ui.WARN);
+        }
+    }
+
+    private boolean isRowProtected(CoexistenceCatalogs.View view) {
+        if (CoexistenceDeletion.isProtectedView(view)) return true;
+        return view != null && view.file() != null
+                && CoexistenceDeletion.isDefaultCatalogId(view.file().getFileName().toString().replaceAll("(?i)\\.json$", ""));
+    }
+
+    private void deleteCatalogRow(int idx) {
+        if (idx < 0 || idx >= views.size()) return;
+        CoexistenceCatalogs.View view = views.get(idx);
+        if (isRowProtected(view)) {
+            say(ModLanguage.get("gui.keybindoverview.default_catalog_protected"), Ui.WARN);
+            return;
+        }
+        deleteAllArmedAt = 0;
+        refreshBottomDeleteAll();
+        if (view.catalog() == null) {
+            if (CoexistenceCatalogStore.isDefaultBrokenView(view)) {
+                say(ModLanguage.get("gui.keybindoverview.catalog_error_select_hint"), Ui.WARN);
+                return;
+            }
+            java.nio.file.Path movedBroken = view.file() != null ? CoexistenceCatalogStore.archiveBrokenFile(view.file()) : null;
+            if (movedBroken != null) {
+                KeybindOverviewScreen.recordFileMoveUndo(List.of(new KeybindOverviewScreen.FileMoveUndo(movedBroken, view.file())));
+                parent.refreshCatalogs();
+                views = CoexistenceCatalogStore.views();
+                selected = Math.max(0, Math.min(selected, views.size() - 1));
+                rebuild();
+                say(ModLanguage.get("gui.keybindoverview.catalog_archived", view.file().getFileName().toString()), Ui.OK);
+            } else sayError();
+            return;
+        }
+        if (view.file() == null) {
+            say(ModLanguage.get("gui.keybindoverview.default_catalog_protected"), Ui.WARN);
+            return;
+        }
+        String name = CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(),
+                ModLanguage.get("gui.keybindoverview.default_catalog_name"));
+        if (CoexistenceCatalogStore.archive(view.catalog().id())) {
+            KeybindOverviewScreen.recordCatalogUndo(view.catalog().id(), view.catalog(), true);
+            parent.refreshCatalogs();
+            views = CoexistenceCatalogStore.views();
+            selected = Math.max(0, Math.min(selected, views.size() - 1));
+            listScroll.setBounds(views.size() * ROW_H, Math.max(1, listBottom - listTop - 1));
+            rebuild();
+            say(ModLanguage.get("gui.keybindoverview.catalog_row_deleted_toast", name), Ui.OK);
+        } else sayError();
+    }
+
     void say(String text, int color) {
         message = text;
         messageColor = color;
         messageUntil = Util.getMillis() + 6000;
     }
 
-    void sayError() {
+        void sayError() {
         String code = CoexistenceCatalogStore.lastError();
         if ("exists".equals(code)) code = "conflict";
-        if (code == null || !List.of("parse", "type", "version", "io", "missing", "conflict").contains(code)) code = "io";
+        if ("not_found".equals(code)) code = "missing";
+        if (code == null || !List.of("parse", "type", "version", "io", "missing", "conflict", "too_large", "too_deep", "protected", "is_directory").contains(code)) code = "io";
         String reason = ModLanguage.get("gui.keybindoverview.coexistence_error." + code);
         CoexistenceCatalogs.View sel = selected();
         String fileName = sel != null && sel.file() != null ? sel.file().getFileName().toString()
                 : CatalogErrorText.fileNameOf(CoexistenceCatalogStore.lastErrorDetail());
-        say(ModLanguage.get("gui.keybindoverview.catalog_error", reason, fileName), Ui.FAIL);
+        String detail = CoexistenceCatalogStore.lastErrorDetail();
+        String second = "too_large".equals(code) && detail != null && !detail.isBlank() ? detail : fileName;
+        say(ModLanguage.get("gui.keybindoverview.catalog_error", reason, second), Ui.FAIL);
     }
 
     void refreshAfterEdit() {
@@ -259,6 +409,22 @@ public final class CatalogScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
         if (transition.tick() || !transition.inputReady()) return true;
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (deleteAllArmedAt > 0 && bottomDeleteAllButton != null) {
+                boolean inside = event.x() >= bottomDeleteAllButton.getX() && event.x() < bottomDeleteAllButton.getX() + bottomDeleteAllButton.getWidth()
+                        && event.y() >= bottomDeleteAllButton.getY() && event.y() < bottomDeleteAllButton.getY() + bottomDeleteAllButton.getHeight();
+                if (!inside) { deleteAllArmedAt = 0; refreshBottomDeleteAll(); }
+            }
+            for (int i = 0; i < rowRects.size(); i++) {
+                if (i < rowDeleteRects.size() && rowDeleteRects.get(i).contains(event.x(), event.y())
+                        && event.y() >= listTop + 1 && event.y() < listBottom) {
+                    int idx = SmoothScroll.rowIndexAt(event.y(), listTop + 1, ROW_H, renderedScroll);
+                    if (idx < 0 || idx >= views.size()) return true;
+                    selected = idx;
+                    deleteCatalogRow(idx);
+                    updateButtons();
+                    return true;
+                }
+            }
             for (int i = 0; i < rowRects.size(); i++) {
                 if (rowRects.get(i).contains(event.x(), event.y()) && event.y() >= listTop + 1 && event.y() < listBottom) {
                     int idx = SmoothScroll.rowIndexAt(event.y(), listTop + 1, ROW_H, renderedScroll);
@@ -292,13 +458,24 @@ public final class CatalogScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        if (transition.tick()) return;
+        transition.tick();
         super.render(g, mouseX, mouseY, delta);
         g.drawCenteredString(font, title, width / 2, Ui.S12, Ui.TEXT);
         Ui.accentRule(g, width / 2, Ui.S12 + font.lineHeight + 2, Ui.ACCENT);
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_list"), x, listTop - 12, Ui.TEXT_DIM, false);
+        String listLabel = ModLanguage.get("gui.keybindoverview.catalog_list");
+        String statsText = backupStats.readable() && backupStats.fileCount() > 0
+                ? ModLanguage.get("gui.keybindoverview.backup_stats",
+                        String.valueOf(backupStats.fileCount()), BackupStats.formatBytes(backupStats.totalBytes()))
+                : "";
+        int statsW = statsText.isEmpty() ? 0 : font.width(statsText);
+        boolean showStats = statsW > 0 && w >= 280 && font.width(listLabel) + statsW + Ui.S12 <= w;
+        g.drawString(font, KeybindOverviewScreen.clip(font, listLabel, showStats ? w - statsW - Ui.S12 : w),
+                x, listTop - 12, Ui.TEXT_DIM, false);
+        if (showStats) {
+            g.drawString(font, statsText, x + w - statsW, listTop - 12, Ui.TEXT_FAINT, false);
+        }
         Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), transition.visibility());
         int vpTop = listTop + 1;
         int vpBottom = listBottom;
@@ -309,6 +486,8 @@ public final class CatalogScreen extends Screen {
         int start = SmoothScroll.firstDrawnIndex(s, ROW_H, views.size());
         int end = SmoothScroll.lastDrawnExclusive(s, ROW_H, vpH, views.size());
         rowRects.clear();
+        rowDeleteRects.clear();
+        int textMaxW = CoexistenceFooterLayout.textMaxWidth(w - 4, DEL_BTN_W, 4, 4);
         g.enableScissor(x - 4, vpTop, x + w, vpBottom);
         try {
         for (int index = start; index < end; index++) {
@@ -317,7 +496,10 @@ public final class CatalogScreen extends Screen {
             ButtonFlow.Rect rect = new ButtonFlow.Rect(x + 2, y, w - 4, ROW_H - 2);
             rowRects.add(rect);
             boolean hover = mouseY >= vpTop && mouseY < vpBottom && rect.contains(mouseX, mouseY);
-            if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
+            ButtonFlow.Rect delRect = CoexistenceFooterLayout.rowDeleteRect(rect.x(), y, rect.width(), ROW_H - 2, DEL_BTN_W, 4);
+            rowDeleteRects.add(delRect);
+            boolean prot = isRowProtected(view);
+            boolean delHover = mouseY >= vpTop && mouseY < vpBottom && delRect.contains(mouseX, mouseY);
             if (index == selected) {
                 g.fill(rect.x(), y, rect.right(), rect.bottom(), 0x2466CCFF);
                 g.fill(rect.x(), y, rect.x() + 2, rect.bottom(), Ui.ACCENT);
@@ -331,9 +513,11 @@ public final class CatalogScreen extends Screen {
                         ModLanguage.get("gui.keybindoverview.catalog_legacy_v1"),
                         ModLanguage.get("gui.keybindoverview.coexistence_error.conflict"),
                         ModLanguage.get("gui.keybindoverview.catalog_row_invalid"));
-                g.drawString(font, KeybindOverviewScreen.clip(font, CoexistenceCatalogs.displayLabel(view.catalog(), CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(), ModLanguage.get("gui.keybindoverview.default_catalog_name")), ModLanguage.get("gui.keybindoverview.default_catalog_name")) + " \u00b7 " + reason, w - 16),
+                g.drawString(font, KeybindOverviewScreen.clip(font, CoexistenceCatalogs.displayLabel(view.catalog(), CoexistenceCatalogs.displayLabel(view.catalog(), view.displayName(), ModLanguage.get("gui.keybindoverview.default_catalog_name")), ModLanguage.get("gui.keybindoverview.default_catalog_name")) + " \u00b7 " + reason, textMaxW),
                         rect.x() + 6, y + 8, Ui.FAIL, false);
-                if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(reason)), mouseX, mouseY);
+                CoexistenceGroupWizardScreen.drawDeleteButton(g, font, delRect, !prot, delHover);
+                if (delHover) Ui.hoverTooltip(g, font, prot ? "gui.keybindoverview.tooltip.default_catalog_protected" : "gui.keybindoverview.tooltip.catalog_row_delete", mouseX, mouseY);
+                else if (hover) g.setComponentTooltipForNextFrame(font, List.of(Component.literal(reason)), mouseX, mouseY);
                 continue;
             }
             var catalog = view.catalog();
@@ -342,16 +526,36 @@ public final class CatalogScreen extends Screen {
             String origin = ModLanguage.get(view.builtIn() ? view.personalOverride()
                     ? "gui.keybindoverview.catalog_origin_override" : "gui.keybindoverview.catalog_origin_builtin"
                     : "gui.keybindoverview.catalog_origin_personal");
-            g.drawString(font, KeybindOverviewScreen.clip(font, CoexistenceCatalogs.isDefaultCatalogLabel(catalog.id(), catalog.name(), ModLanguage.get("gui.keybindoverview.default_catalog_name")) ? ModLanguage.get("gui.keybindoverview.default_catalog_name") : catalog.name(), w - 16), rect.x() + 6, y + 2, Ui.TEXT, false);
+            g.drawString(font, KeybindOverviewScreen.clip(font, CoexistenceCatalogs.isDefaultCatalogLabel(catalog.id(), catalog.name(), ModLanguage.get("gui.keybindoverview.default_catalog_name")) ? ModLanguage.get("gui.keybindoverview.default_catalog_name") : catalog.name(), textMaxW), rect.x() + 6, y + 2, Ui.TEXT, false);
             g.drawString(font, KeybindOverviewScreen.clip(font, catalog.id() + " · " + state + " · " + origin
-                    + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), w - 16),
+                    + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), textMaxW),
                     rect.x() + 6, y + 13, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);
+            CoexistenceGroupWizardScreen.drawDeleteButton(g, font, delRect, !prot, delHover);
             if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
         }
         } finally { g.disableScissor(); }
-        if (views.isEmpty()) g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_empty"), x, listTop, Ui.TEXT_DIM, false);
+        Ui.scrollbar(g, x + w - 4, vpTop + 1, vpBottom - 1, s, listScroll.maxScroll(),
+                views.size() * ROW_H, vpH, false, transition.visibility());
+        if (views.isEmpty()) {
+            String empty = KeybindOverviewScreen.clip(font, ModLanguage.get("gui.keybindoverview.catalog_empty"), Math.max(40, w - Ui.S16));
+            g.drawCenteredString(font, empty, x + w / 2, vpTop + Math.max(6, (vpH - font.lineHeight) / 2), Ui.TEXT_DIM);
+        }
         if (message != null && Util.getMillis() < messageUntil) {
-            int toastMaxW = Math.min(w, this.width - Ui.S16); Ui.pill(g, font, x + w / 2, Math.max(24, Math.min(listBottom + 4, Ui.toastY(this.height, font.lineHeight))), KeybindOverviewScreen.clip(font, message, toastMaxW - Ui.S16 - Ui.S8), messageColor, 1f, toastMaxW);
+            int toastMaxW = Math.min(w, this.width - Ui.S16); Ui.pill(g, font, x + w / 2, Math.max(24, Math.min(toastAnchorY, height - 24)), KeybindOverviewScreen.clip(font, message, toastMaxW - Ui.S16 - Ui.S8), messageColor, 1f, toastMaxW);
+        }
+        if (bottomDeleteAllButton != null) {
+            boolean armed = CoexistenceDeletion.confirmWindowActive(deleteAllArmedAt, Util.getMillis());
+            boolean over = mouseX >= bottomDeleteAllButton.getX() && mouseX < bottomDeleteAllButton.getX() + bottomDeleteAllButton.getWidth()
+                    && mouseY >= bottomDeleteAllButton.getY() && mouseY < bottomDeleteAllButton.getY() + bottomDeleteAllButton.getHeight();
+            if (deleteAllArmedAt > 0 && (!armed || !over)) {
+                deleteAllArmedAt = 0;
+                armed = false;
+                refreshBottomDeleteAll();
+            }
+            if (armed) {
+                g.renderOutline(bottomDeleteAllButton.getX() - 1, bottomDeleteAllButton.getY() - 1,
+                        bottomDeleteAllButton.getWidth() + 2, bottomDeleteAllButton.getHeight() + 2, Ui.HARD);
+            }
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) g.fill(0, 0, width, height, overlay);
@@ -360,30 +564,18 @@ public final class CatalogScreen extends Screen {
 
     Screen kbo$parent() { return parent; }
 
-    private void restoreDefaultCatalog() {
-        CoexistenceCatalogStore.reload();
-        CoexistenceCatalogs.View existing = CoexistenceCatalogStore.find(CoexistenceCatalogStore.QUICK_CATALOG_ID);
-        if (existing != null && existing.file() != null) {
-            views = CoexistenceCatalogStore.views();
-            say(ModLanguage.get("gui.keybindoverview.coexistence_error.conflict"), Ui.OK);
-            rebuild();
-            return;
+        private void restoreDefaultCatalog() {
+        CoexistenceCatalogStore.DefaultRestoreResult r = CoexistenceCatalogStore.restoreDefaultCatalog();
+        if (!r.ok()) {
+            String why = r.reason() == null ? "io" : r.reason();
+            say(ModLanguage.get("gui.keybindoverview.default_catalog_restore_failed", why), Ui.FAIL);
+        } else if (r.alreadyDefault()) {
+            say(ModLanguage.get("gui.keybindoverview.default_catalog_already_ok"), Ui.OK);
+        } else {
+            say(ModLanguage.get("gui.keybindoverview.default_catalog_restored"), Ui.OK);
         }
-        String defName = existing != null && existing.catalog() != null ? existing.catalog().name()
-                : ModLanguage.get("gui.keybindoverview.default_catalog_name");
-        List<CoexistenceCatalogs.Group> defGroups = existing != null && existing.catalog() != null
-                ? existing.catalog().groups() : List.of();
-        CoexistenceCatalogs.Catalog def = new CoexistenceCatalogs.Catalog(CoexistenceCatalogStore.QUICK_CATALOG_ID, defName, "", "", true, defGroups);
-        KeybindColors.setDefaultCatalogSuppressed(false);
-        boolean ok = CoexistenceCatalogStore.saveNew(def);
-        if (ok) {
-            KeybindOverviewScreen.recordCatalogUndo(def.id(), existing != null ? existing.catalog() : null, false);
-            CoexistenceCatalogStore.clearDefaultSuppression();
-            CoexistenceCatalogStore.reload();
-            parent.refreshCatalogs();
-            views = CoexistenceCatalogStore.views();
-            say(ModLanguage.get("gui.keybindoverview.catalog_saved", def.name()), Ui.OK);
-        } else sayError();
+        parent.refreshCatalogs();
+        views = CoexistenceCatalogStore.views();
         rebuild();
     }
 }

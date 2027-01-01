@@ -14,6 +14,27 @@ public final class CatalogGroupLayout {
 
     private CatalogGroupLayout() {}
 
+    public enum TipMouseRoute { PASSTHROUGH, TIP_CONSUME, TIP_CLOSE, TIP_TOGGLE_CHECK }
+
+    public static Rect tipCheckRect(Rect box, int labelW) {
+        int checkW = Math.max(1, Math.min(box.width() - 20, labelW + 26));
+        return new Rect(box.x() + 10, box.bottom() - 23, checkW, 18);
+    }
+
+    /** 1.7.3 semantics plus 1.7.4 inner widgets: outside clicks/wheel pass through; inside X/check/box are consumed. */
+    public static TipMouseRoute tipMouseRoute(boolean tipShowing, Rect box, Rect closeRect, Rect checkRect,
+                                              double mx, double my, boolean leftButton) {
+        if (!tipShowing || box == null || !box.contains(mx, my)) return TipMouseRoute.PASSTHROUGH;
+        if (!leftButton) return TipMouseRoute.TIP_CONSUME;
+        if (closeRect != null && closeRect.contains(mx, my)) return TipMouseRoute.TIP_CLOSE;
+        if (checkRect != null && checkRect.contains(mx, my)) return TipMouseRoute.TIP_TOGGLE_CHECK;
+        return TipMouseRoute.TIP_CONSUME;
+    }
+
+    /** Bottom hover tooltip is suppressed only while the cursor is inside the floating tip rectangle. */
+    public static boolean tipSuppressesHover(boolean tipShowing, Rect box, double mx, double my) {
+        return tipShowing && box != null && box.contains(mx, my);
+    }
     public record Rect(int x, int y, int width, int height) {
         public int right() { return x + width; }
         public int bottom() { return y + height; }
@@ -167,5 +188,24 @@ public final class CatalogGroupLayout {
             ty = Math.max(4, Math.min(Math.max(4, screenH - h - 4), my - h - 4));
         }
         return new Rect(tx, ty, w, h);
+    }
+
+    private static boolean sessionTipSuppressed = false;
+    private static Object sessionToken = null;
+
+    public static synchronized boolean sessionTipSuppressed() { return sessionTipSuppressed; }
+
+    public static synchronized void setSessionTipSuppressed(boolean suppressed) { sessionTipSuppressed = suppressed; }
+
+    public static synchronized void resetSessionTip() { sessionTipSuppressed = false; sessionToken = null; }
+
+    /** New world/server session (or fresh JVM default null -> non-null level) clears the hint mute. */
+    public static synchronized boolean syncSessionToken(Object token) {
+        if (token != sessionToken) {
+            sessionToken = token;
+            sessionTipSuppressed = false;
+            return true;
+        }
+        return false;
     }
 }

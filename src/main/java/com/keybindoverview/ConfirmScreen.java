@@ -91,7 +91,7 @@ public class ConfirmScreen extends Screen {
             try {
                 if (onConfirm != null) onConfirm.run();
             } catch (Exception e) {
-                com.mojang.logging.LogUtils.getLogger().error("Confirm action failed", e);
+                LogSanitizer.warn(com.mojang.logging.LogUtils.getLogger(), "Confirm action failed", e);
             } finally {
                 if (this.minecraft != null && this.minecraft.screen == this) {
                     settled = false;
@@ -135,18 +135,20 @@ public class ConfirmScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        if (transition.tick()) return;
+        transition.tick();
         super.render(g, mouseX, mouseY, delta);
         int top = panelTop();
-        g.drawCenteredString(this.font, this.title, this.width / 2, top + 12,
-                Anim.alpha(Ui.TEXT, transition.visibility()));
+        float v = transition.visibility();
+        g.drawCenteredString(this.font, this.title, this.width / 2, top + 12, Anim.alpha(Ui.TEXT, v));
         Ui.accentRule(g, this.width / 2, top + 12 + this.font.lineHeight + 2,
-                Anim.alpha(Ui.ACCENT, transition.visibility()));
+                Anim.alpha(danger ? Ui.HARD : Ui.ACCENT, v));
         List<FormattedCharSequence> lines =
                 this.font.split(message, Math.max(80, Ui.dialogW(this.width) - 2 * Ui.S12));
         int y = top + 14 + this.font.lineHeight + 10;
+        int maxY = buttonY() - Ui.S8 - this.font.lineHeight;
         for (FormattedCharSequence line : lines) {
-            g.drawCenteredString(this.font, line, this.width / 2, y, Ui.TEXT_DIM);
+            if (y > maxY) break;
+            g.drawCenteredString(this.font, line, this.width / 2, y, Anim.alpha(Ui.TEXT_DIM, v));
             y += this.font.lineHeight + 2;
         }
         int overlay = transition.overlayArgb();

@@ -24,7 +24,7 @@ import java.util.List;
  */
 public class ProfileScreen extends Screen {
 
-    private static final int ROW_H = 14;
+    private static final int ROW_H = 18;
 
     private final KeybindOverviewScreen parent;
     private final Anim.Transition transition = new Anim.Transition(260, 120);
@@ -316,12 +316,13 @@ public class ProfileScreen extends Screen {
                         Math.max(40, w - 28)), x, y, Ui.TEXT_DIM, false);
         y += Ui.S12;
 
-        int bottom = this.height - 26;
+        int bottom = Math.max(y + ROW_H, this.height - 26);
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
         int vpTop = y;
-        int vpH = visibleRows * ROW_H;
+        int vpH = Math.max(ROW_H, visibleRows * ROW_H);
         viewTop = vpTop;
         viewBottom = vpTop + vpH;
+        Ui.innerBox(g, x - 4, vpTop - 2, w + 8, vpH + 4, transition.visibility());
         listScroll.setBounds(profiles.size() * ROW_H, vpH);
         if (selected != lastSelected) {
             lastSelected = selected;
@@ -338,10 +339,12 @@ public class ProfileScreen extends Screen {
         }
 
         if (profiles.isEmpty()) {
-            g.drawString(this.font, ModLanguage.get("gui.keybindoverview.presets_empty"), x, y, 0xFF707070, false);
+            g.drawCenteredString(this.font, KeybindOverviewScreen.clip(this.font,
+                    ModLanguage.get("gui.keybindoverview.presets_empty"), Math.max(40, w - 8)),
+                    x + w / 2, vpTop + Math.max(2, (vpH - this.font.lineHeight) / 2), Ui.TEXT_FAINT);
         } else {
-            int loadW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_load")) + 6;
-            int delW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_delete")) + 6;
+            int loadW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_load")) + 8;
+            int delW = this.font.width(ModLanguage.get("gui.keybindoverview.preset_delete")) + 8;
             int start = SmoothScroll.firstDrawnIndex(s, ROW_H, profiles.size());
             int end = SmoothScroll.lastDrawnExclusive(s, ROW_H, vpH, profiles.size());
             g.enableScissor(x - 4, vpTop, x + w + 2, viewBottom);
@@ -349,29 +352,38 @@ public class ProfileScreen extends Screen {
             for (int i = start; i < end; i++) {
                 String name = profiles.get(i);
                 int rowY = SmoothScroll.rowScreenY(vpTop, ROW_H, i, s);
-                boolean hovered = mouseY >= vpTop && mouseY < viewBottom && mouseX >= x && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
+                boolean hovered = mouseY >= vpTop && mouseY < viewBottom && mouseX >= x - 2 && mouseX <= x + w && mouseY >= rowY && mouseY < rowY + ROW_H;
                 if (i == selected) {
-                    // selected: solid left marker, no fill
-                    g.fill(x - 3, rowY - 1, x - 1, rowY + ROW_H, Ui.ACCENT);
+                    g.fill(x - 2, rowY, x + w, rowY + ROW_H - 1, 0x2466CCFF);
+                    g.fill(x - 2, rowY, x, rowY + ROW_H - 1, Ui.ACCENT);
                 } else if (hovered) {
-                    g.fill(x - 2, rowY - 1, x + w, rowY + ROW_H, 0x18FFFFFF);
+                    g.fill(x - 2, rowY, x + w, rowY + ROW_H - 1, 0x18FFFFFF);
                 }
+                int textY = rowY + (ROW_H - 1 - this.font.lineHeight) / 2;
                 g.drawString(this.font,
-                        KeybindOverviewScreen.clip(this.font, name, w - loadW - delW - Ui.S12),
-                        x, rowY + 2, Ui.TEXT, true);
+                        KeybindOverviewScreen.clip(this.font, name, Math.max(24, w - loadW - delW - Ui.S12)),
+                        x + 2, textY, Ui.TEXT, true);
 
                 int lx0 = x + w - loadW - delW - Ui.S4;
                 int dx0 = x + w - delW - 2;
-                g.drawString(this.font, ModLanguage.get("gui.keybindoverview.preset_load"), lx0, rowY + 2, Ui.ACCENT, true);
-                g.drawString(this.font, ModLanguage.get("gui.keybindoverview.preset_delete"), dx0, rowY + 2, Ui.FAIL, true);
-                rowRects.add(new int[]{lx0 - 2, rowY, lx0 + loadW, rowY + ROW_H, i, 0});
-                rowRects.add(new int[]{dx0 - 2, rowY, dx0 + delW, rowY + ROW_H, i, 1});
-                if (mouseY >= rowY && mouseY < rowY + ROW_H) {
-                    if (mouseX >= lx0 - 2 && mouseX <= lx0 + loadW) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_load", mouseX, mouseY);
-                    if (mouseX >= dx0 - 2 && mouseX <= dx0 + delW) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_delete", mouseX, mouseY);
+                boolean lHov = hovered && mouseX >= lx0 && mouseX < lx0 + loadW;
+                boolean dHov = hovered && mouseX >= dx0 && mouseX < dx0 + delW;
+                g.fill(lx0, rowY + 2, lx0 + loadW, rowY + ROW_H - 3, lHov ? 0xFF284258 : 0xFF1F2A3A);
+                g.renderOutline(lx0, rowY + 2, loadW, ROW_H - 5, lHov ? Ui.ACCENT : 0xFF3E4E68);
+                g.drawString(this.font, ModLanguage.get("gui.keybindoverview.preset_load"), lx0 + 4, textY, Ui.ACCENT, false);
+                g.fill(dx0, rowY + 2, dx0 + delW, rowY + ROW_H - 3, dHov ? 0xFF4E232A : 0xFF321C22);
+                g.renderOutline(dx0, rowY + 2, delW, ROW_H - 5, dHov ? Ui.FAIL : 0xFF6B3A42);
+                g.drawString(this.font, ModLanguage.get("gui.keybindoverview.preset_delete"), dx0 + 4, textY, Ui.FAIL, false);
+                rowRects.add(new int[]{lx0, rowY, lx0 + loadW, rowY + ROW_H, i, 0});
+                rowRects.add(new int[]{dx0, rowY, dx0 + delW, rowY + ROW_H, i, 1});
+                if (mouseY >= vpTop && mouseY < viewBottom && mouseY >= rowY && mouseY < rowY + ROW_H) {
+                    if (lHov) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_load", mouseX, mouseY);
+                    if (dHov) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.profile_delete", mouseX, mouseY);
                 }
             }
             } finally { g.disableScissor(); }
+            Ui.scrollbar(g, x + w + 1, vpTop, viewBottom, s, listScroll.maxScroll(),
+                    profiles.size() * ROW_H, vpH, false, transition.visibility());
         }
 
         boolean showMsg = message != null && Util.getMillis() < messageUntil;

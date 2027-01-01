@@ -33,18 +33,18 @@ public final class Ui {
     public static final int DIALOG = 360;
 
     // ---- colour tokens (converged: no four yellows, no three cyans) ----
-    public static final int PANEL = 0xE8101018;
-    public static final int PANEL_EDGE = 0xFF3B3F52;
-    public static final int PANEL_INNER = 0xFF1A1C24;
-    public static final int CARD = 0xFF1D202A;
-    public static final int CARD_HOVER = 0xFF262A38;
-    public static final int DIVIDER = 0x38565E76;
-    public static final int CHIP = 0xFF23252F;
-    public static final int CHIP_EDGE = 0xFF3B3F52;
+    public static final int PANEL = 0xEE11141C;
+    public static final int PANEL_EDGE = 0xFF3E455C;
+    public static final int PANEL_INNER = 0xFF191D28;
+    public static final int CARD = 0xFF1D222E;
+    public static final int CARD_HOVER = 0xFF282E3E;
+    public static final int DIVIDER = 0x44606A86;
+    public static final int CHIP = 0xFF232734;
+    public static final int CHIP_EDGE = 0xFF424960;
     public static final int ACCENT = 0xFF66CCFF;
-    public static final int TEXT = 0xFFE8E8E8;
-    public static final int TEXT_DIM = 0xFF8A8A8A;
-    public static final int TEXT_FAINT = 0xFF6A6A6A;
+    public static final int TEXT = 0xFFEAECEF;
+    public static final int TEXT_DIM = 0xFF9299A8;
+    public static final int TEXT_FAINT = 0xFF697080;
     public static final int OK = 0xFFA0E8A0;
     public static final int WARN = 0xFFFFD97A;
     public static final int FAIL = 0xFFFF7777;
@@ -100,6 +100,30 @@ public final class Ui {
 
     public static void tooltip(AbstractWidget widget, String key) {
         widget.setTooltip(Tooltip.create(ModLanguage.text(key)));
+    }
+
+    /** Clips a native button label to stay comfortably inside its bounds (full text remains in tooltip). */
+    public static Component fittedLabel(Font font, Component label, int btnWidth) {
+        if (label == null) return Component.empty();
+        String raw = label.getString();
+        int maxText = Math.max(12, btnWidth - S8 - 2);
+        if (font.width(raw) <= maxText) return label;
+        return Component.literal(KeybindOverviewScreen.clip(font, raw, maxText)).setStyle(label.getStyle());
+    }
+
+    /** Shared sleek vertical scrollbar for scrollable panes and lists. */
+    public static void scrollbar(GuiGraphics g, int x, int top, int bottom, double scrollPos,
+                                 double maxScroll, int contentHeight, int viewportHeight,
+                                 boolean active, float visibility) {
+        int trackH = bottom - top;
+        if (trackH <= 2 || maxScroll <= 0.001 || viewportHeight <= 0) return;
+        int thumbH = Math.max(12, Math.min(trackH,
+                (int) Math.round(trackH * (double) viewportHeight / Math.max(viewportHeight, contentHeight))));
+        double ratio = Math.max(0.0, Math.min(1.0, scrollPos / maxScroll));
+        int thumbY = top + (int) Math.round((trackH - thumbH) * ratio);
+        g.fill(x, top, x + 3, bottom, Anim.alpha(0x360C0E14, visibility));
+        g.fill(x, thumbY, x + 3, Math.min(bottom, thumbY + thumbH),
+                Anim.alpha(active ? ACCENT : 0xFF5D6886, visibility));
     }
 
     /** Hover help for custom-rendered controls whose hit rectangle is shared with drawing. */

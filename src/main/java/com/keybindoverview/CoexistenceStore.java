@@ -27,6 +27,8 @@ public final class CoexistenceStore {
     private static CoexistenceRules.State state = new CoexistenceRules.State(false, List.of());
     private static Path file;
     private static String lastError;
+    private static String lastErrorReason;
+    public static synchronized String lastErrorReason() { return lastErrorReason; }
     private static String fallbackNotice;
     public static synchronized String consumeFallbackNotice() { String s = fallbackNotice; fallbackNotice = null; return s; }
     private static boolean readOnly;
@@ -210,10 +212,11 @@ public final class CoexistenceStore {
         } catch (CoexistenceRules.SchemaException e) {
             lastError = e.code();
         } catch (Exception e) {
+            lastErrorReason = shortReason(e);
             String m = String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT);
             if (m.contains("exceeds size limit") || m.contains("size limit")) lastError = "too_large";
             else if (m.contains("exceeds depth limit") || m.contains("depth limit")) lastError = "too_deep";
-            else lastError = Files.isRegularFile(source) ? "io" : "missing";
+            if (lastErrorReason == null) lastErrorReason = "io"; else lastError = Files.isRegularFile(source) ? "io" : "missing";
         }
         return false;
     }
@@ -242,4 +245,21 @@ public final class CoexistenceStore {
 
     public static synchronized String lastError() { return lastError; }
     public static synchronized Path configFile() { return file; }
-}
+    private static String shortReason(Throwable t) { String s = t == null ? "" : String.valueOf(t.getMessage()); if (s.isBlank() && t != null) s = t.getClass().getSimpleName(); s = s.replaceAll("[\\r\\n]+", " "); return s.length() > 80 ? s.substring(0, 80) : s; }
+    public static String importFailureMessage(java.nio.file.Path source) {
+        String base = source != null && source.getFileName() != null ? source.getFileName().toString() : "";
+        String code = lastError == null ? "io" : lastError;
+        if ("too_large".equals(code)) {
+            long sz = 0; try { sz = java.nio.file.Files.size(source); } catch (Exception ignored) {}
+            return ModLanguage.get("gui.keybindoverview.coexistence_error.too_large") + ": " + base
+                    + " (" + sz + " / " + (8L * 1024 * 1024) + " bytes)";
+        }
+        if ("too_deep".equals(code)) return ModLanguage.get("gui.keybindoverview.coexistence_error.too_deep") + ": " + base;
+        if ("missing".equals(code)) return ModLanguage.get("gui.keybindoverview.coexistence_error.missing") + ": " + base;
+        if ("parse".equals(code) || "type".equals(code) || "version".equals(code)) {
+            String d = lastErrorReason != null && !lastErrorReason.isBlank() ? lastErrorReason : code;
+            return ModLanguage.get("gui.keybindoverview.coexistence_error." + code) + ": " + base + " (" + d + ")";
+        }
+        String why = lastErrorReason != null && !lastErrorReason.isBlank() ? lastErrorReason : code;
+        return ModLanguage.get("gui.keybindoverview.coexistence_error.io") + ": " + base + " (" + why + ")";
+    }}

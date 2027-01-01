@@ -23,6 +23,10 @@ import java.util.List;
  * [{string, delayTicks}]}]}], "spDefault"/"mpDefault" indices. The displayed profile
  * mirrors Command Keys' own selection: a profile whose "links" contain the current server
  * address / level name wins, otherwise the configured singleplayer / multiplayer default.
+ * Inactive profiles remain hidden and entries are strictly read-only.
+ *
+ * <p>Known boundary: {@code limitKeyName} is currently passed as an extra key in the combo
+ * signature; do not change that conflict-signature policy without explicit user confirmation.
  */
 public final class CommandKeysAdapter {
 

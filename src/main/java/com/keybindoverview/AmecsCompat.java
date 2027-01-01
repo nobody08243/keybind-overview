@@ -29,7 +29,7 @@ public final class AmecsCompat {
             addIfPressed(modifiers, "getShift", "key.keyboard.left.shift", mapping.saveString(), extras);
             return new Modifiers(List.copyOf(extras));
         } catch (Throwable t) {
-            LOGGER.debug("Unable to read Amecs modifiers for {}", mapping.getName(), t);
+            LogSanitizer.debug(LOGGER, "Unable to read Amecs modifiers for {}", t, mapping.getName());
             return null;
         }
     }
@@ -49,7 +49,7 @@ public final class AmecsCompat {
                     keys.contains("key.keyboard.left.shift"));
             return true;
         } catch (Throwable t) {
-            LOGGER.warn("Unable to restore Amecs modifiers for {}", mapping.getName(), t);
+            LogSanitizer.warn(LOGGER, "Unable to restore Amecs modifiers for {}", t, mapping.getName());
             return false;
         }
     }

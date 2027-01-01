@@ -172,12 +172,13 @@ public class GroupPickerScreen extends Screen {
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
         int y = 34;
-        int bottom = this.height - 68;
+        int bottom = Math.max(y + ROW_H, this.height - 68);
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
         int vpTop = y;
-        int vpH = visibleRows * ROW_H;
+        int vpH = Math.max(ROW_H, visibleRows * ROW_H);
         viewTop = vpTop;
         viewBottom = vpTop + vpH;
+        Ui.innerBox(g, x - 4, vpTop - 2, w + 8, vpH + 4, transition.visibility());
         listScroll.setBounds(groups.size() * ROW_H, vpH);
         if (selected != lastSelected) {
             lastSelected = selected;
@@ -198,22 +199,30 @@ public class GroupPickerScreen extends Screen {
             if (hovered) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.regroup_entry", mouseX, mouseY);
             boolean isCurrent = grp.groupKey().equals(currentGroupKey);
             if (i == selected) {
-                g.fill(x - 3, rowY - 1, x - 1, rowY + ROW_H, Ui.ACCENT);
+                g.fill(x - 2, rowY, x + w, rowY + ROW_H, 0x2466CCFF);
+                g.fill(x - 2, rowY, x, rowY + ROW_H, Ui.ACCENT);
             } else if (hovered) {
-                g.fill(x - 2, rowY - 1, x + w, rowY + ROW_H, 0x18FFFFFF);
+                g.fill(x - 2, rowY, x + w, rowY + ROW_H, 0x18FFFFFF);
             }
             String marker = isCurrent ? ModLanguage.get("gui.keybindoverview.regroup_current") : "";
             int markerW = marker.isEmpty() ? 0 : this.font.width(marker) + Ui.S8;
             int nameWidth = Math.max(1, w - Ui.S8 - markerW);
-            IndexMarquee.draw(g, this.font, grp.displayName(), x, rowY + 2, nameWidth,
+            IndexMarquee.draw(g, this.font, grp.displayName(), x + 2, rowY + (ROW_H - this.font.lineHeight) / 2, nameWidth,
                     Ui.TEXT, true, marqueeNow, hovered,
                     marqueeClocks.computeIfAbsent(grp.groupKey(), k -> new IndexMarquee.Clock()));
             if (markerW > 0) {
-                g.drawString(this.font, marker, x + w - markerW + Ui.S4, rowY + 2, Ui.OK, true);
+                g.drawString(this.font, marker, x + w - markerW + Ui.S4, rowY + (ROW_H - this.font.lineHeight) / 2, Ui.OK, true);
             }
             rowRects.add(new int[]{x - 2, rowY, x + w, rowY + ROW_H, i});
         }
         } finally { g.disableScissor(); }
+        Ui.scrollbar(g, x + w + 1, vpTop, viewBottom, s, listScroll.maxScroll(),
+                groups.size() * ROW_H, vpH, false, transition.visibility());
+        if (groups.isEmpty()) {
+            g.drawCenteredString(this.font, KeybindOverviewScreen.clip(this.font,
+                    ModLanguage.get("gui.keybindoverview.no_results"), Math.max(40, w - 8)),
+                    x + w / 2, vpTop + Math.max(2, (vpH - this.font.lineHeight) / 2), Ui.TEXT_DIM);
+        }
 
         g.drawCenteredString(this.font,
                 KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.regroup_footer"), this.width - 2 * Ui.S8),

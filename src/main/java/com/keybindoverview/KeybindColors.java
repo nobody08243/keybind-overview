@@ -71,7 +71,7 @@ public final class KeybindColors {
     /** True when current disk config failed to parse; save() then salvages instead of wiping. */
     private static boolean configLoadFailed = false;
     private static boolean fileExistedOnLoad = false;
-private static Path loadedFile = null;
+    private static Path loadedFile = null;
     /** Persisted suppression of the synthesized empty default catalog after user archive. */
     private static boolean suppressedDefaultCatalog = false;
     /** 0 = animations off (and the conflict pulse with them), 1 = fast, 2 = normal. */
@@ -262,14 +262,34 @@ private static Path loadedFile = null;
     }
 
     public static void setSaveSuccessCallback(Runnable callback) { saveSuccessCallback = callback; }
+    /**
+     * Resets all in-memory config fields if the backing config file existed on load/last save
+     * and was subsequently deleted externally while the game remained open.
+     */
+    private static boolean resetIfExternallyDeleted() {
+        if (file == null || !java.util.Objects.equals(file, loadedFile)) return false;
+        if (!KeybindConfigParser.isExternalReset(fileExistedOnLoad, Files.exists(file))) return false;
+        OVERRIDES.clear();
+        GROUP_OVERRIDES.clear();
+        ASSIGNED_CACHE.clear();
+        SLOT_CACHE.clear();
+        SLOT_PALETTE = null;
+        OVERFLOW.clear();
+        dpiButton = false;
+        colorblind = false;
+        suppressedDefaultCatalog = false;
+        activePalette = palette0();
+        document = null;
+        configLoadFailed = false;
+        sessionBackupDone = false;
+        fileExistedOnLoad = false;
+        ERROR_STATE.clearCurrent();
+        return true;
+    }
+
     public static void save() {
         if (file == null) return;
-        if (java.util.Objects.equals(file, loadedFile) && KeybindConfigParser.isExternalReset(fileExistedOnLoad, Files.exists(file))) {
-            OVERRIDES.clear(); GROUP_OVERRIDES.clear();
-            document = null; configLoadFailed = false;
-            suppressedDefaultCatalog = false; sessionBackupDone = false;
-            fileExistedOnLoad = false;
-        }
+        resetIfExternallyDeleted();
         loadedFile = file;
         if (configLoadFailed && !sessionBackupDone && Files.isRegularFile(file)) {
             backup(file);
@@ -297,7 +317,8 @@ private static Path loadedFile = null;
     public static boolean isDefaultCatalogSuppressed() { return suppressedDefaultCatalog; }
 
     public static void setDefaultCatalogSuppressed(boolean value) {
-        if (suppressedDefaultCatalog == value && (file == null || Files.isRegularFile(file))) return;
+        boolean reset = resetIfExternallyDeleted();
+        if (!reset && suppressedDefaultCatalog == value && (file == null || Files.isRegularFile(file))) return;
         suppressedDefaultCatalog = value;
         save();
     }
@@ -472,6 +493,7 @@ private static Path loadedFile = null;
     }
 
     public static void setDpiButton(boolean v) {
+        resetIfExternallyDeleted();
         dpiButton = v;
         save();
     }
@@ -481,6 +503,7 @@ private static Path loadedFile = null;
     }
 
     public static void setColorblind(boolean v) {
+        resetIfExternallyDeleted();
         colorblind = v;
         ASSIGNED_CACHE.clear();
         SLOT_CACHE.clear();
@@ -496,12 +519,14 @@ private static Path loadedFile = null;
     }
 
     public static void setOverride(String groupKey, int argb) {
+        resetIfExternallyDeleted();
         OVERRIDES.put(groupKey, argb & 0x00FFFFFF);
         ASSIGNED_CACHE.remove(groupKey);
         save();
     }
 
     public static void reset(String groupKey) {
+        resetIfExternallyDeleted();
         OVERRIDES.remove(groupKey);
         ASSIGNED_CACHE.remove(groupKey);
         save();
@@ -528,6 +553,7 @@ private static Path loadedFile = null;
     }
 
     public static void setGroupOverride(String keybindName, String modId) {
+        resetIfExternallyDeleted();
         if (modId == null || modId.isBlank()) GROUP_OVERRIDES.remove(keybindName);
         else GROUP_OVERRIDES.put(keybindName, modId.trim());
         save();

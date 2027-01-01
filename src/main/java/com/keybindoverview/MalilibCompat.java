@@ -77,15 +77,15 @@ public final class MalilibCompat {
                                     primary == null ? "" : primary, List.copyOf(extras),
                                     unbound, isDefault, hotkey));
                         } catch (Throwable t) {
-                            LOGGER.debug("Failed to read malilib hotkey in {}", modName, t);
+                            LogSanitizer.debug(LOGGER, "Failed to read malilib hotkey in {}", t, modName);
                         }
                     }
                 } catch (Throwable t) {
-                    LOGGER.warn("Failed to read malilib keybind category {}", category, t);
+                    LogSanitizer.warn(LOGGER, "Failed to read malilib keybind category {}", t, category);
                 }
             }
         } catch (Throwable t) {
-            LOGGER.warn("malilib compat failed; hotkeys will not be listed", t);
+            LogSanitizer.warn(LOGGER, "malilib compat failed; hotkeys will not be listed", t);
         }
         return out;
     }
@@ -283,11 +283,11 @@ public final class MalilibCompat {
                 Object v = m.invoke(category);
                 return v != null ? String.valueOf(v) : "?";
             } catch (Throwable t) {
-                LOGGER.debug("malilib category has neither getCategory() nor getCategoryName()", t);
+                LogSanitizer.debug(LOGGER, "malilib category has neither getCategory() nor getCategoryName()", t);
                 return "?";
             }
         } catch (Throwable t) {
-            LOGGER.debug("Failed to invoke getCategory() on malilib category", t);
+            LogSanitizer.debug(LOGGER, "Failed to invoke getCategory() on malilib category", t);
             return "?";
         }
     }
@@ -347,7 +347,7 @@ public final class MalilibCompat {
             saveMalilibConfigs();
             return true;
         } catch (Throwable t) {
-            LOGGER.warn("Failed to restore malilib hotkey value {}", value, t);
+            LogSanitizer.warn(LOGGER, "Failed to restore malilib hotkey value {}", t, value);
             return false;
         }
     }
@@ -361,7 +361,7 @@ public final class MalilibCompat {
             saveMalilibConfigs();
             return true;
         } catch (Throwable t) {
-            LOGGER.warn("Failed to unbind malilib hotkey {}", hotkey, t);
+            LogSanitizer.warn(LOGGER, "Failed to unbind malilib hotkey {}", t, hotkey);
             return false;
         }
     }
@@ -380,7 +380,7 @@ public final class MalilibCompat {
                 }
             }
         } catch (Throwable t) {
-            LOGGER.debug("Unable to trigger immediate malilib config save", t);
+            LogSanitizer.debug(LOGGER, "Unable to trigger immediate malilib config save", t);
         }
     }
 
@@ -426,8 +426,8 @@ public final class MalilibCompat {
                     LOGGER.warn("Could not roll back malilib hotkey after a failed rebind");
                 }
             }
-            LOGGER.warn("Failed to rebind malilib hotkey {} to combo {}",
-                    hotkey, java.util.Arrays.toString(glfwCodes), t);
+            LogSanitizer.warn(LOGGER, "Failed to rebind malilib hotkey {} to combo {}",
+                    t, hotkey, java.util.Arrays.toString(glfwCodes));
             return false;
         }
     }
@@ -462,7 +462,7 @@ public final class MalilibCompat {
             LOGGER.warn("Could not find default reset method for malilib hotkey {}", hotkey.getClass().getName());
             return false;
         } catch (Throwable t) {
-            LOGGER.warn("Failed to restore default for malilib hotkey {}", hotkey, t);
+            LogSanitizer.warn(LOGGER, "Failed to restore default for malilib hotkey {}", t, hotkey);
             return false;
         }
     }

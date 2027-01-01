@@ -188,6 +188,15 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
     }
 
     @Override
+    public void tick() {
+        super.tick();
+        if (IpnAdapter.pollIfChanged()) {
+            KeybindGroups.invalidate();
+            buildModel();
+        }
+    }
+
+    @Override
     public void added() {
         super.added();
         freshOpen = true;
@@ -534,7 +543,7 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
                 ? Anim.easeOutCubic(Anim.progress(openMs + Anim.dur(MOUSE_DELAY_MS), now, Anim.dur(260)))
                 : 1f;
         mouseAlpha = mouseT;
-        int mouseOffset = (int) ((1f - mouseT) * 28f);
+        int mouseOffset = (int) AnimHitMath.slideOffset(mouseT, 28f);
 
         int contentW = KeyboardLayoutMath.contentWidth(this.width);
         int contentX = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2;
@@ -567,7 +576,7 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
         renderKeyboard(g, mouseX, mouseY, x0, u, rowH, kbY, activeRows, litKeys);
         if (focusSaveKey != null && !focusSeen) focusSaveKey = null; // layout changed under us
         renderMouse(g, mouseX, mouseY,
-                KeyboardLayoutMath.mouseX(contentX, contentW) + mouseOffset,
+                KeyboardLayoutMath.mouseX(contentX, contentW), mouseOffset,
                 kbY, rowH, activeRows.size(), litKeys);
         // Notices sit cleanly in their reserved slot between keyboardBottom and legendY.
         int noticeY = keyboardBottom + 5;
@@ -636,34 +645,12 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
         boolean freeSuppressed = SessionState.freeKeysOnly && !freeOnly;
         if (freeSuppressed) freeKeysPaused = true;
         long now = Util.getMillis();
-        int pulseAlpha = 150;
         boolean animating= now - openMs < KEY_ANIM_TOTAL_MS;
 
         double units = maxUnits(rows);
         float cx = x0 + (float) (units * u) / 2f;
         float cy = kbY + (float) (rows.size() * rowH) / 2f;
         float maxDist = Math.max(1f, (float) Math.hypot(units * u / 2f, rows.size() * rowH / 2f));
-        if (!freeOnly) {
-            double spanW = Math.max(1.0, units * u);
-            for (int ri = 0; ri < rows.size(); ri++) {
-                double ux = 0;
-                for (KeybindLayout.Key k : rows.get(ri)) {
-                    KeyboardLayoutMath.Rect hr = KeyboardLayoutMath.keyRect(x0, kbY, u, rowH, ri, ux, k);
-                    ux += k.widthUnits();
-                    if (k.isSpacer()) continue;
-                    List<Light> hls = lightsByKey.get(k.saveKey());
-                    boolean hlit = hls != null && !hls.isEmpty() && (!comboFilter || litKeys.contains(k.saveKey()));
-                    if (!hlit || (solo && !anyGroupMatch(hls, activeLegendGroups)) || !anyConflict(hls)) continue;
-                    float hp = ConflictPulseMath.intensity(now, (hr.x0() + (hr.x1() - hr.x0()) * 0.5 - x0) / spanW);
-                    if (hp <= 0.001f) continue;
-                    for (int d = 4; d >= 1; d--) {
-                        double fall = Math.pow(1.0 - (d - 0.5) / 4.5, 2.0);
-                        g.fill(hr.x0() - d, hr.y0() - d, hr.x1() + d, hr.y1() + d,
-                                Anim.alpha(0xFFC84B3C, hp * (float) fall * 0.14f));
-                    }
-                }
-            }
-        }
         for (int ri = 0; ri < rows.size(); ri++) {
             int y = kbY + ri * rowH;
             double ux = 0;
@@ -775,43 +762,9 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
                 if (outline != 0) {
                     g.renderOutline(px, y, kw, kh, Anim.alpha(outline, a * active));
                 }
-                if (conflict > 0.001f) {
-                    int conflictColor = Anim.alpha((pulseAlpha << 24) | 0xFF5555, a * conflict);
-                    g.renderOutline(px, y, kw, kh, conflictColor);
-                    if (kw > 4 && kh > 4) {
-                        g.renderOutline(px + 1, y + 1, kw - 2, kh - 2, conflictColor);
-                    }
-                }
                 double normX = (px + kw * 0.5 - x0) / Math.max(1.0, units * u);
-                float wave = conflict > 0.001f ? ConflictPulseMath.intensity(now, normX) * conflict : 0f;
-                if (wave > 0.001f && kw >= 8 && kh >= 8) {
-                    int topTint = ((int) (wave * 0.08f * 255f) << 24) | 0x9E3B32;
-                    int botTint = ((int) (wave * 0.03f * 255f) << 24) | 0x9E3B32;
-                    g.fillGradient(px + 1, y + 1, px + kw - 1, y + kh - 1, topTint, botTint);
-                    float sp = ConflictPulseMath.sheenProgress(now, normX);
-                    float sa = ConflictPulseMath.sheenAlpha(now, normX) * conflict * a;
-                    if (sp >= 0f && sa > 0.004f) {
-                        float centerX = px + (float) (ConflictPulseMath.bandCenterFraction(sp) * kw);
-                        int ss = Math.max(1, Math.round(kw / 22f));
-                        int[] offsets = {-3 * ss, -ss, ss, 3 * ss};
-                        float[] weights = {0.32f, 0.78f, 1.0f, 0.42f};
-                        g.enableScissor(px + 1, y + 1, kw - 2, kh - 2);
-                        try {
-                            for (int s = 0; s < offsets.length; s++) {
-                                int col = ((int) (sa * weights[s] * 0.34f * 255f) << 24) | 0xFFD9A6;
-                                for (int yy = 0; yy < kh; yy++) {
-                                    int sx = Math.round(centerX + offsets[s] - (yy - kh * 0.5f) * 0.7f);
-                                    g.fill(sx, y + yy, sx + 1, y + yy + 1, col);
-                                }
-                            }
-                        } finally {
-                            g.disableScissor();
-                        }
-                    }
-                    int rim = Ui.mix(0xFFB84A3E, 0xFFFFB56E, wave);
-                    g.renderOutline(px, y, kw, kh, Anim.alpha(rim, wave * 0.75f));
-                    g.renderOutline(px + 1, y + 1, kw - 2, kh - 2, Anim.alpha(0xFFFFD7A3, wave * 0.48f));
-                }                if (hover > 0.001f) {
+                if (conflict > 0.001f) drawConflictHalo(g, px, y, kw, kh, now, k.saveKey(), conflict * a);
+                if (hover > 0.001f) {
                     g.renderOutline(px - 1, y - 1, kw + 2, kh + 2,
                             Anim.alpha(Ui.TEXT, a * hover * 0.72f));
                 }
@@ -819,11 +772,6 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
                     g.renderOutline(px - 2, y - 2, kw + 4, kh + 4, Anim.alpha(Ui.ACCENT, a * focus));
                     g.renderOutline(px - 1, y - 1, kw + 2, kh + 2, Anim.alpha(Ui.ACCENT, a * focus));
                 }
-                if (conflict > 0.01f && kw >= 8 && kh >= 8) {
-                    // Redundant glyph: conflict never depends on colour perception alone.
-                    g.drawString(this.font, "!", px + 1, y, Anim.alpha(Ui.TEXT, a * conflict), false);
-                }
-
                 String label = k.label();
                 int lw = this.font.width(label);
                 int labelTarget = Ui.mix(labelColor, Ui.TEXT, hover * 0.16f);
@@ -838,6 +786,11 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
                     g.pose().scale(textScale, textScale);
                     g.drawString(this.font, label, -lw / 2, -this.font.lineHeight / 2, lc, false);
                     g.pose().popMatrix();
+                }
+                if (conflict > 0.01f && kw >= 14 && kh >= 10) {
+                    int[] bb = ConflictHaloMath.badgeBox(px, y, kw, kh);
+                    g.fill(bb[0], bb[1], bb[0] + bb[2], bb[1] + bb[3], Anim.alpha(0xFF3A1216, a * conflict * 0.80f));
+                    g.drawString(this.font, "!", bb[0] + (bb[2] - this.font.width("!")) / 2, bb[1], Anim.alpha(0xFFFFF4F2, a * conflict), false);
                 }
 
                 if (scale < 0.9999f || scale > 1.0001f || Math.abs(lift) > 0.01f) {
@@ -898,15 +851,17 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
 
     /** Mouse drawn to the right of the keyboard; style follows reliable runtime signals. */
     private void renderMouse(GuiGraphics g, int mouseX, int mouseY,
-                             int mx, int kbY, int rowH, int rowCount, Set<String> litKeys) {
+                             int baseMx, int offsetX, int kbY, int rowH, int rowCount, Set<String> litKeys) {
+        int mx = (int) AnimHitMath.toDrawnX(baseMx, offsetX);
         boolean fiveButton = SessionState.mouseButtons.hasSideButtons();
         if (fiveButton && KeyboardLayoutMath.sideButtonX(mx) < 4) return;
         int mw = KeyboardLayoutMath.MOUSE_BODY_W;
         int mh = KeyboardLayoutMath.MOUSE_BODY_H;
         int my = kbY + Math.max(0, (rowH * rowCount - mh) / 2);
         List<KeybindLayout.MousePart> parts = KeybindLayout.mouseParts(fiveButton);
+        int localMouseX = (int) Math.round(AnimHitMath.toLocalX(mouseX, offsetX));
         KeybindLayout.MousePart hoveredPart = KeybindLayout.mousePartAt(
-                parts, mx, my, mw, mh, mouseX, mouseY);
+                parts, baseMx, my, mw, mh, localMouseX, mouseY);
 
         if (fiveButton) renderIntegratedShell(g, mx, my, mw, mh);
         else {
@@ -920,7 +875,6 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
         boolean freePaused = SessionState.freeKeysOnly && !showFree;
         if (freePaused) freeKeysPaused = true;
         long now = Util.getMillis();
-        int pulseAlpha = 150 + Math.round(105f * Anim.pulse(now, 1400L));
 
         for (KeybindLayout.MousePart p : parts) {
             int[] bounds = KeybindLayout.mousePartBounds(p, mx, my, mw, mh);
@@ -974,14 +928,7 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
                     g.fill(px + 1, yy, px + pw - 1, yy + 1, stripe);
                 }
             }
-            if (conflict > 0.001f) {
-                g.renderOutline(px, py, pw, ph,
-                        Anim.alpha((pulseAlpha << 24) | 0xFF5555, mouseAlpha * conflict));
-                if (pw >= 8 && ph >= 8) {
-                    g.drawString(this.font, "!", px + 1, py,
-                            Anim.alpha(Ui.TEXT, mouseAlpha * conflict), false);
-                }
-            }
+            if (conflict > 0.001f) drawConflictHalo(g, px, py, pw, ph, now, p.saveKey(), mouseAlpha * conflict);
             if (!p.label().isEmpty()) {
                 int lw = this.font.width(p.label());
                 KeybindLayout.SideLabelBox box = KeybindLayout.sideLabelBox(
@@ -994,6 +941,12 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
                     g.drawString(this.font, p.label(), -lw / 2, -this.font.lineHeight / 2, lc, false);
                     g.pose().popMatrix();
                 }
+            }
+
+            if (conflict > 0.01f && pw >= 10 && ph >= 10) {
+                int[] bb = ConflictHaloMath.badgeBox(px, py, pw, ph);
+                g.fill(bb[0], bb[1], bb[0] + bb[2], bb[1] + bb[3], Anim.alpha(0xFF3A1216, mouseAlpha * conflict * 0.80f));
+                g.drawString(this.font, "!", bb[0] + (bb[2] - this.font.width("!")) / 2, bb[1], Anim.alpha(0xFFFFF4F2, mouseAlpha * conflict), false);
             }
 
             if (hovered) {
@@ -1153,6 +1106,7 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
 
         int left = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + Ui.S12;
         int right = (this.width - KeyboardLayoutMath.contentWidth(this.width)) / 2 + KeyboardLayoutMath.contentWidth(this.width) - Ui.S8;
+        Ui.innerBox(g, left - 6, legendY - 1, right - left + 12, Math.max(24, legendH + 2), legendAlpha);
         String cb = ModLanguage.get("gui.keybindoverview.colorblind") + ": "
                 + ModLanguage.get(KeybindColors.isColorblind()
                 ? "gui.keybindoverview.on" : "gui.keybindoverview.off");
@@ -1240,8 +1194,21 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
             x += totalW;
         }
         } finally { g.disableScissor(); }
+        if (legendScrollable) {
+            Ui.scrollbar(g, right + 2, legendViewTop, legendViewBottom,
+                    renderedLegendScroll, legendSmooth.maxScroll(),
+                    legendRows * rowStep, legendViewH, false, legendAlpha);
+        }
     }
 
 
     Screen kbo$parent() { return parent; }
+    /** 1.7.13 three-layer 3px four-side rainbow breathing ring, zero interior wash. */
+    static void drawConflictHalo(GuiGraphics g, int px, int py, int pw, int ph, long now, String saveKey, float strength) {
+        for (ConflictHaloMath.Strip s : ConflictHaloMath.renderStrips(px, py, pw, ph, now, saveKey, strength)) {
+            g.fill(s.x(), s.y(), s.right(), s.bottom(), s.argb());
+        }
+    }
+
+
 }

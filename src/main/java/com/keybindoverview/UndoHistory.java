@@ -24,5 +24,12 @@ public final class UndoHistory<T> {
     }
 
     public T pop() { return entries.isEmpty() ? null : entries.pop(); }
+    /** Puts a failed undo remainder back on top so nothing is silently lost. */
+    public void requeue(T entry) { if (entry != null) entries.addFirst(entry); }
     public void clear() { entries.clear(); }
+    public static String classifyOutcome(boolean hadAny, int restored, int failed) {
+        if (!hadAny) return "none";
+        if (failed == 0) return restored > 0 ? "ok" : "fail";
+        return restored > 0 ? "partial" : "fail";
+    }
 }

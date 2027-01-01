@@ -6,11 +6,15 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.nio.file.Path;
 import java.util.List;
 
 /** Offline import by a pasteable full path, with an explicit overwrite confirmation step. */
 public final class CatalogImportScreen extends Screen {
+    private static final Logger LOGGER = LoggerFactory.getLogger("KeybindOverview");
     private final CatalogScreen parent;
     private EditBox pathBox;
     private String error;
@@ -22,6 +26,7 @@ public final class CatalogImportScreen extends Screen {
     }
 
     private int buttonY = 112;
+    private int actionsBottom = 130;
 
     @Override
     protected void init() {
@@ -39,6 +44,7 @@ public final class CatalogImportScreen extends Screen {
         List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
                 ModLanguage.text("gui.keybindoverview." + k))).toList();
         ButtonFlow.Result flow = ButtonFlow.flow(widths, x, buttonY, w, Ui.S4, Ui.BTN_H);
+        actionsBottom = flow.bottom();
         for (int i = 0; i < keys.size(); i++) {
             String key = keys.get(i);
             Runnable action = switch (key) {
@@ -54,7 +60,7 @@ public final class CatalogImportScreen extends Screen {
     private String localizedImportError() {
         String code = CoexistenceCatalogStore.lastError();
         if ("exists".equals(code)) code = "conflict";
-        if (code == null || !java.util.Set.of("parse", "type", "version", "io", "missing", "conflict", "invalid", "schema", "not_found", "path").contains(code)) code = "parse";
+        if (code == null || !java.util.Set.of("parse", "type", "version", "io", "missing", "conflict", "invalid", "schema", "not_found", "path", "too_large", "too_deep", "is_directory").contains(code)) code = "parse";
         String detail = CoexistenceCatalogStore.lastErrorDetail();
         String fn = detail == null || detail.isBlank() ? "" : CatalogErrorText.fileNameOf(detail);
         String reasonKey = "gui.keybindoverview.coexistence_error." + code;
@@ -69,7 +75,7 @@ public final class CatalogImportScreen extends Screen {
         preImportViews = CoexistenceCatalogStore.views();
         final Path source;
         try { source = Path.of(pathBox.getValue().trim()); }
-        catch (Exception e) { System.err.println("[KeybindOverview] invalid import path (" + e.getClass().getSimpleName() + ")"); error = ModLanguage.get("gui.keybindoverview.coexistence_error.path"); return; }
+        catch (Exception e) { LogSanitizer.warn(LOGGER, "Invalid catalog import path", e); error = ModLanguage.get("gui.keybindoverview.coexistence_error.path"); return; }
         if (CoexistenceCatalogStore.importFile(source, false)) {
             success(source);
             return;
@@ -97,7 +103,7 @@ public final class CatalogImportScreen extends Screen {
             break;
         }
         parent.refreshAfterEdit();
-        org.slf4j.LoggerFactory.getLogger("keybindoverview").info("Imported catalog file: {}", source.getFileName()); parent.say(ModLanguage.get("gui.keybindoverview.catalog_imported", source.getFileName() != null ? source.getFileName().toString() : source.toString()), Ui.OK);
+        LOGGER.info("Imported catalog file: {}", source.getFileName()); parent.say(ModLanguage.get("gui.keybindoverview.catalog_imported", source.getFileName() != null ? source.getFileName().toString() : source.toString()), Ui.OK);
         minecraft.setScreen(parent);
     }
 
@@ -109,7 +115,7 @@ public final class CatalogImportScreen extends Screen {
         super.renderBackground(g, mouseX, mouseY, delta);
         int x = Math.max(0, Ui.narrowX(width) - Ui.S12);
         int w = Math.min(width - x, Ui.narrowW(width) + 2 * Ui.S12);
-        Ui.panel(g, x, Ui.S12, w, Math.max(120, Math.min(height - 2 * Ui.S12, buttonY + 68)), 1f);
+        Ui.panel(g, x, Ui.S12, w, Math.max(120, Math.min(height - 2 * Ui.S12, actionsBottom + 48)), 1f);
     }
 
     @Override
@@ -127,9 +133,15 @@ public final class CatalogImportScreen extends Screen {
             hy += font.lineHeight + 2;
         }
         if (error != null) {
-            List<FormattedCharSequence> lines = font.split(Component.literal(error), w);
-            int y = Math.min(height - 30, buttonY + Ui.BTN_H + 10);
-            for (int i = 0; i < Math.min(3, lines.size()); i++) g.drawString(font, lines.get(i), x, y + i * 11, Ui.FAIL, false);
+            List<FormattedCharSequence> lines = font.split(Component.literal(error), Math.max(60, w - Ui.S12));
+            int y = Math.min(height - 24, actionsBottom + Ui.S8);
+            int maxLines = Math.max(1, Math.min(3, (height - y - Ui.S8) / (font.lineHeight + 2)));
+            int boxH = maxLines * (font.lineHeight + 2) + 6;
+            g.fill(x, y, x + w, y + boxH, 0xCC2A161A);
+            g.renderOutline(x, y, w, boxH, 0x88FF7777);
+            for (int i = 0; i < maxLines && i < lines.size(); i++) {
+                g.drawString(font, lines.get(i), x + 6, y + 3 + i * (font.lineHeight + 2), Ui.FAIL, false);
+            }
         }
     }
 }

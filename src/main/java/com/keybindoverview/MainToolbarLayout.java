@@ -80,4 +80,43 @@ public final class MainToolbarLayout {
         }
         return out;
     }
+
+    /** Hit index of an open menu row under the point (-1 in gaps or outside rows). */
+    public static int itemIndexAt(List<Rect> rects, double mx, double my) {
+        if (rects == null) return -1;
+        for (int i = 0; i < rects.size(); i++) {
+            Rect r = rects.get(i);
+            if (mx >= r.x() && mx < r.right() && my >= r.y() && my < r.bottom()) return i;
+        }
+        return -1;
+    }
+
+    /** Tooltip rectangle to the right (fallback below/above) of the hovered row, clamped in screen. */
+    public static Rect itemTooltipRect(int screenW, int screenH, int tipW, int tipH, Rect row) {
+        int w = Math.max(1, Math.min(tipW, Math.max(1, screenW - 8)));
+        int h = Math.max(1, Math.min(tipH, Math.max(1, screenH - 8)));
+        if (row == null) return new Rect(Math.max(4, (screenW - w) / 2), Math.max(4, (screenH - h) / 2), w, h);
+        // Place tooltip to the right and slightly below the hovered item so it never covers it.
+        int rx = row.right() + 8;
+        if (rx + w <= screenW - 4) {
+            int ry = Math.max(4, Math.min(row.y(), screenH - h - 4));
+            Rect r = new Rect(rx, ry, w, h);
+            if (!r.overlaps(row)) return r;
+        }
+        int by = row.bottom() + 4;
+        if (by + h <= screenH - 4) {
+            int bx = Math.max(4, Math.min(row.x(), Math.max(4, screenW - w - 4)));
+            Rect r = new Rect(bx, by, w, h);
+            if (!r.overlaps(row)) return r;
+        }
+        int ax = Math.max(4, Math.min(row.x(), Math.max(4, screenW - w - 4)));
+        int ay = row.y() - h - 4;
+        if (ay >= 4) {
+            Rect r = new Rect(ax, ay, w, h);
+            if (!r.overlaps(row)) return r;
+        }
+        int fx = Math.max(4, Math.min(Math.max(4, screenW - w - 4), row.right() + 2));
+        int fy = Math.max(4, Math.min(row.y() - h - 1, Math.max(4, screenH - h - 4)));
+        return new Rect(fx, fy, w, h);
+    }
 }

@@ -42,11 +42,14 @@ public final class CatalogEditScreen extends Screen {
     protected void init() {
         int x = Ui.narrowX(width);
         int w = Ui.narrowW(width);
-        idBox = field(x, 34, w, draft.id(), "catalog_field_id");
+        boolean compact = height < 260;
+        int fieldStep = compact ? 24 : 30;
+        int f0 = compact ? 26 : 34;
+        idBox = field(x, f0, w, draft.id(), "catalog_field_id");
         idBox.setEditable(isNew);
-        nameBox = field(x, 64, w, draft.name(), "catalog_field_name");
-        authorBox = field(x, 94, w, draft.author(), "catalog_field_author");
-        descriptionBox = field(x, 124, w, draft.description(), "catalog_field_description");
+        nameBox = field(x, f0 + fieldStep, w, draft.name(), "catalog_field_name");
+        authorBox = field(x, f0 + fieldStep * 2, w, draft.author(), "catalog_field_author");
+        descriptionBox = field(x, f0 + fieldStep * 3, w, draft.description(), "catalog_field_description");
 
         List<String> keys = List.of("catalog_enable", "catalog_group_add", "catalog_group_edit",
                 "catalog_group_delete", "save", "cancel");
@@ -54,7 +57,12 @@ public final class CatalogEditScreen extends Screen {
         for (String key : keys) labels.add(ModLanguage.text("gui.keybindoverview." + key));
         List<Integer> widths = labels.stream().map(c -> Ui.measuredWidth(font, c)).toList();
         ButtonFlow.Result measure = ButtonFlow.flow(widths, 0, 0, w, Ui.S4, Ui.BTN_H);
-        int actionY = Math.max(166, height - measure.bottom() - Ui.S8);
+        int fieldsBottom = f0 + fieldStep * 3 + Ui.BTN_H;
+        listTop = fieldsBottom + (compact ? 14 : 18);
+        int actionY = Math.max(listTop + ROW_H + Ui.S8, height - measure.bottom() - Ui.S8);
+        if (actionY + measure.bottom() > height - Ui.S4) {
+            actionY = Math.max(fieldsBottom + Ui.S8, height - measure.bottom() - Ui.S4);
+        }
         ButtonFlow.Result actions = ButtonFlow.flow(widths, x, actionY, w, Ui.S4, Ui.BTN_H);
         for (int i = 0; i < keys.size(); i++) {
             String key = keys.get(i);
@@ -74,8 +82,7 @@ public final class CatalogEditScreen extends Screen {
             }
             addRenderableWidget(button);
         }
-        listTop = 160;
-        listBottom = Math.max(listTop + ROW_H, actionY - Ui.S12);
+        listBottom = Math.max(listTop + 12, actionY - Ui.S8);
     }
 
     private EditBox field(int x, int y, int w, String value, String key) {
@@ -99,7 +106,6 @@ public final class CatalogEditScreen extends Screen {
     private void toggleEnabled() {
         updateDraft();
         draft = draft.enabled(!draft.enabled());
-        updateEnableButtonLabel(enableButton);
         clearWidgets();
         init();
     }
@@ -248,12 +254,13 @@ public final class CatalogEditScreen extends Screen {
         int w = Ui.narrowW(width);
         g.drawCenteredString(font, title, width / 2, Ui.S8, Ui.TEXT);
         Ui.accentRule(g, width / 2, Ui.S8 + font.lineHeight + 2, Ui.ACCENT);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_id"), x, 24, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_name"), x, 54, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_author"), x, 84, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_description"), x, 114, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_list"), x, 148, Ui.TEXT_DIM, false);
-        Ui.innerBox(g, x, listTop, w, Math.max(ROW_H, listBottom - listTop), 1f);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_id"), x, idBox.getY() - 10, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_name"), x, nameBox.getY() - 10, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_author"), x, authorBox.getY() - 10, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_description"), x, descriptionBox.getY() - 10, Ui.TEXT_DIM, false);
+        Ui.divider(g, x, listTop - 13, w, 1f);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_list"), x, listTop - 10, Ui.TEXT_DIM, false);
+        Ui.innerBox(g, x, listTop, w, Math.max(12, listBottom - listTop), 1f);
         rows.clear();
         int vpTop = listTop + 1;
         int vpBottom = listBottom;
@@ -285,6 +292,12 @@ public final class CatalogEditScreen extends Screen {
                     "gui.keybindoverview.tooltip.catalog_group_row", mouseX, mouseY);
         }
         } finally { g.disableScissor(); }
+        Ui.scrollbar(g, x + w - 4, vpTop + 1, vpBottom - 1, s, listScroll.maxScroll(),
+                draft.groups().size() * ROW_H, vpH, false, 1f);
+        if (draft.groups().isEmpty()) {
+            String empty = KeybindOverviewScreen.clip(font, ModLanguage.get("gui.keybindoverview.wizard_no_groups"), Math.max(40, w - Ui.S16));
+            g.drawCenteredString(font, empty, x + w / 2, vpTop + Math.max(2, (vpH - font.lineHeight) / 2), Ui.TEXT_FAINT);
+        }
         if (error != null) {
             int toastMaxW = Math.min(w, width - Ui.S16);
             Ui.pill(g, font, width / 2, Math.max(24, Math.min(listBottom - 16, Ui.toastY(height, font.lineHeight))),
