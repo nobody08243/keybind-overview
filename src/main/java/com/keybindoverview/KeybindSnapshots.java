@@ -97,24 +97,7 @@ public final class KeybindSnapshots {
             JsonArray binds = new JsonArray();
             if (isExternalReadOnlyGroup(g.groupKey(), g.entries())) continue;
             for (KeybindGroups.BindEntry e : g.entries()) {
-                JsonObject bo = new JsonObject();
-                bo.addProperty("id", e.id());
-                bo.addProperty("name", e.display());
-                bo.addProperty("rawName", e.rawName());
-                bo.addProperty("keys", e.unbound() ? "" : e.keyText());
-                bo.addProperty("primary", e.unbound() ? "" : e.saveKey());
-                bo.addProperty("unbound", e.unbound());
-                if (!e.extraKeys().isEmpty()) {
-                    JsonArray ex = new JsonArray();
-                    e.extraKeys().forEach(ex::add);
-                    bo.add("combo", ex);
-                }
-                if (e.isDefault() != null) bo.addProperty("default", e.isDefault());
-                bo.addProperty("conflict", e.conflict().name());
-                if (e.liveHotkey() != null) {
-                    bo.addProperty("raw", MalilibCompat.getHotkeyStringValue(e.liveHotkey()));
-                }
-                binds.add(bo);
+                binds.add(exportBindJson(e));
             }
             if (binds.isEmpty()) continue;
             go.add("binds", binds);
@@ -122,6 +105,42 @@ public final class KeybindSnapshots {
         }
         root.add("groups", arr);
         return root;
+    }
+
+    /** Single exported binding JSON: keeps "id" unchanged and also writes "ruleId" for rule matching. */
+    public static JsonObject exportBindJson(KeybindGroups.BindEntry e) {
+        JsonObject bo = new JsonObject();
+        bo.addProperty("id", e.id());
+        bo.addProperty("ruleId", e.ruleId());
+        bo.addProperty("name", e.display());
+        bo.addProperty("rawName", e.rawName());
+        bo.addProperty("keys", e.unbound() ? "" : e.keyText());
+        bo.addProperty("primary", e.unbound() ? "" : e.saveKey());
+        bo.addProperty("unbound", e.unbound());
+        if (!e.extraKeys().isEmpty()) {
+            JsonArray ex = new JsonArray();
+            e.extraKeys().forEach(ex::add);
+            bo.add("combo", ex);
+        }
+        if (e.isDefault() != null) bo.addProperty("default", e.isDefault());
+        bo.addProperty("conflict", e.conflict().name());
+        if (e.liveHotkey() != null) {
+            bo.addProperty("raw", MalilibCompat.getHotkeyStringValue(e.liveHotkey()));
+        }
+        return bo;
+    }
+
+    /** Counts groups and binding entries skipped from export because they are external read-only groups. */
+    public static int[] exportSkippedCounts(List<KeybindGroups.Group> groups) {
+        int skippedGroups = 0, skippedEntries = 0;
+        if (groups == null) return new int[]{0, 0};
+        for (KeybindGroups.Group g : groups) {
+            if (g != null && isExternalReadOnlyGroup(g.groupKey(), g.entries())) {
+                skippedGroups++;
+                skippedEntries += g.entries() == null ? 0 : g.entries().size();
+            }
+        }
+        return new int[]{skippedGroups, skippedEntries};
     }
 
     private static void write(Path file, JsonObject root) throws IOException {

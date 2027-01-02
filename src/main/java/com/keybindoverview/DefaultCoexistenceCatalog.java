@@ -1,7 +1,10 @@
 package com.keybindoverview;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 /** Built-in default coexistence catalog content (29 low-risk coexistence pairs). */
 public final class DefaultCoexistenceCatalog {
@@ -62,13 +65,108 @@ public final class DefaultCoexistenceCatalog {
         return CoexistenceCatalogs.write(catalog());
     }
 
+    private static final Map<String, String[]> GROUP_NAME_I18N = new LinkedHashMap<>();
+    static {
+        // Order matches groups(); each entry is {zh_tw, en_us} (zh_cn comes from groups()).
+        String[][] t = {
+            {"F3調試屏與修飾鍵", "F3 Debug Screen & Modifiers"},
+            {"F3+T與聊天", "F3+T & Chat"},
+            {"F3+L與進度", "F3+L & Advancements"},
+            {"F3+P與社交", "F3+P & Social Interactions"},
+            {"F3+G與快捷操作", "F3+G & Quick Actions"},
+            {"F3+C複製與崩潰", "F3+C Copy & Crash"},
+            {"F3+F4與旁觀著色器", "F3+F4 & Spectator Shader"},
+            {"創造保存工具欄與旁觀高亮", "Creative Save Toolbar & Spectator Outlines"},
+            {"創造載入工具欄與旁觀高亮", "Creative Load Toolbar & Spectator Outlines"},
+            {"創造保存工具欄與旁觀著色器", "Creative Save Toolbar & Spectator Shader"},
+            {"創造載入工具欄與旁觀著色器", "Creative Load Toolbar & Spectator Shader"},
+            {"ItemScroller W上移整組與前進", "ItemScroller W Move Up Stacks & Forward"},
+            {"ItemScroller W上移匹配與前進", "ItemScroller W Move Up Matching & Forward"},
+            {"ItemScroller W上移留一與前進", "ItemScroller W Move Up Leave One & Forward"},
+            {"ItemScroller W上移單個與前進", "ItemScroller W Move Up Single & Forward"},
+            {"ItemScroller S下移整組與後退", "ItemScroller S Move Down Stacks & Back"},
+            {"ItemScroller S下移匹配與後退", "ItemScroller S Move Down Matching & Back"},
+            {"ItemScroller S下移留一與後退", "ItemScroller S Move Down Leave One & Back"},
+            {"ItemScroller S下移單個與後退", "ItemScroller S Move Down Single & Back"},
+            {"配方介面與左移", "Recipe View & Move Left"},
+            {"整理背包與前進", "Sort Inventory & Move Forward"},
+            {"槽位調試與F3+I", "Slot Debug & F3+I"},
+            {"正常合成與F3+C", "Craft Everything & F3+C"},
+            {"噴射合成與F3+C", "Mass Craft & F3+C"},
+            {"噴射開關與噴射觸發", "Mass Craft Toggle & Mass Craft"},
+            {"IPN整理與Tweakermore自動清空", "IPN Sort & TweakerMore Auto Clean"},
+            {"IPN移動全部與上一檔案", "IPN Move All & Previous Profile"},
+            {"IPN按列整理與下一檔案", "IPN Sort Columns & Next Profile"},
+            {"Tweakermore複製數據與IPN應用檔案", "Tweakermore Copy Data & IPN Apply Profile"}
+        };
+        List<CoexistenceCatalogs.Group> base = groups();
+        for (int i = 0; i < base.size() && i < t.length; i++) {
+            GROUP_NAME_I18N.put(base.get(i).id(), t[i]);
+        }
+    }
+
+    public static String defaultGroupLangKey(String groupId) {
+        return groupId != null && GROUP_NAME_I18N.containsKey(groupId)
+                ? "gui.keybindoverview.default_group." + groupId : null;
+    }
+
+    /** True only when name equals the built-in initial name in any of the three bundled languages. */
+    public static boolean isDefaultName(String groupId, String name) {
+        if (groupId == null || name == null || !GROUP_NAME_I18N.containsKey(groupId)) return false;
+        String[] tr = GROUP_NAME_I18N.get(groupId);
+        if (name.equals(tr[0]) || name.equals(tr[1])) return true;
+        for (CoexistenceCatalogs.Group g : groups()) {
+            if (g.id().equals(groupId) && name.equals(g.name())) return true;
+        }
+        String key = defaultGroupLangKey(groupId);
+        try {
+            String loc = ModLanguage.get(key);
+            if (loc != null && !loc.isBlank() && !loc.equals(key) && name.equals(loc)) return true;
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    /** Display-only localization: custom player names pass through unchanged; nothing is written to disk. */
+    public static String displayName(String groupId, String currentName) {
+        String locale = "zh_cn";
+        try { locale = ModLanguage.currentId(); } catch (Throwable ignored) { }
+        return displayName(groupId, currentName, locale, key -> {
+            try { return ModLanguage.get(key); } catch (Throwable t) { return null; }
+        });
+    }
+
+    public static String displayName(String groupId, String currentName, String locale, Function<String, String> translator) {
+        if (!isDefaultName(groupId, currentName)) return currentName;
+        String key = defaultGroupLangKey(groupId);
+        if (translator != null) {
+            try {
+                String v = translator.apply(key);
+                if (v != null && !v.isBlank() && !v.equals(key)) return v;
+            } catch (Throwable ignored) { }
+        }
+        String[] tr = GROUP_NAME_I18N.get(groupId);
+        String loc = locale == null ? "zh_cn" : locale.toLowerCase(java.util.Locale.ROOT);
+        if (loc.startsWith("en")) return tr[1];
+        if (loc.startsWith("zh_tw") || loc.startsWith("zh_hk")) return tr[0];
+        for (CoexistenceCatalogs.Group g : groups()) {
+            if (g.id().equals(groupId)) return g.name();
+        }
+        return currentName;
+    }
+
+    /** True when two names for the same built-in group are both bundled default names (or identical). */
+    public static boolean sameDefaultGroupName(String groupId, String a, String b) {
+        if (java.util.Objects.equals(a, b)) return true;
+        return isDefaultName(groupId, a) && isDefaultName(groupId, b);
+    }
+
     /** Content equality for reset idempotency (ignores translated catalog metadata). */
     public static boolean sameGroups(List<CoexistenceCatalogs.Group> a) {
         List<CoexistenceCatalogs.Group> b = groups();
         if (a == null || a.size() != b.size()) return false;
         for (int i = 0; i < b.size(); i++) {
             CoexistenceCatalogs.Group x = a.get(i), y = b.get(i);
-            if (!x.id().equals(y.id()) || !x.name().equals(y.name()) || !x.functions().equals(y.functions())) return false;
+            if (!x.id().equals(y.id()) || !sameDefaultGroupName(x.id(), x.name(), y.name()) || !x.functions().equals(y.functions())) return false;
         }
         return true;
     }

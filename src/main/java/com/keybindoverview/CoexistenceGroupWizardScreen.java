@@ -69,8 +69,10 @@ public class CoexistenceGroupWizardScreen extends Screen {
         bannerOffsetPx = 0;
         boolean emptyUsable = step == 1 && !hasUsableCatalog(CoexistenceCatalogStore.views());
         boolean brokenDefault = step == 1 && CoexistenceCatalogStore.isDefaultBrokenOnDisk();
+        brokenCustomFile = step == 1 ? CoexistenceCatalogs.firstBrokenCustomFile(CoexistenceCatalogStore.views()) : null;
         if (emptyUsable) bannerOffsetPx += Ui.BTN_H + 6;
         if (brokenDefault) bannerOffsetPx += Ui.BTN_H + 6;
+        if (brokenCustomFile != null) bannerOffsetPx += Ui.BTN_H + 6;
         footerRects.clear();
         if (savedMessage != null) {
             sayToast(savedMessage, Ui.WARN);
@@ -137,13 +139,23 @@ public class CoexistenceGroupWizardScreen extends Screen {
                 addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.wizard_new_catalog"), bw),
                         "gui.keybindoverview.tooltip.catalog_new", lp.contentX(), by, bw, Ui.BTN_H, b -> newCatalog()));
                 addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.catalog_restore_default"), bw),
-                        "gui.keybindoverview.tooltip.catalog_save", lp.contentX() + bw + 8, by, bw, Ui.BTN_H, b -> restoreDefaultInWizard()));
+                        "gui.keybindoverview.tooltip.wizard_restore_default", lp.contentX() + bw + 8, by, bw, Ui.BTN_H, b -> restoreDefaultInWizard()));
                 by += Ui.BTN_H + 6;
             }
             if (CoexistenceCatalogStore.isDefaultBrokenOnDisk()) {
                 int rw = Math.min(lp.contentW(), 240);
                 addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.default_catalog_repair"), rw),
                         "gui.keybindoverview.catalog_error_select_hint", lp.contentX(), by, rw, Ui.BTN_H, b -> repairDefaultInWizard()));
+                by += Ui.BTN_H + 6;
+            }
+            if (brokenCustomFile != null) {
+                String fname = brokenCustomFile.getFileName().toString();
+                int cw = Math.min(lp.contentW(), 260);
+                String clabel = "x";
+                addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, net.minecraft.network.chat.Component.literal(ModLanguage.get("gui.keybindoverview.catalog_broken_custom_remove") + ": " + fname), cw),
+                        "gui.keybindoverview.tooltip.catalog_broken_custom_remove", lp.contentX(), by, cw, Ui.BTN_H, b -> archiveBrokenCustomInWizard()));
+                if (System.currentTimeMillis() >= 0L) { if (toastUntil <= Util.getMillis()) sayToast(ModLanguage.get("gui.keybindoverview.catalog_broken_custom_warn", fname), Ui.WARN); }
+                by += Ui.BTN_H + 6;
             }
         } else {
             ButtonFlow.Rect b0 = footer.get(0), b1 = footer.get(1), b2 = footer.get(2);
@@ -295,10 +307,43 @@ public class CoexistenceGroupWizardScreen extends Screen {
         return false;
     }
 
+    private java.nio.file.Path brokenCustomFile;
+    private long restoreDefaultArmedAtMs = 0L;
+    private static final long RESTORE_CONFIRM_MS = 3000L;
+
+    private void archiveBrokenCustomInWizard() {
+        java.nio.file.Path f = CoexistenceCatalogs.firstBrokenCustomFile(CoexistenceCatalogStore.views());
+        if (f == null) { rebuildWidgets(); return; }
+        java.nio.file.Path moved = CoexistenceCatalogStore.archiveBrokenCatalogFile(f);
+        if (moved != null) {
+            KeybindOverviewScreen.recordFileMoveUndo(List.of(new KeybindOverviewScreen.FileMoveUndo(moved, f)));
+            CoexistenceCatalogStore.reload();
+            afterLocalEdit();
+            sayToast(ModLanguage.get("gui.keybindoverview.catalog_broken_custom_removed", String.valueOf(f.getFileName())), Ui.OK);
+        } else {
+            sayToast(ModLanguage.get("gui.keybindoverview.default_catalog_restore_failed", CoexistenceCatalogStore.lastError() == null ? "io" : CoexistenceCatalogStore.lastError()), Ui.FAIL);
+        }
+        rebuildWidgets();
+    }
+
     private void restoreDefaultInWizard() {
+        long now = System.currentTimeMillis();
+        if (restoreDefaultArmedAtMs == 0L || now - restoreDefaultArmedAtMs > RESTORE_CONFIRM_MS) {
+            restoreDefaultArmedAtMs = now;
+            sayToast(ModLanguage.get("gui.keybindoverview.reset_default_confirm"), Ui.WARN);
+            rebuildWidgets();
+            return;
+        }
+        restoreDefaultArmedAtMs = 0L;
+        CoexistenceCatalogs.View curView = CoexistenceCatalogStore.find(CoexistenceCatalogStore.QUICK_CATALOG_ID);
+        CoexistenceCatalogs.Catalog before = curView != null && curView.catalog() != null ? curView.catalog() : DefaultCoexistenceCatalog.catalog();
+        boolean beforePersonal = curView != null && curView.file() != null;
         CoexistenceCatalogStore.DefaultRestoreResult r = CoexistenceCatalogStore.restoreDefaultCatalog();
-        if (!r.ok()) sayToast(ModLanguage.get("gui.keybindoverview.default_catalog_restore_failed", r.reason() == null ? "io" : r.reason()), Ui.FAIL);
-        else {
+        if (!r.ok()) {
+            sayToast(ModLanguage.get("gui.keybindoverview.default_catalog_restore_failed", r.reason() == null ? "io" : r.reason()), Ui.FAIL);
+        } else {
+            CoexistenceCatalogStore.clearDefaultSuppression();
+            if (!r.alreadyDefault()) KeybindOverviewScreen.recordCatalogUndo(CoexistenceCatalogStore.QUICK_CATALOG_ID, before, beforePersonal);
             if (r.alreadyDefault()) sayToast(ModLanguage.get("gui.keybindoverview.default_catalog_already_ok"), Ui.OK);
             else sayToast(ModLanguage.get("gui.keybindoverview.default_catalog_restored"), Ui.OK);
             catalogId = CoexistenceCatalogStore.QUICK_CATALOG_ID;
@@ -584,7 +629,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
             boolean hover = insideVp && cols.main().contains(mouseX, mouseY);
             g.fill(cols.main().x(), ry, cols.main().right(), ry + CoexistenceWizardLayout.ROW_HEIGHT, hover ? 0xFF252B39 : 0xFF202430);
             g.renderOutline(cols.main().x(), ry, cols.main().width(), CoexistenceWizardLayout.ROW_HEIGHT, hover ? 0xFF4C5772 : 0xFF343B4D);
-            String name = CoexistenceGroupEdits.distinctGroupName(groups, grp);
+            String name = DefaultCoexistenceCatalog.displayName(grp.id(), CoexistenceGroupEdits.distinctGroupName(groups, grp));
             String raw = CoexistenceWizardLayout.groupRowLabel(tpl, name, grp.functions().size());
             String label = KeybindOverviewScreen.clip(font, raw, Math.max(16, cols.main().width() - 12));
             g.drawString(font, label, cols.main().x() + 6,

@@ -107,11 +107,7 @@ public class KeybindOverviewScreen extends Screen {
     private record CatalogUndo(String id, CoexistenceCatalogs.Catalog before, boolean beforePersonal) {
         boolean restore() {
             if (CoexistenceDeletion.isDefaultCatalogId(id)) {
-                if (before == null) return CoexistenceCatalogStore.restoreDefaultCatalog().ok();
-                CoexistenceCatalogStore.clearDefaultSuppression();
-                CoexistenceCatalogs.View cur = CoexistenceCatalogStore.find(id);
-                if (cur != null && cur.file() == null && !beforePersonal) return true;
-                return CoexistenceCatalogStore.saveExisting(before);
+                return CoexistenceCatalogStore.restoreDefaultUndoSnapshot(before, beforePersonal);
             }
             if (before == null) return CoexistenceCatalogStore.archive(id);
             CoexistenceCatalogStore.clearDefaultSuppression();
@@ -2119,12 +2115,24 @@ public class KeybindOverviewScreen extends Screen {
     Screen kbo$parent() { return parent; }
 
     private void closeToolbarMenus() {
+        setToolbarButtonTooltipsSuppressed(false);
         openToolbarMenu = null;
         menuItemRects.clear();
         menuItemKeys.clear();
         menuItemActions.clear();
         menuItemTipKeys.clear();
         menuTipHover.clear();
+    }
+
+    private boolean toolbarTipsSuppressed = false;
+    private void setToolbarButtonTooltipsSuppressed(boolean suppress) {
+        if (toolbarTipsSuppressed == suppress) return;
+        toolbarTipsSuppressed = suppress;
+        net.minecraft.client.gui.components.Button[] btns = {ioMenuButton, groupsMenuButton, hintButton};
+        String[] keys = {"gui.keybindoverview.tooltip.menu_import", "gui.keybindoverview.tooltip.menu_groups", "gui.keybindoverview.tooltip.hints_button"};
+        for (int i = 0; i < btns.length; i++) {
+            if (btns[i] != null) btns[i].setTooltip(suppress ? null : net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text(keys[i])));
+        }
     }
 
     private void toggleToolbarMenu(String which) {
@@ -2142,8 +2150,10 @@ public class KeybindOverviewScreen extends Screen {
         }
         int maxW = 120;
         for (String[] mk : menuItemKeys) maxW = Math.max(maxW, Ui.measuredWidth(font, ModLanguage.text(mk[0])) + 16);
-        menuItemRects.addAll(MainToolbarLayout.popupItems(anchor, menuItemActions.size(), Ui.BTN_H, maxW, 2, width, height));
+        int panelRight = Math.min(width - 2, Math.max(anchor.right(), Math.max(ioMenuButton != null ? ioMenuButton.getX() + ioMenuButton.getWidth() : anchor.right(), groupsMenuButton != null ? groupsMenuButton.getX() + groupsMenuButton.getWidth() : anchor.right())));
+            menuItemRects.addAll(MainToolbarLayout.popupItems(anchor, menuItemActions.size(), Ui.BTN_H, maxW, 2, width, height, panelRight));
         openToolbarMenu = which;
+        setToolbarButtonTooltipsSuppressed(true);
     }
     private void addToolbarMenuItem(String labelKey, Runnable action) {
         menuItemKeys.add(new String[]{labelKey});
@@ -2204,7 +2214,10 @@ public class KeybindOverviewScreen extends Screen {
         int tipW = Math.min(width - 8, textW + 14);
         int lineStep = this.font.lineHeight + 2;
         int tipH = Math.min(height - 8, lines.size() * lineStep + 10);
-        MainToolbarLayout.Rect r = MainToolbarLayout.itemTooltipRect(width, height, tipW, tipH, row);
+        MainToolbarLayout.Rect menuBox = menuItemRects.isEmpty() ? null : new MainToolbarLayout.Rect(
+                menuItemRects.get(0).x(), menuItemRects.get(0).y(),
+                menuItemRects.get(0).width(), menuItemRects.get(menuItemRects.size() - 1).bottom() - menuItemRects.get(0).y());
+        MainToolbarLayout.Rect r = MainToolbarLayout.itemTooltipRect(width, height, tipW, tipH, row, menuBox);
         g.fill(r.x() + 1, r.y() + 2, r.right() + 2, r.bottom() + 2, 0x52000000);
         g.fill(r.x(), r.y(), r.right(), r.bottom(), 0xF5121620);
         g.renderOutline(r.x(), r.y(), r.width(), r.height(), Ui.PANEL_EDGE);

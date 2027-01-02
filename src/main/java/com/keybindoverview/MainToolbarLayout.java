@@ -68,10 +68,16 @@ public final class MainToolbarLayout {
 
     /** Dropdown item rectangles directly under a toolbar anchor; clamped inside screen and non-overlapping. */
     public static List<Rect> popupItems(Rect anchor, int count, int itemH, int minW, int gap, int screenW, int screenH) {
+        return popupItems(anchor, count, itemH, minW, gap, screenW, screenH, screenW - 2);
+    }
+
+    /** Dropdown items clamped to both the panel right edge and the screen width. */
+    public static List<Rect> popupItems(Rect anchor, int count, int itemH, int minW, int gap, int screenW, int screenH, int panelRight) {
         List<Rect> out = new java.util.ArrayList<>();
         if (anchor == null || count <= 0) return out;
-        int w = Math.max(40, Math.min(minW, screenW - 4));
-        int x = Math.max(2, Math.min(anchor.x(), screenW - w - 2));
+        int maxRight = Math.min(screenW - 2, Math.max(2, panelRight));
+        int w = Math.min(Math.max(1, minW), Math.max(1, maxRight - 2));
+        int x = Math.max(2, Math.min(anchor.x(), maxRight - w));
         int y = anchor.bottom() + 2;
         for (int i = 0; i < count; i++) {
             if (y + itemH > screenH - 2) y = Math.max(2, screenH - 2 - (count - i) * (itemH + gap));
@@ -93,30 +99,61 @@ public final class MainToolbarLayout {
 
     /** Tooltip rectangle to the right (fallback below/above) of the hovered row, clamped in screen. */
     public static Rect itemTooltipRect(int screenW, int screenH, int tipW, int tipH, Rect row) {
+        return itemTooltipRect(screenW, screenH, tipW, tipH, row, null);
+    }
+
+    /** Tooltip rectangle that avoids the entire dropdown menu rectangle as well as the hovered item. */
+    public static Rect itemTooltipRect(int screenW, int screenH, int tipW, int tipH, Rect row, Rect menuRect) {
         int w = Math.max(1, Math.min(tipW, Math.max(1, screenW - 8)));
         int h = Math.max(1, Math.min(tipH, Math.max(1, screenH - 8)));
-        if (row == null) return new Rect(Math.max(4, (screenW - w) / 2), Math.max(4, (screenH - h) / 2), w, h);
+        if (row == null) {
+            int x = Math.max(4, (screenW - w) / 2), y = Math.max(4, (screenH - h) / 2);
+            return placeAvoiding(new Rect(x, y, w, h), row, menuRect, screenW, screenH, w, h);
+        }
         // Place tooltip to the right and slightly below the hovered item so it never covers it.
         int rx = row.right() + 8;
         if (rx + w <= screenW - 4) {
             int ry = Math.max(4, Math.min(row.y(), screenH - h - 4));
             Rect r = new Rect(rx, ry, w, h);
-            if (!r.overlaps(row)) return r;
+            if (!r.overlaps(row) && !overlaps(r, menuRect)) return r;
         }
         int by = row.bottom() + 4;
         if (by + h <= screenH - 4) {
             int bx = Math.max(4, Math.min(row.x(), Math.max(4, screenW - w - 4)));
             Rect r = new Rect(bx, by, w, h);
-            if (!r.overlaps(row)) return r;
+            if (!r.overlaps(row) && !overlaps(r, menuRect)) return r;
         }
-        int ax = Math.max(4, Math.min(row.x(), Math.max(4, screenW - w - 4)));
+        int ax = Math.max(4, Math.min(row.x() - 4, Math.max(4, screenW - w - 4)));
         int ay = row.y() - h - 4;
         if (ay >= 4) {
             Rect r = new Rect(ax, ay, w, h);
-            if (!r.overlaps(row)) return r;
+            if (!r.overlaps(row) && !overlaps(r, menuRect)) return r;
         }
-        int fx = Math.max(4, Math.min(Math.max(4, screenW - w - 4), row.right() + 2));
-        int fy = Math.max(4, Math.min(row.y() - h - 1, Math.max(4, screenH - h - 4)));
-        return new Rect(fx, fy, w, h);
+        return placeAvoiding(new Rect(Math.max(4, Math.min(rx, screenW - w - 4)), Math.max(4, Math.min(by, screenH - h - 4)), w, h),
+                row, menuRect, screenW, screenH, w, h);
+    }
+
+    private static boolean overlaps(Rect a, Rect b) { return b != null && a.overlaps(b); }
+
+    /** Fallback that searches the whole screen for a spot overlapping neither the row nor the dropdown menu. */
+    private static Rect placeAvoiding(Rect seed, Rect row, Rect menuRect, int screenW, int screenH, int w, int h) {
+        int maxX = Math.max(4, screenW - w - 4);
+        int maxY = Math.max(4, screenH - h - 4);
+        int[] xs = {4, Math.max(4, screenW - w - 4), Math.min(maxX, row != null ? Math.max(4, row.x() - w - 4) : 4),
+                Math.max(4, Math.min(maxX, seed.x()))};
+        int[] ys = {4, Math.max(4, screenH - h - 4), Math.max(4, Math.min(maxY, seed.y()))};
+        for (int i = 0; i < ys.length; i++) {
+            for (int j = 0; j < xs.length; j++) {
+                Rect cand = new Rect(xs[j], ys[i], w, h);
+                if (!cand.overlaps(row) && !overlaps(cand, menuRect)) return cand;
+            }
+        }
+        for (int y = 4; y <= maxY; y += Math.max(4, h / 4)) {
+            for (int x = 4; x <= maxX; x += Math.max(8, w / 6)) {
+                Rect cand = new Rect(x, y, w, h);
+                if (!cand.overlaps(row) && !overlaps(cand, menuRect)) return cand;
+            }
+        }
+        return seed;
     }
 }

@@ -532,7 +532,8 @@ public final class CatalogScreen extends Screen {
                     + " · " + ModLanguage.get("gui.keybindoverview.catalog_groups", catalog.groups().size()), textMaxW),
                     rect.x() + 6, y + 13, catalog.enabled() ? Ui.OK : Ui.TEXT_DIM, false);
             CoexistenceGroupWizardScreen.drawDeleteButton(g, font, delRect, !prot, delHover);
-            if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
+            if (delHover) Ui.hoverTooltip(g, font, prot ? "gui.keybindoverview.tooltip.default_catalog_protected" : "gui.keybindoverview.tooltip.catalog_row_delete", mouseX, mouseY);
+            else if (hover) Ui.hoverTooltip(g, font, "gui.keybindoverview.tooltip.catalog_row", mouseX, mouseY);
         }
         } finally { g.disableScissor(); }
         Ui.scrollbar(g, x + w - 4, vpTop + 1, vpBottom - 1, s, listScroll.maxScroll(),

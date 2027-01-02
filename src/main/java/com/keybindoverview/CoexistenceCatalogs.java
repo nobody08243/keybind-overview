@@ -110,6 +110,17 @@ public final class CoexistenceCatalogs {
         return ID.matcher(id).matches();
     }
 
+    /** First broken custom catalog file that is not the protected default catalog (or null). */
+    public static java.nio.file.Path firstBrokenCustomFile(java.util.List<View> views) {
+        if (views == null) return null;
+        for (View v : views) {
+            if (v == null || v.error() == null || v.file() == null) continue;
+            if (v.builtIn() || "local-coexistence.json".equals(v.file().getFileName().toString())) continue;
+            return v.file();
+        }
+        return null;
+    }
+
     public static String safeFileName(String id) {
         if (!validId(id)) throw new IllegalArgumentException("Invalid catalog ID");
         return normalizeModId(id) + ".json";

@@ -142,6 +142,25 @@ public final class CoexistenceCatalogRepository {
         return saveExisting(current.catalog().enabled(enabled));
     }
 
+    /**
+     * Pure undo-snapshot restore core for the default catalog: restores the exact saved groups and name
+     * from {@code snapshot} (or resets to built-in default when snapshot is null). Backups existing files.
+     */
+    public synchronized boolean restoreCatalogSnapshot(CoexistenceCatalogs.Catalog snapshot, boolean snapshotPersonal) {
+        setSuppressDefaultCatalog(false);
+        load();
+        if (snapshot == null) {
+            CoexistenceCatalogs.Catalog def = builtIns.stream()
+                    .filter(c -> CoexistenceDeletion.isDefaultCatalogId(c.id())).findFirst().orElse(null);
+            if (def == null) return false;
+            CoexistenceCatalogs.View cur = find(def.id());
+            return cur != null && saveExisting(def);
+        }
+        CoexistenceCatalogs.View cur = find(snapshot.id());
+        if (cur != null && cur.file() == null && !snapshotPersonal) return true;
+        return saveExisting(snapshot);
+    }
+
     /** Moves a personal file into backups. Built-in restoration never deletes the backup. */
     public synchronized boolean archive(String id) {
         clearError();

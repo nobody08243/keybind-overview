@@ -258,6 +258,6 @@ class IpnCompatTest {
         assertEquals("*", root.getAsJsonObject("suggests").get("inventoryprofilesnext").getAsString());
         assertFalse(root.getAsJsonObject("depends").has("inventoryprofilesnext"));
         String props = Files.readString(Path.of("gradle.properties"));
-        assertTrue(props.contains("mod_version=1.8.1"));
+        assertTrue(props.contains("mod_version=1.8.2"));
     }
 }

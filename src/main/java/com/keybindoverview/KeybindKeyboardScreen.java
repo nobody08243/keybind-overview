@@ -574,6 +574,7 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
         }
         int usedH = rowH * activeRows.size() + 12 + noticeGap + legendH;
         kbY = toolbarHeight + 4 + Math.max(0, (this.height - toolbarHeight - 8 - usedH) / 2);
+        keyboardBottom = kbY + rowH * activeRows.size();
         legendY = kbY + rowH * activeRows.size() + 12 + noticeGap;
         lastLegendY = legendY;
         lastLegendHeight = legendH;

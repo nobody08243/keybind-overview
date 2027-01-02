@@ -25,7 +25,7 @@ public final class CoexistenceCatalogStore {
         repository.setSuppressDefaultCatalog(sessionDefaultArchived);
         repository.load();
         for (CoexistenceCatalogs.View view : repository.views()) {
-            if (view.error() != null) LOGGER.warn("Coexistence catalog ignored: {}", view.error());
+            if (view.error() != null) LOGGER.warn("Coexistence catalog ignored: {} ({})", view.file(), view.error());
         }
     }
 
@@ -162,6 +162,20 @@ public final class CoexistenceCatalogStore {
         reload();
         return new DefaultRestoreResult(true, false, null);
     }
+    /**
+     * Shared default-catalog undo snapshot core (called by KeybindOverviewScreen.CatalogUndo).
+     * Restores the exact before snapshot (groups and name) when present; resets to built-in when before is null.
+     */
+    public static boolean restoreDefaultUndoSnapshot(CoexistenceCatalogs.Catalog before, boolean beforePersonal) {
+        clearDefaultSuppression();
+        return repo().restoreCatalogSnapshot(before, beforePersonal);
+    }
+
+    /** Moves a broken custom catalog file into backups (never deletes content, never touches default). */
+    public static java.nio.file.Path archiveBrokenCatalogFile(java.nio.file.Path file) {
+        return repo().archiveBrokenFile(file);
+    }
+
     public static void suppressDefaultCatalog() {
         sessionDefaultArchived = true;
         KeybindColors.setDefaultCatalogSuppressed(true);
