@@ -160,6 +160,30 @@ public final class Ui {
         g.fill(x, y, x + width, y + 1, Anim.alpha(DIVIDER, visibility));
     }
 
+    /** Subtle vertical hairline divider separating button clusters on a single toolbar row. */
+    public static void vDivider(GuiGraphics g, int x, int y, int height, float visibility) {
+        if (height <= 0) return;
+        g.fill(x, y, x + 1, y + height, Anim.alpha(DIVIDER, visibility));
+    }
+
+    /** Calm recessed band backing a toolbar row group so buttons feel anchored and organized. */
+    public static void toolbarBand(GuiGraphics g, int x, int y, int w, int h, float visibility) {
+        if (w <= 0 || h <= 0) return;
+        g.fill(x, y, x + w, y + h, Anim.alpha(0x5A161A26, visibility));
+        g.renderOutline(x, y, w, h, Anim.alpha(0xFF282E40, visibility));
+    }
+
+    /** Subtle status badge pill (used for conflict counts and section indicators). */
+    public static int statusBadge(GuiGraphics g, Font font, int x, int y, String text,
+                                  int bgColor, int edgeColor, int textColor, float visibility) {
+        int h = font.lineHeight + 4;
+        int w = font.width(text) + S8 + 2;
+        g.fill(x, y, x + w, y + h, Anim.alpha(bgColor, visibility));
+        g.renderOutline(x, y, w, h, Anim.alpha(edgeColor, visibility));
+        g.drawString(font, text, x + S4 + 1, y + 2, Anim.alpha(textColor, visibility), false);
+        return w;
+    }
+
     /** Framed inner surface used for split-pane lists and cards. */
     public static void innerBox(GuiGraphics g, int x, int y, int w, int h, float visibility) {
         if (w <= 0 || h <= 0) return;

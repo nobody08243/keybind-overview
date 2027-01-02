@@ -28,6 +28,8 @@ public final class CatalogImportScreen extends Screen {
     private int buttonY = 112;
     private int actionsBottom = 130;
 
+    private net.minecraft.client.gui.components.Button importBtn;
+
     @Override
     protected void init() {
         int x = Ui.narrowX(width);
@@ -39,21 +41,31 @@ public final class CatalogImportScreen extends Screen {
         addRenderableWidget(pathBox);
         List<FormattedCharSequence> helpLines = font.split(
                 ModLanguage.text("gui.keybindoverview.catalog_path_help"), Math.max(80, w));
-        buttonY = 60 + Ui.BTN_H + 8 + helpLines.size() * (font.lineHeight + 2) + 8;
-        List<String> keys = List.of("catalog_import", "catalog_open", "cancel");
-        List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
-                ModLanguage.text("gui.keybindoverview." + k))).toList();
-        ButtonFlow.Result flow = ButtonFlow.flow(widths, x, buttonY, w, Ui.S4, Ui.BTN_H);
-        actionsBottom = flow.bottom();
-        for (int i = 0; i < keys.size(); i++) {
-            String key = keys.get(i);
-            Runnable action = switch (key) {
-                case "catalog_import" -> this::tryImport;
-                case "catalog_open" -> parent::openFolder;
-                default -> this::onClose;
-            };
-            addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview." + key,
-                    "gui.keybindoverview.tooltip." + key, flow.rects().get(i), b -> action.run()));
+        buttonY = 60 + Ui.BTN_H + 8 + helpLines.size() * (font.lineHeight + 2) + 12;
+        int openW = Math.max(58, Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.catalog_open")));
+        int cancelW = Math.max(48, Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.cancel")));
+        int impW = Math.max(58, Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.catalog_import")));
+        if (openW + cancelW + impW + 2 * Ui.S4 + 8 <= w) {
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.catalog_open"),
+                    "gui.keybindoverview.tooltip.catalog_open", x, buttonY, openW, Ui.BTN_H, b -> parent.openFolder()));
+            int impX = x + w - impW;
+            int cancelX = impX - Ui.S4 - cancelW;
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.cancel"),
+                    "gui.keybindoverview.tooltip.cancel", cancelX, buttonY, cancelW, Ui.BTN_H, b -> onClose()));
+            importBtn = addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.catalog_import"),
+                    "gui.keybindoverview.tooltip.catalog_import", impX, buttonY, impW, Ui.BTN_H, b -> tryImport()));
+            actionsBottom = buttonY + Ui.BTN_H;
+        } else {
+            List<String> keys = List.of("catalog_open", "cancel", "catalog_import");
+            List<Integer> widths = List.of(openW, cancelW, impW);
+            ButtonFlow.Result flow = ButtonFlow.flow(widths, x, buttonY, w, Ui.S4, Ui.BTN_H);
+            actionsBottom = flow.bottom();
+            addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_open",
+                    "gui.keybindoverview.tooltip.catalog_open", flow.rects().get(0), b -> parent.openFolder()));
+            addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.cancel",
+                    "gui.keybindoverview.tooltip.cancel", flow.rects().get(1), b -> onClose()));
+            importBtn = addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_import",
+                    "gui.keybindoverview.tooltip.catalog_import", flow.rects().get(2), b -> tryImport()));
         }
     }
 
@@ -131,6 +143,11 @@ public final class CatalogImportScreen extends Screen {
                 ModLanguage.text("gui.keybindoverview.catalog_path_help"), Math.max(80, w))) {
             g.drawString(font, line, x, hy, Ui.TEXT_DIM, false);
             hy += font.lineHeight + 2;
+        }
+        Ui.divider(g, x, buttonY - 5, w, 1f);
+        if (importBtn != null) {
+            g.renderOutline(importBtn.getX() - 1, importBtn.getY() - 1,
+                    importBtn.getWidth() + 2, importBtn.getHeight() + 2, Ui.ACCENT);
         }
         if (error != null) {
             List<FormattedCharSequence> lines = font.split(Component.literal(error), Math.max(60, w - Ui.S12));

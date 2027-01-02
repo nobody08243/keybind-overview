@@ -25,6 +25,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
     private static final int PANEL_COLOR = 0xFF181C26;
     private static final int TOAST_BG = 0xFA141822;
     private int bannerOffsetPx = 0;
+    private int tbBottom = 62;
     private BackupStats.Snapshot backupStats = BackupStats.Snapshot.empty(true);
 
     private final Screen parent;
@@ -63,15 +64,13 @@ public class CoexistenceGroupWizardScreen extends Screen {
         CoexistenceCatalogStore.load();
         List<String> tbLabelsInit = topToolbarLabels();
         List<Integer> tbWidthsInit = new ArrayList<>();
-        for (String s : tbLabelsInit) tbWidthsInit.add(Math.min(230, font.width(s) + 16));
+        for (String s : tbLabelsInit) tbWidthsInit.add(Math.min(200, Math.max(48, font.width(s) + 14)));
         layout = CoexistenceWizardLayout.computeForToolbar(this.width, this.height, tbWidthsInit);
         backupStats = BackupStats.scan(CoexistenceCatalogStore.backupDir());
         bannerOffsetPx = 0;
-        boolean emptyUsable = step == 1 && !hasUsableCatalog(CoexistenceCatalogStore.views());
         boolean brokenDefault = step == 1 && CoexistenceCatalogStore.isDefaultBrokenOnDisk();
         brokenCustomFile = step == 1 ? CoexistenceCatalogs.firstBrokenCustomFile(CoexistenceCatalogStore.views()) : null;
-        if (step == 1) bannerOffsetPx += Ui.BTN_H + 6;
-        if (emptyUsable) bannerOffsetPx += Ui.BTN_H + 6;
+        // Only reserve banner height when an actual repair/recovery action is needed.
         if (brokenDefault) bannerOffsetPx += Ui.BTN_H + 6;
         if (brokenCustomFile != null) bannerOffsetPx += Ui.BTN_H + 6;
         footerRects.clear();
@@ -91,22 +90,36 @@ public class CoexistenceGroupWizardScreen extends Screen {
         footerRects.addAll(footer);
         List<String> tbLabels = topToolbarLabels();
         List<Integer> tbWidths = new ArrayList<>();
-        for (String s : tbLabels) tbWidths.add(Math.min(230, font.width(s) + 16));
-        List<ButtonFlow.Rect> tbRects = CoexistenceWizardLayout.topToolbar(layout.contentX(), layout.panelY() + 40, layout.contentW(), tbWidths);
-        List<String> tbShort = List.of(ModLanguage.get("gui.keybindoverview.quick_group_btn"),
-                ModLanguage.get("gui.keybindoverview.import_btn"), ModLanguage.get("gui.keybindoverview.export_short"),
-                ModLanguage.get("gui.keybindoverview.smart_filter"), ModLanguage.get("gui.keybindoverview.coexistence_reset"));
-        String[] tbTips = {"gui.keybindoverview.tooltip.catalog_group_add", "gui.keybindoverview.tooltip.import_btn",
-                "gui.keybindoverview.tooltip.export_short", "gui.keybindoverview.tooltip.smart_filter",
-                "gui.keybindoverview.tooltip.coexistence_reset"};
-        Runnable[] tbActions = {() -> openGroupEditor(null), this::onImportRules, this::onExportRules,
-                this::onToggleSmartFilter, this::onResetRules};
+        for (String s : tbLabels) tbWidths.add(Math.min(200, Math.max(48, font.width(s) + 14)));
+        List<ButtonFlow.Rect> tbRects = CoexistenceWizardLayout.topToolbar(layout.contentX(), layout.panelY() + 42, layout.contentW(), tbWidths);
+        List<String> tbShort = new ArrayList<>();
+        tbShort.add(ModLanguage.get("gui.keybindoverview.smart_filter"));
+        tbShort.add(ModLanguage.get("gui.keybindoverview.import_btn"));
+        tbShort.add(ModLanguage.get("gui.keybindoverview.export_short"));
+        tbShort.add(ModLanguage.get("gui.keybindoverview.coexistence_reset"));
+        List<String> tbTips = new ArrayList<>();
+        tbTips.add("gui.keybindoverview.tooltip.smart_filter");
+        tbTips.add("gui.keybindoverview.tooltip.import_btn");
+        tbTips.add("gui.keybindoverview.tooltip.export_short");
+        tbTips.add("gui.keybindoverview.tooltip.coexistence_reset");
+        List<Runnable> tbActions = new ArrayList<>();
+        tbActions.add(this::onToggleSmartFilter);
+        tbActions.add(this::onImportRules);
+        tbActions.add(this::onExportRules);
+        tbActions.add(this::onResetRules);
+        if (step == 1) {
+            tbShort.add(ModLanguage.get("gui.keybindoverview.catalog_restore_default_short"));
+            tbTips.add("gui.keybindoverview.tooltip.wizard_restore_default");
+            tbActions.add(this::restoreDefaultInWizard);
+        }
+        tbBottom = layout.panelY() + 62;
         for (int i = 0; i < tbRects.size() && i < tbLabels.size(); i++) {
             final int idx = i;
             ButtonFlow.Rect r = tbRects.get(i);
+            tbBottom = Math.max(tbBottom, r.bottom());
             String label = CoexistenceFooterLayout.fitLabel(tbLabels.get(i), tbShort.get(i), r.width() - 10, s -> font.width(s));
-            addRenderableWidget(Ui.button(font, Component.literal(label), tbTips[idx], r.x(), r.y(), r.width(), r.height(),
-                    b -> tbActions[idx].run()));
+            addRenderableWidget(Ui.button(font, Component.literal(label), tbTips.get(idx), r.x(), r.y(), r.width(), r.height(),
+                    b -> tbActions.get(idx).run()));
         }
 
         if (step == 1) {
@@ -135,17 +148,6 @@ public class CoexistenceGroupWizardScreen extends Screen {
             updateDeleteAllButton(footer.get(4), "gui.keybindoverview.tooltip.coexist_delete_all_catalogs");
             CoexistenceWizardLayout.Panel lp = layout != null ? layout : CoexistenceWizardLayout.compute(width, height);
             int by = lp.viewportTop() + 2;
-            Component restoreText = ModLanguage.text("gui.keybindoverview.catalog_restore_default");
-            int restoreW = Math.min(lp.contentW(), Math.max(150, font.width(restoreText) + Ui.S12 + 4));
-            addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, restoreText, restoreW),
-                    "gui.keybindoverview.tooltip.wizard_restore_default", lp.contentX(), by, restoreW, Ui.BTN_H, b -> restoreDefaultInWizard()));
-            by += Ui.BTN_H + 6;
-            if (!hasUsableCatalog(CoexistenceCatalogStore.views())) {
-                int bw = Math.min(150, Math.max(70, lp.contentW()));
-                addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.wizard_new_catalog"), bw),
-                        "gui.keybindoverview.tooltip.catalog_new", lp.contentX(), by, bw, Ui.BTN_H, b -> newCatalog()));
-                by += Ui.BTN_H + 6;
-            }
             if (CoexistenceCatalogStore.isDefaultBrokenOnDisk()) {
                 int rw = Math.min(lp.contentW(), 240);
                 addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.default_catalog_repair"), rw),
@@ -155,7 +157,6 @@ public class CoexistenceGroupWizardScreen extends Screen {
             if (brokenCustomFile != null) {
                 String fname = brokenCustomFile.getFileName().toString();
                 int cw = Math.min(lp.contentW(), 260);
-                String clabel = "x";
                 net.minecraft.client.gui.components.Button brokenBtn = addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, net.minecraft.network.chat.Component.literal(ModLanguage.get("gui.keybindoverview.catalog_broken_custom_remove") + ": " + fname), cw),
                         "gui.keybindoverview.tooltip.catalog_broken_custom_remove", lp.contentX(), by, cw, Ui.BTN_H, b -> archiveBrokenCustomInWizard()));
                 brokenBtn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
@@ -164,7 +165,6 @@ public class CoexistenceGroupWizardScreen extends Screen {
                     sayToast(ModLanguage.get("gui.keybindoverview.catalog_broken_custom_warn", fname), Ui.WARN);
                     brokenCustomWarnShown = true;
                 }
-                by += Ui.BTN_H + 6;
             }
         } else {
             ButtonFlow.Rect b0 = footer.get(0), b1 = footer.get(1), b2 = footer.get(2);
@@ -498,6 +498,9 @@ public class CoexistenceGroupWizardScreen extends Screen {
                 ModLanguage.get(step == 1 ? "gui.keybindoverview.wizard_title_1" : "gui.keybindoverview.wizard_title_2"),
                 p.contentW());
         g.drawString(font, title, p.panelX() + (p.panelW() - font.width(title)) / 2, p.titleY(), Ui.TEXT, false);
+        Ui.accentRule(g, p.panelX() + p.panelW() / 2, p.titleY() + font.lineHeight + 2, Ui.ACCENT);
+        Ui.toolbarBand(g, p.contentX() - 3, p.panelY() + 39, p.contentW() + 6, Math.max(24, tbBottom - p.panelY() - 36), 0.72f);
+        Ui.divider(g, p.contentX(), p.footerTop() - 3, p.contentW(), 0.75f);
         String hintKey = step == 1 ? "gui.keybindoverview.wizard_step1_hint" : "gui.keybindoverview.wizard_step2_hint";
         String statsText = (step == 1 && backupStats.readable() && backupStats.fileCount() > 0)
                 ? ModLanguage.get("gui.keybindoverview.backup_stats",
@@ -570,6 +573,15 @@ public class CoexistenceGroupWizardScreen extends Screen {
             }
         }
 
+        if (step == 1 && nextButton != null && nextButton.active) {
+            g.renderOutline(nextButton.getX() - 1, nextButton.getY() - 1,
+                    nextButton.getWidth() + 2, nextButton.getHeight() + 2, Ui.ACCENT);
+        }
+        // Highlight primary action button on step 2 (+ Create Group) cleanly
+        if (step == 2 && footerRects.size() >= 2) {
+            ButtonFlow.Rect createR = footerRects.get(1);
+            g.renderOutline(createR.x() - 1, createR.y() - 1, createR.width() + 2, createR.height() + 2, Ui.ACCENT);
+        }
         // Toast always last, opaque dark card in the reserved band (never overlaps buttons or list rows).
         if (toastText != null && Util.getMillis() < toastUntil) {
             String clipped = KeybindOverviewScreen.clip(font, toastText, p.contentW() - 26);
@@ -847,12 +859,17 @@ public class CoexistenceGroupWizardScreen extends Screen {
     }
 
     private List<String> topToolbarLabels() {
-        String smart = ModLanguage.get("gui.keybindoverview.smart_filter") + " "
-                + ModLanguage.get(CoexistenceStore.isEnabled() ? "gui.keybindoverview.coexistence_state_enabled"
-                        : "gui.keybindoverview.coexistence_state_disabled");
-        return List.of(ModLanguage.get("gui.keybindoverview.wizard_create_group"),
+        String smart = Ui.toggle(CoexistenceStore.isEnabled()) + ModLanguage.get("gui.keybindoverview.smart_filter");
+        if (step == 1) {
+            return List.of(smart,
+                    ModLanguage.get("gui.keybindoverview.import_btn"),
+                    ModLanguage.get("gui.keybindoverview.export_short"),
+                    ModLanguage.get("gui.keybindoverview.coexistence_reset"),
+                    ModLanguage.get("gui.keybindoverview.catalog_restore_default_short"));
+        }
+        return List.of(smart,
                 ModLanguage.get("gui.keybindoverview.import_btn"),
-                ModLanguage.get("gui.keybindoverview.export_short"), smart,
+                ModLanguage.get("gui.keybindoverview.export_short"),
                 ModLanguage.get("gui.keybindoverview.coexistence_reset"));
     }
 

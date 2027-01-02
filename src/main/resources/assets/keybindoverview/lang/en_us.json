@@ -468,5 +468,16 @@
   "gui.keybindoverview.catalog_broken_custom_remove": "Move broken catalog to backups",
   "gui.keybindoverview.tooltip.catalog_broken_custom_remove": "Moves this unparseable custom catalog file into the backups folder (never deletes it).",
   "gui.keybindoverview.catalog_broken_custom_removed": "Moved broken file %s to backups (undo supported).",
-  "gui.keybindoverview.catalog_broken_custom_warn": "Broken custom catalog file detected: %s (move it to backups or restore it from backup)."
+  "gui.keybindoverview.catalog_broken_custom_warn": "Broken custom catalog file detected: %s (move it to backups or restore it from backup).",
+  "gui.keybindoverview.menu_more": "More",
+  "gui.keybindoverview.tooltip.menu_more": "Open menu: export a snapshot, open Presets & snapshots, or toggle Colorblind mode.",
+  "gui.keybindoverview.overview_footer_hint": "Left: rebind · Right: coexist · Middle: move group · Esc: back",
+  "gui.keybindoverview.kb_combo_filter_label": "Combo",
+  "gui.keybindoverview.kb_layout_short": "Layout: %s",
+  "gui.keybindoverview.kb_mod_ctrl": "Ctrl",
+  "gui.keybindoverview.kb_mod_shift": "Shift",
+  "gui.keybindoverview.kb_mod_alt": "Alt",
+  "gui.keybindoverview.kb_mod_win": "Win",
+  "gui.keybindoverview.catalog_restore_default_short": "Reset default",
+  "gui.keybindoverview.catalog_selected_label": "Selected"
 }

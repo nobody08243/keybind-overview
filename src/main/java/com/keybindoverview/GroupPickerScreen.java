@@ -21,7 +21,7 @@ import java.util.Map;
  */
 public class GroupPickerScreen extends Screen {
 
-    private static final int ROW_H = 14;
+    private static final int ROW_H = 18;
 
     private final KeybindOverviewScreen parent;
     private final Anim.Transition transition = new Anim.Transition(240, 120);
@@ -56,15 +56,20 @@ public class GroupPickerScreen extends Screen {
         refreshCurrentMarker();
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
-        addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.regroup_auto"),
-                "gui.keybindoverview.tooltip.regroup_auto", x, height - 46, w, Ui.BTN_H, b -> {
+        List<ButtonFlow.Rect> row = CoexistenceFooterLayout.rowRects(x, w, height - Ui.BTN_H - 12, Ui.BTN_H, Ui.S8, 2);
+        addRenderableWidget(Ui.button(font,
+                Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.regroup_auto"), row.get(0).width()),
+                "gui.keybindoverview.tooltip.regroup_auto",
+                row.get(0).x(), row.get(0).y(), row.get(0).width(), Ui.BTN_H, b -> {
             KeybindColors.setGroupOverride(overrideKey(), null);
             parent.refreshAfterExternalChange(entryId);
             refreshCurrentMarker();
             onClose();
         }));
-        addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.back"),
-                "gui.keybindoverview.tooltip.back", x, height - 26, w, Ui.BTN_H, b -> onClose()));
+        addRenderableWidget(Ui.button(font,
+                Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.back"), row.get(1).width()),
+                "gui.keybindoverview.tooltip.back",
+                row.get(1).x(), row.get(1).y(), row.get(1).width(), Ui.BTN_H, b -> onClose()));
     }
 
 
@@ -172,7 +177,7 @@ public class GroupPickerScreen extends Screen {
         int w = Ui.narrowW(this.width);
         int x = Ui.narrowX(this.width);
         int y = 34;
-        int bottom = Math.max(y + ROW_H, this.height - 68);
+        int bottom = Math.max(y + ROW_H, this.height - Ui.BTN_H - 34);
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
         int vpTop = y;
         int vpH = Math.max(ROW_H, visibleRows * ROW_H);
@@ -224,9 +229,10 @@ public class GroupPickerScreen extends Screen {
                     x + w / 2, vpTop + Math.max(2, (vpH - this.font.lineHeight) / 2), Ui.TEXT_DIM);
         }
 
+        Ui.divider(g, x, this.height - Ui.BTN_H - 17, w, transition.visibility());
         g.drawCenteredString(this.font,
                 KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.regroup_footer"), this.width - 2 * Ui.S8),
-                this.width / 2, this.height - 60, Ui.TEXT_DIM);
+                this.width / 2, this.height - Ui.BTN_H - 30, Ui.TEXT_DIM);
         int overlay = transition.overlayArgb();
         if (overlay != 0) {
             g.fill(0, 0, this.width, this.height, overlay);

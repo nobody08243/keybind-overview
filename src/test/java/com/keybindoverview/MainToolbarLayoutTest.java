@@ -33,11 +33,27 @@ class MainToolbarLayoutTest {
         for (int i = 1; i < l.row2().size(); i++) {
             assertEquals(4, l.row2().get(i).x() - l.row2().get(i - 1).right());
         }
-        assertTrue(l.listTop() < 76, "list top moves up from old three-row 94");
+        assertTrue(l.listTop() < 78, "list top moves up from old three-row 94");
         assertTrue(l.listBottom() >= 480 - 34, "list extends close to bottom bar");
         assertTrue(l.bodyHeight() > 480 - 94 - 44, "body taller than old three-row layout");
         assertEquals(l.row2().get(l.row2().size() - 1), l.hintButton(), "hint slot is last row2 button");
         assertEquals(100 + w, l.hintButton().right(), "hint button right-aligned");
+    }
+
+    @Test
+    void splitTwoRowToolbarWithHeaderHelpKeepsClustersCleanAndNonOverlapping() {
+        int contentW = 760;
+        double[] r1 = {70, 76, 86};
+        double[] r2 = {86, 52, 92, 62, 62};
+        MainToolbarLayout.Layout l = MainToolbarLayout.computeSplit(100, contentW, 480, 18, 5,
+                0.48, r1, r2, 2, true, 22);
+        assertEquals(4, l.row1().size());
+        assertEquals(5, l.row2().size());
+        assertNonOverlapping(l.all(), 100, 100 + contentW);
+        assertTrue(l.row2SplitX() > l.row2().get(1).right());
+        assertTrue(l.row2SplitX() < l.row2().get(2).x());
+        assertEquals(100 + contentW, l.hintButton().right());
+        assertTrue(l.hintButton().bottom() < l.row1().get(0).y(), "header help sits above row 1");
     }
 
     @Test

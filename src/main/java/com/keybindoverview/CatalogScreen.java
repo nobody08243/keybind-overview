@@ -38,6 +38,10 @@ public final class CatalogScreen extends Screen {
     private Button bottomDeleteAllButton;
     private long deleteAllArmedAt;
     private int toastAnchorY;
+    private int tb1Y = 26;
+    private int tb2Bottom = 70;
+    private int selLabelX = -1;
+    private int selLabelY = -1;
     private BackupStats.Snapshot backupStats = BackupStats.Snapshot.empty(true);
 
     public CatalogScreen(CoexistenceScreen parent) {
@@ -54,22 +58,33 @@ public final class CatalogScreen extends Screen {
         selected = Math.max(0, Math.min(selected, views.size() - 1));
         int x = Ui.wideX(width);
         int w = Ui.wideW(width);
-        List<String> labels = List.of("quick_group_btn", "catalog_new", "catalog_import", "catalog_open", "catalog_reload", "catalog_restore_default", "back");
+        // Top toolbar: library-level actions only (removed duplicate top "Back" button; Back lives in footer).
+        List<String> labels = List.of("quick_group_btn", "catalog_new", "catalog_import", "catalog_open", "catalog_reload", "catalog_restore_default");
         List<Integer> widths = labels.stream().map(k -> Ui.measuredWidth(font,
                 ModLanguage.text("gui.keybindoverview." + k))).toList();
         ButtonFlow.Result flow = ButtonFlow.flow(widths, x, 28, w, Ui.S4, Ui.BTN_H);
         List<Runnable> actions = List.of(this::quickAddGroup, this::addCatalog, this::importCatalog, this::openFolder,
-                this::reload, this::restoreDefaultCatalog, this::onClose);
+                this::reload, this::restoreDefaultCatalog);
         for (int i = 0; i < labels.size(); i++) {
             final int index = i;
             addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview." + labels.get(i),
                     "gui.keybindoverview.tooltip." + labels.get(i), flow.rects().get(i), b -> actions.get(index).run()));
         }
 
+        // Secondary toolbar: actions operating on the currently selected catalog row.
+        String selCaption = ModLanguage.get("gui.keybindoverview.catalog_selected_label");
+        int selCapW = font.width(selCaption) + Ui.S8;
         List<String> opKeys = List.of("catalog_edit", "catalog_toggle", "catalog_export", "catalog_archive");
         List<Integer> opWidths = new ArrayList<>();
         for (String key : opKeys) opWidths.add(Ui.measuredWidth(font, operationLabel(key)));
-        ButtonFlow.Result operations = ButtonFlow.flow(opWidths, x, flow.bottom() + Ui.S4, w, Ui.S4, Ui.BTN_H);
+        int opSum = opWidths.stream().mapToInt(Integer::intValue).sum() + (opWidths.size() - 1) * Ui.S4;
+        boolean showSelCap = opSum + selCapW + 6 <= w;
+        selLabelX = showSelCap ? x + 2 : -1;
+        selLabelY = showSelCap ? flow.bottom() + 7 + (Ui.BTN_H - font.lineHeight) / 2 : -1;
+        ButtonFlow.Result operations = ButtonFlow.flow(opWidths, showSelCap ? x + selCapW : x,
+                flow.bottom() + 7, showSelCap ? w - selCapW : w, Ui.S4, Ui.BTN_H);
+        tb1Y = 26;
+        tb2Bottom = operations.bottom() + 2;
         editButton = addRenderableWidget(Ui.button(font, operationLabel("catalog_edit"),
                 "gui.keybindoverview.tooltip.catalog_edit", operations.rects().get(0).x(), operations.rects().get(0).y(),
                 operations.rects().get(0).width(), Ui.BTN_H, b -> editSelected()));
@@ -88,8 +103,8 @@ public final class CatalogScreen extends Screen {
         toastAnchorY = footerY - 23;
         listBottom = Math.max(listTop + ROW_H, footerY - 27);
         List<ButtonFlow.Rect> bottomRects = CoexistenceFooterLayout.rowRects(x, w, footerY, btnH, Ui.S8, 3);
-        String backLabel = CoexistenceFooterLayout.fitLabel(ModLanguage.get("gui.keybindoverview.wizard_prev"),
-                ModLanguage.get("gui.keybindoverview.wizard_prev_short"), bottomRects.get(0).width() - 12, s -> font.width(s));
+        String backLabel = CoexistenceFooterLayout.fitLabel(ModLanguage.get("gui.keybindoverview.back"),
+                ModLanguage.get("gui.keybindoverview.back"), bottomRects.get(0).width() - 12, s -> font.width(s));
         addRenderableWidget(Ui.button(font, Component.literal(backLabel),
                 "gui.keybindoverview.tooltip.back", bottomRects.get(0).x(), bottomRects.get(0).y(),
                 bottomRects.get(0).width(), bottomRects.get(0).height(), b -> { deleteAllArmedAt = 0; onClose(); }));
@@ -460,11 +475,17 @@ public final class CatalogScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         transition.tick();
+        int x = Ui.wideX(width);
+        int w = Ui.wideW(width);
+        // Draw the toolbar band before widgets so buttons render above the background slot.
+        Ui.toolbarBand(g, x - 3, tb1Y, w + 6, Math.max(22, tb2Bottom - tb1Y), transition.visibility() * 0.72f);
         super.render(g, mouseX, mouseY, delta);
         g.drawCenteredString(font, title, width / 2, Ui.S12, Ui.TEXT);
         Ui.accentRule(g, width / 2, Ui.S12 + font.lineHeight + 2, Ui.ACCENT);
-        int x = Ui.wideX(width);
-        int w = Ui.wideW(width);
+        if (selLabelX >= 0 && selLabelY >= 0) {
+            g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_selected_label"),
+                    selLabelX, selLabelY, Anim.alpha(Ui.TEXT_DIM, transition.visibility()), false);
+        }
         String listLabel = ModLanguage.get("gui.keybindoverview.catalog_list");
         String statsText = backupStats.readable() && backupStats.fileCount() > 0
                 ? ModLanguage.get("gui.keybindoverview.backup_stats",

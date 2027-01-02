@@ -37,7 +37,8 @@ public class KeybindKeyboardScreen extends Screen {
 
     private final Screen parent;
 
-    private String activeModifier = null;
+    private static final List<String> MOD_GROUPS = List.of("ctrl", "shift", "alt", "win");
+    private String activeModifierGroup = null;
     private boolean miscComboOnly = false;
     private int hoveredLegendGroup = -1;
     private final Set<Integer> activeLegendGroups = new HashSet<>();
@@ -54,6 +55,10 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
     private Button miscButton;
     private Button freeKeysButton;
     private Button layoutButton;
+    private int tbBandY = 24;
+    private int tbBandH = 44;
+    private int tbRow2LabelX = -1;
+    private int tbRow2LabelY = -1;
     private final List<Button> modifierButtons = new ArrayList<>();
     private final List<int[]> legendRects = new ArrayList<>();
     private record KeyRect(int x0, int y0, int x1, int y1, String saveKey) {}
@@ -131,55 +136,113 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
 
         int contentW = KeyboardLayoutMath.contentWidth(this.width);
         int contentX = (this.width - contentW) / 2;
-        List<Component> labels = List.of(ModLanguage.text("gui.keybindoverview.view_list"),
-                ModLanguage.text("gui.keybindoverview.find_key"), miscLabel(), freeKeysLabel(), layoutLabel());
-        ButtonFlow.Result top = ButtonFlow.flow(labels.stream().map(c -> Ui.measuredWidth(font, c)).toList(),
-                contentX, 26, contentW, Ui.S4, Ui.BTN_H);
-        addRenderableWidget(Ui.button(font, labels.get(0), "gui.keybindoverview.tooltip.view_list",
-                top.rects().get(0).x(), top.rects().get(0).y(), top.rects().get(0).width(), Ui.BTN_H, b -> closeTo(parent)));
-        addRenderableWidget(Ui.button(font, labels.get(1), "gui.keybindoverview.tooltip.find_key",
-                top.rects().get(1).x(), top.rects().get(1).y(), top.rects().get(1).width(), Ui.BTN_H, b -> {
-            if (parent instanceof KeybindOverviewScreen overview) overview.enableFindKeyMode();
-            closeTo(parent);
-        }));
-        miscButton = Ui.button(font, miscLabel(), "gui.keybindoverview.tooltip.misc_combo",
-                top.rects().get(2).x(), top.rects().get(2).y(), top.rects().get(2).width(), Ui.BTN_H, b -> {
-            miscComboOnly = !miscComboOnly;
-            if (miscComboOnly) activeModifier = null;
-            refreshToggleLabels();
-        });
-        addRenderableWidget(miscButton);
-        freeKeysButton = Ui.button(font, freeKeysLabel(), "gui.keybindoverview.tooltip.free_keys",
-                top.rects().get(3).x(), top.rects().get(3).y(), top.rects().get(3).width(), Ui.BTN_H, b -> {
-            SessionState.freeKeysOnly = !SessionState.freeKeysOnly;
-            b.setMessage(freeKeysLabel());
-        });
-        addRenderableWidget(freeKeysButton);
-        layoutButton = Ui.button(font, layoutLabel(), "gui.keybindoverview.tooltip.keyboard_layout",
-                top.rects().get(4).x(), top.rects().get(4).y(), top.rects().get(4).width(), Ui.BTN_H, b -> {
-            KeybindLayout.LayoutMode[] modes = KeybindLayout.LayoutMode.values();
-            SessionState.layoutMode = modes[(SessionState.layoutMode.ordinal() + 1) % modes.length];
-            b.setMessage(layoutLabel());
-        });
-        addRenderableWidget(layoutButton);
+        int row1Y = 26;
+        // Row 1: left cluster [List View, Find Key] | right cluster [Free Keys, Layout]
+        Component listLbl = ModLanguage.text("gui.keybindoverview.view_list");
+        Component findLbl = ModLanguage.text("gui.keybindoverview.find_key");
+        Component freeLbl = freeKeysLabel();
+        Component layLbl = layoutLabel();
+        int lw = Ui.measuredWidth(font, listLbl);
+        int fw = Ui.measuredWidth(font, findLbl);
+        int frw = Ui.measuredWidth(font, freeLbl);
+        int layW = Math.max(52, Ui.measuredWidth(font, layLbl));
+        int totalR1 = lw + fw + frw + layW + 3 * Ui.S4 + 12;
+        if (totalR1 <= contentW) {
+            addRenderableWidget(Ui.button(font, listLbl, "gui.keybindoverview.tooltip.view_list",
+                    contentX, row1Y, lw, Ui.BTN_H, b -> closeTo(parent)));
+            addRenderableWidget(Ui.button(font, findLbl, "gui.keybindoverview.tooltip.find_key",
+                    contentX + lw + Ui.S4, row1Y, fw, Ui.BTN_H, b -> {
+                if (parent instanceof KeybindOverviewScreen overview) overview.enableFindKeyMode();
+                closeTo(parent);
+            }));
+            int rightStart = contentX + contentW - layW - Ui.S4 - frw;
+            freeKeysButton = Ui.button(font, freeLbl, "gui.keybindoverview.tooltip.free_keys",
+                    rightStart, row1Y, frw, Ui.BTN_H, b -> {
+                SessionState.freeKeysOnly = !SessionState.freeKeysOnly;
+                b.setMessage(freeKeysLabel());
+            });
+            addRenderableWidget(freeKeysButton);
+            layoutButton = Ui.button(font, layLbl, "gui.keybindoverview.tooltip.keyboard_layout",
+                    contentX + contentW - layW, row1Y, layW, Ui.BTN_H, b -> {
+                KeybindLayout.LayoutMode[] modes = KeybindLayout.LayoutMode.values();
+                SessionState.layoutMode = modes[(SessionState.layoutMode.ordinal() + 1) % modes.length];
+                b.setMessage(layoutLabel());
+            });
+            addRenderableWidget(layoutButton);
+            tbBandY = row1Y - 2;
+            row1Y = row1Y + Ui.BTN_H + 5;
+        } else {
+            ButtonFlow.Result top = ButtonFlow.flow(List.of(lw, fw, frw, layW),
+                    contentX, row1Y, contentW, Ui.S4, Ui.BTN_H);
+            addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, listLbl, top.rects().get(0).width()),
+                    "gui.keybindoverview.tooltip.view_list",
+                    top.rects().get(0).x(), top.rects().get(0).y(), top.rects().get(0).width(), Ui.BTN_H,
+                    b -> closeTo(parent)));
+            addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, findLbl, top.rects().get(1).width()),
+                    "gui.keybindoverview.tooltip.find_key",
+                    top.rects().get(1).x(), top.rects().get(1).y(), top.rects().get(1).width(), Ui.BTN_H, b -> {
+                if (parent instanceof KeybindOverviewScreen overview) overview.enableFindKeyMode();
+                closeTo(parent);
+            }));
+            freeKeysButton = Ui.button(font, Ui.fittedLabel(font, freeLbl, top.rects().get(2).width()),
+                    "gui.keybindoverview.tooltip.free_keys",
+                    top.rects().get(2).x(), top.rects().get(2).y(), top.rects().get(2).width(), Ui.BTN_H, b -> {
+                SessionState.freeKeysOnly = !SessionState.freeKeysOnly;
+                b.setMessage(Ui.fittedLabel(font, freeKeysLabel(), b.getWidth()));
+            });
+            addRenderableWidget(freeKeysButton);
+            layoutButton = Ui.button(font, Ui.fittedLabel(font, layLbl, top.rects().get(3).width()),
+                    "gui.keybindoverview.tooltip.keyboard_layout",
+                    top.rects().get(3).x(), top.rects().get(3).y(), top.rects().get(3).width(), Ui.BTN_H, b -> {
+                KeybindLayout.LayoutMode[] modes = KeybindLayout.LayoutMode.values();
+                SessionState.layoutMode = modes[(SessionState.layoutMode.ordinal() + 1) % modes.length];
+                b.setMessage(Ui.fittedLabel(font, layoutLabel(), b.getWidth()));
+            });
+            addRenderableWidget(layoutButton);
+            tbBandY = 24;
+            row1Y = top.bottom() + 5;
+        }
 
-        List<Component> modLabels = KeybindLayout.MODIFIER_KEYS.stream().map(this::modLabel).toList();
-        ButtonFlow.Result modifiers = ButtonFlow.flow(modLabels.stream()
-                .map(c -> Math.max(44, Ui.measuredWidth(font, c))).toList(),
-                contentX, top.bottom() + Ui.S4, contentW, Ui.S4, Ui.BTN_H);
+        // Row 2: consolidated combo filter strip (Ctrl / Shift / Alt / Win / Other Combos)
+        // Merges the old 8 separate LCtrl/RCtrl/LShift/RShift/LAlt/RAlt/LWin/RWin buttons into 4!
+        List<Component> modLabels = MOD_GROUPS.stream().map(this::modGroupLabel).toList();
+        Component miscLbl = miscLabel();
+        List<Integer> row2Widths = new ArrayList<>();
+        for (Component c : modLabels) row2Widths.add(Math.max(48, Ui.measuredWidth(font, c)));
+        row2Widths.add(Math.max(60, Ui.measuredWidth(font, miscLbl)));
+        String filterCaption = ModLanguage.get("gui.keybindoverview.kb_combo_filter_label");
+        int capW = font.width(filterCaption) + Ui.S8;
+        int sumR2 = row2Widths.stream().mapToInt(Integer::intValue).sum() + (row2Widths.size() - 1) * Ui.S4;
+        boolean showCap = sumR2 + capW + 6 <= contentW;
+        int r2StartX = showCap ? contentX + capW : contentX;
+        int r2AvailW = showCap ? contentW - capW : contentW;
+        tbRow2LabelX = showCap ? contentX + 2 : -1;
+        tbRow2LabelY = showCap ? row1Y + (Ui.BTN_H - font.lineHeight) / 2 : -1;
+        ButtonFlow.Result modifiers = ButtonFlow.flow(row2Widths, r2StartX, row1Y, r2AvailW, Ui.S4, Ui.BTN_H);
         modifierButtons.clear();
-        for (int i = 0; i < KeybindLayout.MODIFIER_KEYS.size(); i++) {
-            String modKey = KeybindLayout.MODIFIER_KEYS.get(i);
+        for (int i = 0; i < MOD_GROUPS.size(); i++) {
+            String modGroup = MOD_GROUPS.get(i);
             ButtonFlow.Rect rect = modifiers.rects().get(i);
-            Button button = Ui.button(font, modLabels.get(i), "gui.keybindoverview.tooltip.modifier",
+            Button button = Ui.button(font, Ui.fittedLabel(font, modLabels.get(i), rect.width()),
+                    "gui.keybindoverview.tooltip.modifier",
                     rect.x(), rect.y(), rect.width(), rect.height(), btn -> {
-                activeModifier = activeModifier != null && activeModifier.equals(modKey) ? null : modKey;
-                if (activeModifier != null) miscComboOnly = false;
+                activeModifierGroup = modGroup.equals(activeModifierGroup) ? null : modGroup;
+                if (activeModifierGroup != null) miscComboOnly = false;
                 refreshToggleLabels();
             });
             modifierButtons.add(button);
             addRenderableWidget(button);
         }
+        ButtonFlow.Rect miscRect = modifiers.rects().get(MOD_GROUPS.size());
+        miscButton = Ui.button(font, Ui.fittedLabel(font, miscLbl, miscRect.width()),
+                "gui.keybindoverview.tooltip.misc_combo",
+                miscRect.x(), miscRect.y(), miscRect.width(), miscRect.height(), b -> {
+            miscComboOnly = !miscComboOnly;
+            if (miscComboOnly) activeModifierGroup = null;
+            refreshToggleLabels();
+        });
+        addRenderableWidget(miscButton);
+        tbBandH = modifiers.bottom() + 2 - tbBandY;
         toolbarHeight = modifiers.bottom() + Ui.S8;
         if (freshOpen) {
             freshOpen = false;
@@ -190,7 +253,7 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
     @Override
     public void tick() {
         super.tick();
-        if (IpnAdapter.pollIfChanged()) {
+        if (IpnAdapter.pollIfChanged() || LpctoolsCompat.pollIfChanged()) {
             KeybindGroups.invalidate();
             buildModel();
         }
@@ -244,24 +307,36 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
     }
 
     private Component layoutLabel() {
-        return Component.literal(switch (SessionState.layoutMode) {
+        String code = switch (SessionState.layoutMode) {
             case TKL -> "TKL";
             case SIXTY -> "60%";
             default -> "104";
-        });
+        };
+        return Component.literal(ModLanguage.get("gui.keybindoverview.kb_layout_short", code));
     }
 
-    private Component modLabel(String saveKey) {
-        boolean active = activeModifier != null && activeModifier.equals(saveKey);
-        return Component.literal(Ui.toggle(active) + KeybindLayout.modifierLabel(saveKey));
+    private Component modGroupLabel(String modGroup) {
+        boolean active = modGroup.equals(activeModifierGroup);
+        return Component.literal(Ui.toggle(active) + ModLanguage.get("gui.keybindoverview.kb_mod_" + modGroup));
+    }
+
+    private static boolean matchesModifierGroup(List<String> keys, String modGroup) {
+        if (keys == null || modGroup == null) return false;
+        return switch (modGroup) {
+            case "ctrl" -> keys.contains("key.keyboard.left.control") || keys.contains("key.keyboard.right.control");
+            case "shift" -> keys.contains("key.keyboard.left.shift") || keys.contains("key.keyboard.right.shift");
+            case "alt" -> keys.contains("key.keyboard.left.alt") || keys.contains("key.keyboard.right.alt");
+            case "win" -> keys.contains("key.keyboard.left.win") || keys.contains("key.keyboard.right.win");
+            default -> false;
+        };
     }
 
     private void refreshToggleLabels() {
-        int i = 0;
-        for (Button b : modifierButtons) {
-            b.setMessage(modLabel(KeybindLayout.MODIFIER_KEYS.get(i++)));
+        for (int i = 0; i < modifierButtons.size() && i < MOD_GROUPS.size(); i++) {
+            Button b = modifierButtons.get(i);
+            b.setMessage(Ui.fittedLabel(font, modGroupLabel(MOD_GROUPS.get(i)), b.getWidth()));
         }
-        if (miscButton != null) miscButton.setMessage(miscLabel());
+        if (miscButton != null) miscButton.setMessage(Ui.fittedLabel(font, miscLabel(), miscButton.getWidth()));
     }
 
     @Override
@@ -291,11 +366,11 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
     // ------------------------------------------------------------------ filters
 
     private Set<String> activeComboKeys() {
-        if (activeModifier == null && !miscComboOnly) return null;
+        if (activeModifierGroup == null && !miscComboOnly) return null;
         Set<String> lit = new HashSet<>();
         for (Combo c : combos) {
-            boolean match = activeModifier != null
-                    ? c.keys().contains(activeModifier)
+            boolean match = activeModifierGroup != null
+                    ? matchesModifierGroup(c.keys(), activeModifierGroup)
                     : c.keys().size() >= 2 && c.keys().stream().noneMatch(KeybindLayout::isModifier);
             if (match) lit.addAll(c.keys());
         }
@@ -511,11 +586,21 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
         // Do not return early when the switch fires: renderBackground() already drew the panel
         // this frame, so bailing out would leave a blank panel for one frame.
         transition.tick();
+        float vis = transition.visibility();
+        int bandW = KeyboardLayoutMath.contentWidth(this.width);
+        int bandX = (this.width - bandW) / 2;
+        // Draw the toolbar band before widgets so buttons render above the background slot.
+        Ui.toolbarBand(g, bandX - 3, tbBandY, bandW + 6, tbBandH, vis * 0.72f);
         super.render(g, mouseX, mouseY, delta);
         g.drawCenteredString(this.font, this.title, this.width / 2, Ui.S8,
-                Anim.alpha(Ui.TEXT, transition.visibility()));
+                Anim.alpha(Ui.TEXT, vis));
         Ui.accentRule(g, this.width / 2, Ui.S8 + this.font.lineHeight + 2,
-                Anim.alpha(Ui.ACCENT, transition.visibility()));
+                Anim.alpha(Ui.ACCENT, vis));
+        if (tbRow2LabelX >= 0 && tbRow2LabelY >= 0) {
+            g.drawString(this.font, ModLanguage.get("gui.keybindoverview.kb_combo_filter_label"),
+                    tbRow2LabelX, tbRow2LabelY, Anim.alpha(Ui.TEXT_DIM, vis), false);
+        }
+        Ui.divider(g, bandX, tbBandY + tbBandH + 2, bandW, vis);
         if (focusSaveKey != null || soloSticky) {
             String hint = ModLanguage.get("gui.keybindoverview.kb_nav_hint");
             int titleW = this.font.width(this.title);

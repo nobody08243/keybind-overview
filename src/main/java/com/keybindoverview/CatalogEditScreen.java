@@ -22,6 +22,11 @@ public final class CatalogEditScreen extends Screen {
     private EditBox nameBox;
     private EditBox authorBox;
     private EditBox descriptionBox;
+    private Button editGroupBtn;
+    private Button deleteGroupBtn;
+    private Button saveBtn;
+    private int groupBarY;
+    private int footerDividerY;
     private int selected;
     private final SmoothScroll listScroll = new SmoothScroll();
     private double renderedScroll;
@@ -38,52 +43,106 @@ public final class CatalogEditScreen extends Screen {
         this.isNew = isNew;
     }
 
+    private int formW() {
+        return Math.max(160, Math.min(540, width - 2 * Ui.S12));
+    }
+
+    private int formX() {
+        return (width - formW()) / 2;
+    }
+
     @Override
     protected void init() {
-        int x = Ui.narrowX(width);
-        int w = Ui.narrowW(width);
+        int x = formX();
+        int w = formW();
         boolean compact = height < 260;
-        int fieldStep = compact ? 24 : 30;
-        int f0 = compact ? 26 : 34;
-        idBox = field(x, f0, w, draft.id(), "catalog_field_id");
-        if (!isNew && CoexistenceDeletion.isDefaultCatalogId(originalId)) { idBox.setEditable(false); Ui.tooltip(idBox, "gui.keybindoverview.tooltip.default_catalog_id_locked"); }
+        boolean twoCol = w >= 380;
+        int f0 = compact ? 28 : 34;
+        int rowStep = compact ? 26 : 32;
+        int fieldsBottom;
+        if (twoCol) {
+            int gap = Ui.S8;
+            int idW = (w - gap) * 42 / 100;
+            int nameW = w - gap - idW;
+            int authW = (w - gap) * 38 / 100;
+            int descW = w - gap - authW;
+            idBox = field(x, f0, idW, draft.id(), "catalog_field_id");
+            nameBox = field(x + idW + gap, f0, nameW, draft.name(), "catalog_field_name");
+            authorBox = field(x, f0 + rowStep, authW, draft.author(), "catalog_field_author");
+            descriptionBox = field(x + authW + gap, f0 + rowStep, descW, draft.description(), "catalog_field_description");
+            fieldsBottom = f0 + rowStep + Ui.BTN_H;
+        } else {
+            int fieldStep = compact ? 24 : 30;
+            idBox = field(x, f0, w, draft.id(), "catalog_field_id");
+            nameBox = field(x, f0 + fieldStep, w, draft.name(), "catalog_field_name");
+            authorBox = field(x, f0 + fieldStep * 2, w, draft.author(), "catalog_field_author");
+            descriptionBox = field(x, f0 + fieldStep * 3, w, draft.description(), "catalog_field_description");
+            fieldsBottom = f0 + fieldStep * 3 + Ui.BTN_H;
+        }
         idBox.setEditable(isNew);
-        nameBox = field(x, f0 + fieldStep, w, draft.name(), "catalog_field_name");
-        authorBox = field(x, f0 + fieldStep * 2, w, draft.author(), "catalog_field_author");
-        descriptionBox = field(x, f0 + fieldStep * 3, w, draft.description(), "catalog_field_description");
+        if (!isNew && CoexistenceDeletion.isDefaultCatalogId(originalId)) {
+            Ui.tooltip(idBox, "gui.keybindoverview.tooltip.default_catalog_id_locked");
+        }
 
-        List<String> keys = List.of("catalog_enable", "catalog_group_add", "catalog_group_edit",
-                "catalog_group_delete", "save", "cancel");
-        List<Component> labels = new ArrayList<>();
-        for (String key : keys) labels.add(ModLanguage.text("gui.keybindoverview." + key));
-        List<Integer> widths = labels.stream().map(c -> Ui.measuredWidth(font, c)).toList();
-        ButtonFlow.Result measure = ButtonFlow.flow(widths, 0, 0, w, Ui.S4, Ui.BTN_H);
-        int fieldsBottom = f0 + fieldStep * 3 + Ui.BTN_H;
-        listTop = fieldsBottom + (compact ? 14 : 18);
-        int actionY = Math.max(listTop + ROW_H + Ui.S8, height - measure.bottom() - Ui.S8);
-        if (actionY + measure.bottom() > height - Ui.S4) {
-            actionY = Math.max(fieldsBottom + Ui.S8, height - measure.bottom() - Ui.S4);
+        // Group action bar right above the group list (clearly scoped to groups).
+        groupBarY = fieldsBottom + (compact ? 8 : 12);
+        List<String> groupKeys = List.of("catalog_group_add", "catalog_group_edit", "catalog_group_delete");
+        List<Integer> groupWidths = groupKeys.stream()
+                .map(k -> Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview." + k))).toList();
+        ButtonFlow.Result groupBar = ButtonFlow.flow(groupWidths, x, groupBarY + 12, w, Ui.S4, Ui.BTN_H);
+        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_group_add",
+                "gui.keybindoverview.tooltip.catalog_group_add", groupBar.rects().get(0), b -> addGroup()));
+        editGroupBtn = addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_group_edit",
+                "gui.keybindoverview.tooltip.catalog_group_edit", groupBar.rects().get(1), b -> editGroup()));
+        deleteGroupBtn = addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_group_delete",
+                "gui.keybindoverview.tooltip.catalog_group_delete", groupBar.rects().get(2), b -> deleteGroup()));
+        updateGroupButtons();
+
+        listTop = groupBar.bottom() + 6;
+        // Catalog footer bar: [Enable/Disable] on left  ···  [Cancel] [Save] on right.
+        int footerY = Math.max(listTop + ROW_H + Ui.S8, height - Ui.BTN_H - 10);
+        footerDividerY = footerY - 6;
+        listBottom = Math.max(listTop + 12, footerDividerY - 4);
+        Component enLabel = enableButtonLabel();
+        int enW = Math.max(56, Ui.measuredWidth(font, enLabel));
+        int cancelW = Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.cancel"));
+        int saveW = Math.max(58, Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.save")));
+        if (enW + cancelW + saveW + 2 * Ui.S4 + 12 <= w) {
+            enableButton = addRenderableWidget(Ui.button(font, enLabel,
+                    "gui.keybindoverview.tooltip.catalog_enable", x, footerY, enW, Ui.BTN_H, b -> toggleEnabled()));
+            int saveX = x + w - saveW;
+            int cancelX = saveX - Ui.S4 - cancelW;
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.cancel"),
+                    "gui.keybindoverview.tooltip.cancel", cancelX, footerY, cancelW, Ui.BTN_H, b -> onClose()));
+            saveBtn = addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.save"),
+                    "gui.keybindoverview.tooltip.save", saveX, footerY, saveW, Ui.BTN_H, b -> save()));
+        } else {
+            ButtonFlow.Result actions = ButtonFlow.flow(List.of(enW, cancelW, saveW), x, footerY, w, Ui.S4, Ui.BTN_H);
+            enableButton = addRenderableWidget(Ui.button(font, enLabel,
+                    "gui.keybindoverview.tooltip.catalog_enable",
+                    actions.rects().get(0).x(), actions.rects().get(0).y(),
+                    actions.rects().get(0).width(), Ui.BTN_H, b -> toggleEnabled()));
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.cancel"),
+                    "gui.keybindoverview.tooltip.cancel",
+                    actions.rects().get(1).x(), actions.rects().get(1).y(),
+                    actions.rects().get(1).width(), Ui.BTN_H, b -> onClose()));
+            saveBtn = addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.save"),
+                    "gui.keybindoverview.tooltip.save",
+                    actions.rects().get(2).x(), actions.rects().get(2).y(),
+                    actions.rects().get(2).width(), Ui.BTN_H, b -> save()));
         }
-        ButtonFlow.Result actions = ButtonFlow.flow(widths, x, actionY, w, Ui.S4, Ui.BTN_H);
-        for (int i = 0; i < keys.size(); i++) {
-            String key = keys.get(i);
-            Runnable action = switch (key) {
-                case "catalog_enable" -> this::toggleEnabled;
-                case "catalog_group_add" -> this::addGroup;
-                case "catalog_group_edit" -> this::editGroup;
-                case "catalog_group_delete" -> this::deleteGroup;
-                case "save" -> this::save;
-                default -> this::onClose;
-            };
-            Button button = Ui.measuredButton(font, "gui.keybindoverview." + key,
-                    "gui.keybindoverview.tooltip." + key, actions.rects().get(i), b -> action.run());
-            if (key.equals("catalog_enable")) {
-                enableButton = button;
-                updateEnableButtonLabel(button);
-            }
-            addRenderableWidget(button);
-        }
-        listBottom = Math.max(listTop + 12, actionY - Ui.S8);
+    }
+
+    private Component enableButtonLabel() {
+        String key = draft.enabled() ? "gui.keybindoverview.catalog_disable" : "gui.keybindoverview.catalog_enable";
+        return Component.literal(Ui.toggle(draft.enabled()) + ModLanguage.get(key))
+                .withStyle(draft.enabled() ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.GRAY);
+    }
+
+    private void updateGroupButtons() {
+        boolean hasSelection = selected >= 0 && selected < draft.groups().size();
+        if (editGroupBtn != null) editGroupBtn.active = hasSelection;
+        if (deleteGroupBtn != null) deleteGroupBtn.active = hasSelection;
     }
 
     private EditBox field(int x, int y, int w, String value, String key) {
@@ -109,13 +168,6 @@ public final class CatalogEditScreen extends Screen {
         draft = draft.enabled(!draft.enabled());
         clearWidgets();
         init();
-    }
-
-    private void updateEnableButtonLabel(Button b) {
-        if (b == null) return;
-        String key = draft.enabled() ? "gui.keybindoverview.catalog_disable" : "gui.keybindoverview.catalog_enable";
-        b.setMessage(net.minecraft.network.chat.Component.literal(ModLanguage.get(key))
-                .withStyle(draft.enabled() ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.GRAY));
     }
 
     private void addGroup() {
@@ -207,8 +259,8 @@ public final class CatalogEditScreen extends Screen {
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.renderBackground(g, mouseX, mouseY, delta);
-        int x = Math.max(0, Ui.narrowX(width) - Ui.S12);
-        int w = Math.min(width - x, Ui.narrowW(width) + 2 * Ui.S12);
+        int x = Math.max(0, formX() - Ui.S12);
+        int w = Math.min(width - x, formW() + 2 * Ui.S12);
         Ui.panel(g, x, Ui.S4, w, height - 2 * Ui.S4, 1f);
     }
 
@@ -238,6 +290,7 @@ public final class CatalogEditScreen extends Screen {
                 int idx = SmoothScroll.rowIndexAt(event.y(), listTop + 1, ROW_H, renderedScroll);
                 if (idx < 0 || idx >= draft.groups().size()) continue;
                 selected = idx;
+                updateGroupButtons();
                 return true;
             }
         }
@@ -255,16 +308,22 @@ public final class CatalogEditScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.render(g, mouseX, mouseY, delta);
-        int x = Ui.narrowX(width);
-        int w = Ui.narrowW(width);
+        int x = formX();
+        int w = formW();
         g.drawCenteredString(font, title, width / 2, Ui.S8, Ui.TEXT);
         Ui.accentRule(g, width / 2, Ui.S8 + font.lineHeight + 2, Ui.ACCENT);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_id"), x, idBox.getY() - 10, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_name"), x, nameBox.getY() - 10, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_author"), x, authorBox.getY() - 10, Ui.TEXT_DIM, false);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_description"), x, descriptionBox.getY() - 10, Ui.TEXT_DIM, false);
-        Ui.divider(g, x, listTop - 13, w, 1f);
-        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_list"), x, listTop - 10, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_id"), idBox.getX(), idBox.getY() - 10, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_name"), nameBox.getX(), nameBox.getY() - 10, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_author"), authorBox.getX(), authorBox.getY() - 10, Ui.TEXT_DIM, false);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_field_description"), descriptionBox.getX(), descriptionBox.getY() - 10, Ui.TEXT_DIM, false);
+        Ui.divider(g, x, groupBarY - 3, w, 1f);
+        g.drawString(font, ModLanguage.get("gui.keybindoverview.catalog_group_list")
+                + " (" + draft.groups().size() + ")", x, groupBarY + 1, Ui.TEXT_DIM, false);
+        Ui.divider(g, x, footerDividerY, w, 1f);
+        if (saveBtn != null) {
+            g.renderOutline(saveBtn.getX() - 1, saveBtn.getY() - 1,
+                    saveBtn.getWidth() + 2, saveBtn.getHeight() + 2, Ui.ACCENT);
+        }
         Ui.innerBox(g, x, listTop, w, Math.max(12, listBottom - listTop), 1f);
         rows.clear();
         int vpTop = listTop + 1;

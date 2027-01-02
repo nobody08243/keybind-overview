@@ -626,6 +626,10 @@ public final class CatalogGroupScreen extends Screen {
         g.drawString(font, KeybindOverviewScreen.clip(font, ModLanguage.get("gui.keybindoverview.catalog_group_description"), descriptionBox.getWidth()),
                 descriptionBox.getX(), lay.descLabel().y() + 1, Anim.alpha(Ui.TEXT_DIM, v), false);
 
+        if (lay != null) {
+            int splitX = (lay.filterButton().right() + lay.clearButton().x()) / 2;
+            Ui.vDivider(g, splitX, lay.filterButton().y() + 3, lay.filterButton().height() - 6, v);
+        }
         Ui.innerBox(g, leftX, leftY, leftW, leftH, v);
         renderLeftPane(g, mouseX, mouseY, v);
         renderStatusLine(g, v);

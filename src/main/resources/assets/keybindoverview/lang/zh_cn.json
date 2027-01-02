@@ -468,5 +468,16 @@
   "gui.keybindoverview.catalog_broken_custom_remove": "移入备份损坏目录",
   "gui.keybindoverview.tooltip.catalog_broken_custom_remove": "把这个无法解析的自定义目录文件移到 backups 备份目录（不删除内容）。",
   "gui.keybindoverview.catalog_broken_custom_removed": "已将损坏目录 %s 移入备份（可撤销）。",
-  "gui.keybindoverview.catalog_broken_custom_warn": "检测到损坏的自定义目录文件：%s（可移入备份或从备份恢复）。"
+  "gui.keybindoverview.catalog_broken_custom_warn": "检测到损坏的自定义目录文件：%s（可移入备份或从备份恢复）。",
+  "gui.keybindoverview.menu_more": "更多",
+  "gui.keybindoverview.tooltip.menu_more": "打开菜单：导出当前快照、进入预设与快照，或切换色盲配色。",
+  "gui.keybindoverview.overview_footer_hint": "左键改绑 · 右键共存 · 中键分组 · Esc 返回",
+  "gui.keybindoverview.kb_combo_filter_label": "组合筛选",
+  "gui.keybindoverview.kb_layout_short": "布局：%s",
+  "gui.keybindoverview.kb_mod_ctrl": "Ctrl",
+  "gui.keybindoverview.kb_mod_shift": "Shift",
+  "gui.keybindoverview.kb_mod_alt": "Alt",
+  "gui.keybindoverview.kb_mod_win": "Win",
+  "gui.keybindoverview.catalog_restore_default_short": "重置默认",
+  "gui.keybindoverview.catalog_selected_label": "所选目录"
 }

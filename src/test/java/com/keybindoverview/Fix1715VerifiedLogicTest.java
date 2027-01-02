@@ -44,7 +44,7 @@ class Fix1715VerifiedLogicTest {
         for (String loc : List.of("en_us", "zh_cn", "zh_tw")) {
             Path p = Path.of("src/main/resources/assets/keybindoverview/lang", loc + ".json");
             var obj = JsonParser.parseString(Files.readString(p)).getAsJsonObject();
-            assertEquals(470, obj.size(), loc);
+            assertEquals(481, obj.size(), loc);
             for (String k : List.of("menu_custom_group", "tooltip.custom_group", "default_catalog_repair",
                     "default_catalog_repaired", "default_catalog_restored", "default_catalog_already_ok",
                     "default_catalog_restore_failed", "undo_partial", "undo_failed", "list_empty_toast")) {

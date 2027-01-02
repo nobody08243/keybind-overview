@@ -84,12 +84,16 @@ public final class CoexistenceFilter {
                     Binding a = bucket.get(i);
                     Binding b = bucket.get(j);
                     if (a.signature().equals(b.signature())) continue;
-                    if (a.modifierAware() && b.modifierAware()) {
-                        // Amecs compares the complete chord, not a shared primary key/modifier.
+                    if (a.modifierAware() && b.modifierAware()
+                            && hasModifierKey(a.keys()) && hasModifierKey(b.keys())) {
+                        // Amecs compares the complete chord only when both sides actually carry
+                        // non-empty modifiers; bare Amecs bindings use the same rule as bare keys.
                         continue;
                     }
                     boolean sameGroup = java.util.Objects.equals(a.modId(), b.modId());
-                    if (!sameGroup && modifier && !a.vanilla() && !b.vanilla()) continue;
+                    if (!sameGroup && modifier
+                            && (!a.vanilla() || a.modifierAware())
+                            && (!b.vanilla() || b.modifierAware())) continue;
                     put(out, a, b, sameGroup ? Level.SOFT : Level.POTENTIAL);
                 }
             }
@@ -144,6 +148,15 @@ public final class CoexistenceFilter {
 
     private static Level stronger(Level a, Level b) {
         return a.ordinal() >= b.ordinal() ? a : b;
+    }
+
+    /** True when any key in the collection is a Ctrl/Shift/Alt/Win modifier. */
+    public static boolean hasModifierKey(Collection<String> keys) {
+        if (keys == null || keys.isEmpty()) return false;
+        for (String key : keys) {
+            if (key != null && isModifier(key)) return true;
+        }
+        return false;
     }
 
     private static boolean isModifier(String key) {

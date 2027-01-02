@@ -47,7 +47,7 @@ class CoexistenceFusionExtraTest {
         CoexistenceWizardLayout.Panel a = CoexistenceWizardLayout.compute(960, 540);
         CoexistenceWizardLayout.Panel b = CoexistenceWizardLayout.computeForToolbar(960, 540, List.of());
         assertEquals(a, b);
-        assertEquals(40, a.viewportTop() - a.panelY());
+        assertEquals(42, a.viewportTop() - a.panelY());
     }
 
     @Test

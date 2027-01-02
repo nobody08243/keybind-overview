@@ -34,6 +34,7 @@
 	"icon": "assets/keybindoverview/icon.png",
 	"suggests": {
 		"malilib": "*",
+		"lpctools": "*",
 		"commandkeys": "*",
 		"inventoryprofilesnext": "*",
 		"amecs": "*"

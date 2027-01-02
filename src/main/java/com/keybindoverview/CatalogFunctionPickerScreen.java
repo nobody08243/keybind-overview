@@ -61,20 +61,31 @@ public final class CatalogFunctionPickerScreen extends Screen {
         search.setResponder(value -> applyFilter());
         Ui.tooltip(search, "gui.keybindoverview.tooltip.catalog_function_search");
         addRenderableWidget(search);
-        List<String> keys = List.of("catalog_function_done", "cancel");
-        List<Integer> widths = keys.stream().map(k -> Ui.measuredWidth(font,
-                ModLanguage.text("gui.keybindoverview." + k))).toList();
-        ButtonFlow.Result actions = ButtonFlow.flow(widths, x, height - Ui.BTN_H - Ui.S8,
-                w, Ui.S4, Ui.BTN_H);
-        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_function_done",
-                "gui.keybindoverview.tooltip.catalog_function_done", actions.rects().get(0),
-                b -> onDone.accept(List.copyOf(selected.values()))));
-        addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.cancel",
-                "gui.keybindoverview.tooltip.cancel", actions.rects().get(1), b -> onClose()));
+        int actionY = height - Ui.BTN_H - Ui.S8;
+        int doneW = Math.max(68, Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.catalog_function_done")));
+        int cancelW = Math.max(54, Ui.measuredWidth(font, ModLanguage.text("gui.keybindoverview.cancel")));
+        if (doneW + cancelW + Ui.S8 <= w) {
+            int doneX = x + w - doneW;
+            int cancelX = doneX - Ui.S4 - cancelW;
+            addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.cancel"),
+                    "gui.keybindoverview.tooltip.cancel", cancelX, actionY, cancelW, Ui.BTN_H, b -> onClose()));
+            doneBtn = addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.catalog_function_done"),
+                    "gui.keybindoverview.tooltip.catalog_function_done", doneX, actionY, doneW, Ui.BTN_H,
+                    b -> onDone.accept(List.copyOf(selected.values()))));
+        } else {
+            ButtonFlow.Result actions = ButtonFlow.flow(List.of(cancelW, doneW), x, actionY, w, Ui.S4, Ui.BTN_H);
+            addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.cancel",
+                    "gui.keybindoverview.tooltip.cancel", actions.rects().get(0), b -> onClose()));
+            doneBtn = addRenderableWidget(Ui.measuredButton(font, "gui.keybindoverview.catalog_function_done",
+                    "gui.keybindoverview.tooltip.catalog_function_done", actions.rects().get(1),
+                    b -> onDone.accept(List.copyOf(selected.values()))));
+        }
         listTop = 58;
-        listBottom = Math.max(listTop + ROW_H, actions.rects().get(0).y() - 20);
+        listBottom = Math.max(listTop + ROW_H, actionY - 10);
         applyFilter();
     }
+
+    private net.minecraft.client.gui.components.Button doneBtn;
 
     private void applyFilter() {
         String query = search == null ? "" : search.getValue().trim();
@@ -189,6 +200,11 @@ public final class CatalogFunctionPickerScreen extends Screen {
         if (filtered.isEmpty()) {
             String empty = KeybindOverviewScreen.clip(font, ModLanguage.get("gui.keybindoverview.catalog_function_empty"), Math.max(40, w - Ui.S16));
             g.drawCenteredString(font, empty, x + w / 2, vpTop + Math.max(6, (vpH - font.lineHeight) / 2), Ui.TEXT_DIM);
+        }
+        Ui.divider(g, x, listBottom + 4, w, 1f);
+        if (doneBtn != null && !selected.isEmpty()) {
+            g.renderOutline(doneBtn.getX() - 1, doneBtn.getY() - 1,
+                    doneBtn.getWidth() + 2, doneBtn.getHeight() + 2, Ui.ACCENT);
         }
     }
 

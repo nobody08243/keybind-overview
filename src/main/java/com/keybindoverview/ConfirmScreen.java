@@ -61,18 +61,22 @@ public class ConfirmScreen extends Screen {
         Ui.panel(g, x, panelTop(), w, panelHeight(), transition.visibility());
     }
 
+    private Button yesBtn;
+
     @Override
     protected void init() {
         int w = Ui.dialogW(this.width);
         int x = Ui.dialogX(this.width);
-        List<Integer> widths = List.of(Ui.measuredWidth(font, yesLabel), Ui.measuredWidth(font, noLabel));
-        int rowW = Math.min(w - 2 * Ui.S12, widths.get(0) + widths.get(1) + Ui.S4);
+        int rowW = Math.min(w - 2 * Ui.S12, 220);
         int rowX = x + (w - rowW) / 2;
-        ButtonFlow.Result flow = ButtonFlow.flow(widths, rowX, buttonY(), rowW, Ui.S4, Ui.BTN_H);
-        Button yes = Ui.button(font, yesLabel, "gui.keybindoverview.tooltip.confirm_yes",
-                flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> confirm());
-        Button no = Ui.button(font, noLabel, "gui.keybindoverview.tooltip.confirm_no",
-                flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> cancel());
+        List<ButtonFlow.Rect> row = CoexistenceFooterLayout.rowRects(rowX, rowW, buttonY(), Ui.BTN_H, Ui.S8, 2);
+        Button yes = Ui.button(font, Ui.fittedLabel(font, yesLabel, row.get(0).width()),
+                "gui.keybindoverview.tooltip.confirm_yes",
+                row.get(0).x(), row.get(0).y(), row.get(0).width(), Ui.BTN_H, b -> confirm());
+        Button no = Ui.button(font, Ui.fittedLabel(font, noLabel, row.get(1).width()),
+                "gui.keybindoverview.tooltip.confirm_no",
+                row.get(1).x(), row.get(1).y(), row.get(1).width(), Ui.BTN_H, b -> cancel());
+        yesBtn = yes;
         addRenderableWidget(yes);
         addRenderableWidget(no);
         setFocused(danger ? no : yes);
@@ -152,6 +156,11 @@ public class ConfirmScreen extends Screen {
             if (y > maxY) break;
             g.drawCenteredString(this.font, line, this.width / 2, y, Anim.alpha(Ui.TEXT_DIM, v));
             y += this.font.lineHeight + 2;
+        }
+        Ui.divider(g, Ui.dialogX(this.width) + Ui.S12, buttonY() - 6, Ui.dialogW(this.width) - 2 * Ui.S12, v);
+        if (yesBtn != null && danger) {
+            g.renderOutline(yesBtn.getX() - 1, yesBtn.getY() - 1,
+                    yesBtn.getWidth() + 2, yesBtn.getHeight() + 2, Anim.alpha(Ui.HARD, v));
         }
         int overlay = transition.overlayArgb();
         if (overlay != 0) {

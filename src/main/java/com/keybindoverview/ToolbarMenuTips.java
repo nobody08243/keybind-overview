@@ -8,6 +8,7 @@ public final class ToolbarMenuTips {
 
     public static final String TIP_EXPORT_SNAPSHOT = "gui.keybindoverview.tooltip.export";
     public static final String TIP_PRESETS = "gui.keybindoverview.tooltip.profiles";
+    public static final String TIP_COLORBLIND = "gui.keybindoverview.tooltip.colorblind";
     public static final String TIP_GROUP_WIZARD = "gui.keybindoverview.tooltip.menu_coexistence_item";
     public static final String TIP_GROUP_CUSTOM = "gui.keybindoverview.tooltip.custom_group";
     public static final String TIP_COEXISTENCE = "gui.keybindoverview.tooltip.menu_coexistence_item";
@@ -18,7 +19,9 @@ public final class ToolbarMenuTips {
 
     public static List<String> labelKeysForMenu(String menuId) {
         if ("io".equals(menuId)) {
-            return List.of("gui.keybindoverview.export_snapshot", "gui.keybindoverview.presets_short");
+            return List.of("gui.keybindoverview.export_snapshot",
+                    "gui.keybindoverview.presets_short",
+                    "gui.keybindoverview.colorblind_short");
         }
         if ("groups".equals(menuId)) {
             return List.of("gui.keybindoverview.menu_coexistence", "gui.keybindoverview.menu_custom_group");
@@ -27,7 +30,7 @@ public final class ToolbarMenuTips {
     }
 
     public static List<String> tooltipKeysForMenu(String menuId) {
-        if ("io".equals(menuId)) return List.of(TIP_EXPORT_SNAPSHOT, TIP_PRESETS);
+        if ("io".equals(menuId)) return List.of(TIP_EXPORT_SNAPSHOT, TIP_PRESETS, TIP_COLORBLIND);
         if ("groups".equals(menuId)) return List.of(TIP_COEXISTENCE, TIP_GROUP_CUSTOM);
         return List.of();
     }

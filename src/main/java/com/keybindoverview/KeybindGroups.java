@@ -244,7 +244,9 @@ public final class KeybindGroups {
         Set<String> usedIds = new HashSet<>();
         Set<String> usedRuleIds = new HashSet<>();
         Map<String, KeyMapping> all = KeyMappingAllAccessor.keybindOverview$getAll();
-        List<MalilibCompat.MalilibHotkey> malilib = MalilibCompat.collect();
+        Set<Object> seenMalilibKeybinds = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        List<MalilibCompat.MalilibHotkey> malilib = MalilibCompat.collect(seenMalilibKeybinds);
+        List<LpctoolsCompat.LpcHotkey> lpctools = LpctoolsCompat.collect(seenMalilibKeybinds);
         CommandKeysAdapter.Result adapter = CommandKeysAdapter.read(mc);
 
         List<Raw> raws = new ArrayList<>();
@@ -275,7 +277,9 @@ public final class KeybindGroups {
                     : km.getTranslatedKeyMessage().getString();
             r.saveKey = km.saveString();
             AmecsCompat.Modifiers amecs = AmecsCompat.readBoundModifiers(km);
-            r.modifierAware = amecs != null;
+            // Only bindings with active non-empty Amecs modifiers participate in full-chord
+            // exemption; bare Amecs bindings use the same conflict rule as regular bare keys.
+            r.modifierAware = AmecsCompat.hasModifiers(amecs);
             r.extras = amecs == null ? List.of() : amecs.extraSaveKeys();
             r.description = resolveVanillaDescription(km.getName());
             r.unbound = km.isUnbound();
@@ -320,6 +324,34 @@ public final class KeybindGroups {
             r.liveHotkey = h.hotkey();
             raws.add(r);
             groupNames.putIfAbsent(r.groupKey, modNameFallback(h.modName(), byId));
+        }
+
+        // 2b) LPCTools hotkeys registered via IKeybindManager without KeybindCategory
+        for (LpctoolsCompat.LpcHotkey h : lpctools) {
+            Raw r = new Raw();
+            r.baseId = "lpctools:" + h.stableKey();
+            r.ruleId = uniqueId(usedRuleIds, r.baseId);
+            r.groupKey = resolveModNameToGroupKey(LpctoolsCompat.MOD_ID, byId, modByNormName, true);
+            r.functionModId = LpctoolsCompat.MOD_ID;
+            String entryOverride = KeybindColors.groupOverride(r.baseId);
+            if (entryOverride != null && !entryOverride.isBlank()) r.groupKey = entryOverride;
+            r.rawName = h.configName();
+            r.display = (h.displayName() != null && !h.displayName().isBlank())
+                    ? h.displayName()
+                    : ModLanguage.bindingName(LpctoolsCompat.MOD_ID, h.configName());
+            r.description = h.description();
+            r.id = uniqueId(usedIds, r.baseId);
+            r.keyText = h.unbound()
+                    ? ModLanguage.get("gui.keybindoverview.unbound")
+                    : comboDisplay(h.primarySaveKey(), h.extraSaveKeys());
+            r.saveKey = h.primarySaveKey();
+            r.extras = h.extraSaveKeys();
+            r.unbound = h.unbound();
+            r.isDefault = h.isDefault();
+            r.modifierAware = false;
+            r.liveHotkey = h.handle();
+            raws.add(r);
+            groupNames.putIfAbsent(r.groupKey, modNameFallback(LpctoolsCompat.MOD_ID, byId));
         }
 
         // 3) Command Keys adapter entries (single "commandkeys" group, read-only)
@@ -529,13 +561,17 @@ public final class KeybindGroups {
                 for (int j = i + 1; j < bucket.size(); j++) {
                     Raw b = bucket.get(j);
                     if (a.sig.equals(b.sig)) continue; // already handled above
-                    if (a.modifierAware && b.modifierAware) {
-                        // Amecs matches the complete chord. Different chords sharing either a main
-                        // key or only a modifier (Alt+I / I, Alt+I / Ctrl+I) are not collisions.
+                    if (a.modifierAware && b.modifierAware
+                            && CoexistenceFilter.hasModifierKey(a.keySet())
+                            && CoexistenceFilter.hasModifierKey(b.keySet())) {
+                        // Amecs matches the complete chord only when both bindings actually carry
+                        // non-empty modifiers; bare Amecs bindings use the same rule as bare keys.
                         continue;
                     }
-            boolean sameGroup = java.util.Objects.equals(a.functionModId != null ? a.functionModId : a.groupKey, b.functionModId != null ? b.functionModId : b.groupKey);
-                    if (!sameGroup && sharedKeyIsModifier && a.source == null && b.source == null) {
+                    boolean sameGroup = java.util.Objects.equals(a.functionModId != null ? a.functionModId : a.groupKey, b.functionModId != null ? b.functionModId : b.groupKey);
+                    if (!sameGroup && sharedKeyIsModifier
+                            && (a.source == null || a.modifierAware)
+                            && (b.source == null || b.modifierAware)) {
                         // Two combos that merely both use Ctrl are not a collision.
                         continue;
                     }

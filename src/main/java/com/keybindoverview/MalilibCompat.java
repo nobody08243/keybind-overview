@@ -34,6 +34,11 @@ public final class MalilibCompat {
     private MalilibCompat() {}
 
     public static List<MalilibHotkey> collect() {
+        return collect(null);
+    }
+
+    /** Collects standard malilib KeybindCategory hotkeys and records their live IKeybind objects. */
+    static List<MalilibHotkey> collect(java.util.Set<Object> seenKeybinds) {
         List<MalilibHotkey> out = new ArrayList<>();
         if (!FabricLoader.getInstance().isModLoaded("malilib")) return out;
         try {
@@ -48,6 +53,7 @@ public final class MalilibCompat {
                     for (Object hotkey : hotkeys) {
                         try {
                             Object keybind = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
+                            if (seenKeybinds != null && keybind != null) seenKeybinds.add(keybind);
                             String configName = (String) hotkey.getClass().getMethod("getName").invoke(hotkey);
                             String guiDisplayName = readDisplayText(hotkey, "getConfigGuiDisplayName");
                             String translatedName = readDisplayText(hotkey, "getTranslatedName");
@@ -101,7 +107,7 @@ public final class MalilibCompat {
     }
 
     /** Reads a String or Minecraft Component while preserving legacy/RGB color formatting. */
-    private static String readDisplayText(Object target, String method) {
+    static String readDisplayText(Object target, String method) {
         try {
             Object value = target.getClass().getMethod(method).invoke(target);
             if (value instanceof String s) return s.isBlank() ? null : s;
@@ -116,7 +122,7 @@ public final class MalilibCompat {
     }
 
     /** Reads comment text from malilib/masa/tweakermore config objects (String or Component). */
-    private static String readComment(Object hotkey) {
+    static String readComment(Object hotkey) {
         for (String method : new String[]{"getComment", "getTranslatedComment", "getCommentComponent"}) {
             String value = readDisplayText(hotkey, method);
             if (value != null && !value.isBlank()) return value;
@@ -293,7 +299,7 @@ public final class MalilibCompat {
     }
 
     /** Maps malilib key codes (positive = GLFW key, -100..-93 = mouse buttons) to InputConstants names. */
-    private static String keyCodeToSaveKey(int code) {
+    static String keyCodeToSaveKey(int code) {
         if (code >= -100 && code <= -90) {
             return InputConstantsHolder.MOUSE.getOrCreate(code + 100).getName();
         }
@@ -305,6 +311,15 @@ public final class MalilibCompat {
     private static Boolean readIsDefault(Object hotkey) {
         try {
             Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
+            return readIsDefaultFromKeybind(kb);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Boolean readIsDefaultFromKeybind(Object kb) {
+        if (kb == null) return null;
+        try {
             try {
                 Object v = kb.getClass().getMethod("isModified").invoke(kb);
                 if (v instanceof Boolean b) return !b;
@@ -325,8 +340,20 @@ public final class MalilibCompat {
 
     /** Reads the raw storage string of a malilib keybind for exact undo. */
     public static String getHotkeyStringValue(Object hotkey) {
+        if (hotkey instanceof LpctoolsCompat.LiveHandle lpc) {
+            return LpctoolsCompat.getStringValue(lpc);
+        }
         try {
             Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
+            return readKeybindString(kb);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static String readKeybindString(Object kb) {
+        if (kb == null) return null;
+        try {
             Object v = kb.getClass().getMethod("getStringValue").invoke(kb);
             return v instanceof String s ? s : null;
         } catch (Throwable t) {
@@ -336,14 +363,16 @@ public final class MalilibCompat {
 
     /** Restores a malilib keybind to an exact storage string (used by Undo). */
     public static boolean setHotkeyStringValue(Object hotkey, String value) {
+        if (hotkey instanceof LpctoolsCompat.LiveHandle lpc) {
+            return LpctoolsCompat.setStringValue(lpc, value);
+        }
         if (value == null) {
             LOGGER.warn("Skipping malilib hotkey restore because raw snapshot value is unavailable");
             return false;
         }
         try {
             Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
-            kb.getClass().getMethod("setValueFromString", String.class).invoke(kb, value);
-            kb.getClass().getMethod("markDirty").invoke(kb);
+            if (!setKeybindString(kb, value)) return false;
             saveMalilibConfigs();
             return true;
         } catch (Throwable t) {
@@ -352,12 +381,26 @@ public final class MalilibCompat {
         }
     }
 
+    static boolean setKeybindString(Object kb, String value) {
+        if (kb == null || value == null) return false;
+        try {
+            kb.getClass().getMethod("setValueFromString", String.class).invoke(kb, value);
+            kb.getClass().getMethod("markDirty").invoke(kb);
+            return true;
+        } catch (Throwable t) {
+            LogSanitizer.warn(LOGGER, "Failed to apply malilib keybind string {}", t, value);
+            return false;
+        }
+    }
+
     /** Clears all keys on a malilib hotkey (unbind). */
     public static boolean unbindLive(Object hotkey) {
+        if (hotkey instanceof LpctoolsCompat.LiveHandle lpc) {
+            return LpctoolsCompat.unbind(lpc);
+        }
         try {
             Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
-            kb.getClass().getMethod("clearKeys").invoke(kb);
-            kb.getClass().getMethod("markDirty").invoke(kb);
+            if (!unbindKeybind(kb)) return false;
             saveMalilibConfigs();
             return true;
         } catch (Throwable t) {
@@ -366,8 +409,20 @@ public final class MalilibCompat {
         }
     }
 
+    static boolean unbindKeybind(Object kb) {
+        if (kb == null) return false;
+        try {
+            kb.getClass().getMethod("clearKeys").invoke(kb);
+            kb.getClass().getMethod("markDirty").invoke(kb);
+            return true;
+        } catch (Throwable t) {
+            LogSanitizer.warn(LOGGER, "Failed to clear malilib keybind {}", t, kb);
+            return false;
+        }
+    }
+
     /** Best-effort immediate save via malilib ConfigManager after live rebind/reset. */
-    private static void saveMalilibConfigs() {
+    static void saveMalilibConfigs() {
         try {
             Class<?> cmClass = Class.forName("fi.dy.masa.malilib.config.ConfigManager");
             Object cm = cmClass.getMethod("getInstance").invoke(null);
@@ -395,74 +450,94 @@ public final class MalilibCompat {
      * destroyed existing combos; the whole combo is now written as-is.
      */
     public static boolean rebindLiveCombo(Object hotkey, int[] glfwCodes) {
+        if (hotkey instanceof LpctoolsCompat.LiveHandle lpc) {
+            return LpctoolsCompat.rebindCombo(lpc, glfwCodes);
+        }
         if (glfwCodes == null || glfwCodes.length == 0) return false;
-        String previous = null;
-        Object kb = null;
         try {
-            kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
-            try {
-                Object v = kb.getClass().getMethod("getStringValue").invoke(kb);
-                if (v instanceof String str) previous = str;
-            } catch (Throwable ignored) {
-                // no readable previous value; rollback below becomes best effort
-            }
-            kb.getClass().getMethod("clearKeys").invoke(kb);
-            Method addKey = kb.getClass().getMethod("addKey", int.class);
-            for (int code : glfwCodes) {
-                if (code >= 0) addKey.invoke(kb, code);
-            }
-            kb.getClass().getMethod("markDirty").invoke(kb);
+            Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
+            if (!rebindKeybindCombo(kb, glfwCodes)) return false;
             saveMalilibConfigs();
             return true;
         } catch (Throwable t) {
-            // The keybind may already have been cleared - put the old value back instead of
-            // leaving the player with a half-applied (or empty) hotkey.
-            if (kb != null && previous != null) {
-                try {
-                    kb.getClass().getMethod("setValueFromString", String.class).invoke(kb, previous);
-                    kb.getClass().getMethod("markDirty").invoke(kb);
-                    saveMalilibConfigs();
-                } catch (Throwable ignored) {
-                    LOGGER.warn("Could not roll back malilib hotkey after a failed rebind");
-                }
-            }
             LogSanitizer.warn(LOGGER, "Failed to rebind malilib hotkey {} to combo {}",
                     t, hotkey, java.util.Arrays.toString(glfwCodes));
             return false;
         }
     }
 
+    static boolean rebindKeybindCombo(Object kb, int[] glfwCodes) {
+        if (kb == null || glfwCodes == null || glfwCodes.length == 0) return false;
+        String previous = readKeybindString(kb);
+        try {
+            kb.getClass().getMethod("clearKeys").invoke(kb);
+            Method addKey = kb.getClass().getMethod("addKey", int.class);
+            for (int code : glfwCodes) {
+                if (code >= 0) addKey.invoke(kb, code);
+            }
+            kb.getClass().getMethod("markDirty").invoke(kb);
+            return true;
+        } catch (Throwable t) {
+            if (previous != null) {
+                try {
+                    kb.getClass().getMethod("setValueFromString", String.class).invoke(kb, previous);
+                    kb.getClass().getMethod("markDirty").invoke(kb);
+                } catch (Throwable ignored) {
+                    LOGGER.warn("Could not roll back malilib keybind after a failed rebind");
+                }
+            }
+            LogSanitizer.warn(LOGGER, "Failed to rebind malilib keybind {} to combo {}",
+                    t, kb, java.util.Arrays.toString(glfwCodes));
+            return false;
+        }
+    }
+
     /** Restores a malilib hotkey to its configured default (supports ConfigHotkey & ConfigBooleanHotkeyed). */
     public static boolean restoreDefaultLive(Object hotkey) {
+        if (hotkey instanceof LpctoolsCompat.LiveHandle lpc) {
+            return LpctoolsCompat.restoreDefault(lpc);
+        }
         try {
             Object kb = hotkey.getClass().getMethod("getKeybind").invoke(hotkey);
-            // 1) IKeybind.resetToDefault() works on both ConfigHotkey and ConfigBooleanHotkeyed
+            if (!restoreKeybindDefault(kb, hotkey)) return false;
+            saveMalilibConfigs();
+            return true;
+        } catch (Throwable t) {
+            LogSanitizer.warn(LOGGER, "Failed to restore default for malilib hotkey {}", t, hotkey);
+            return false;
+        }
+    }
+
+    static boolean restoreKeybindDefault(Object kb, Object hotkey) {
+        if (kb == null) return false;
+        try {
             try {
                 Method m = kb.getClass().getMethod("resetToDefault");
                 m.invoke(kb);
                 kb.getClass().getMethod("markDirty").invoke(kb);
-                saveMalilibConfigs();
                 return true;
             } catch (NoSuchMethodException ignored) {
             }
-            // 2) Fallback: read default string from hotkey or keybind
             String def = invokeOptionalString(kb, "getDefaultStringValue");
-            if (def == null) def = invokeOptionalString(hotkey, "getDefaultHotkeyStringValue");
-            if (def == null) def = invokeOptionalString(hotkey, "getDefaultStringValue");
+            if (def == null && hotkey != null) def = invokeOptionalString(hotkey, "getDefaultHotkeyStringValue");
+            if (def == null && hotkey != null) def = invokeOptionalString(hotkey, "getDefaultStringValue");
             if (def != null) {
                 try {
                     kb.getClass().getMethod("setValueFromString", String.class).invoke(kb, def);
                 } catch (NoSuchMethodException ignored) {
-                    hotkey.getClass().getMethod("setValueFromString", String.class).invoke(hotkey, def);
+                    if (hotkey != null) {
+                        hotkey.getClass().getMethod("setValueFromString", String.class).invoke(hotkey, def);
+                    } else {
+                        throw ignored;
+                    }
                 }
                 kb.getClass().getMethod("markDirty").invoke(kb);
-                saveMalilibConfigs();
                 return true;
             }
-            LOGGER.warn("Could not find default reset method for malilib hotkey {}", hotkey.getClass().getName());
+            LOGGER.warn("Could not find default reset method for malilib keybind {}", kb.getClass().getName());
             return false;
         } catch (Throwable t) {
-            LogSanitizer.warn(LOGGER, "Failed to restore default for malilib hotkey {}", t, hotkey);
+            LogSanitizer.warn(LOGGER, "Failed to restore default for malilib keybind {}", t, kb);
             return false;
         }
     }

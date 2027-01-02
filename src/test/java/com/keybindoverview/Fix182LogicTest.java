@@ -168,7 +168,7 @@ public class Fix182LogicTest {
         JsonObject en = JsonParser.parseString(Files.readString(base.resolve("en_us.json"), StandardCharsets.UTF_8)).getAsJsonObject();
         JsonObject cn = JsonParser.parseString(Files.readString(base.resolve("zh_cn.json"), StandardCharsets.UTF_8)).getAsJsonObject();
         JsonObject tw = JsonParser.parseString(Files.readString(base.resolve("zh_tw.json"), StandardCharsets.UTF_8)).getAsJsonObject();
-        assertEquals(470, en.size());
+        assertEquals(481, en.size());
         assertEquals(en.keySet(), cn.keySet());
         assertEquals(en.keySet(), tw.keySet());
         assertTrue(cn.has("gui.keybindoverview.tooltip.wizard_restore_default"));

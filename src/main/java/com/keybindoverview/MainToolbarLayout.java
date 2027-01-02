@@ -14,7 +14,12 @@ public final class MainToolbarLayout {
     }
 
     public record Layout(List<Rect> row1, List<Rect> row2, int listTop, int listBottom,
-                         Rect hintButton, int bodyHeight) {
+                         Rect hintButton, int bodyHeight, int row2SplitX) {
+        public Layout(List<Rect> row1, List<Rect> row2, int listTop, int listBottom,
+                      Rect hintButton, int bodyHeight) {
+            this(row1, row2, listTop, listBottom, hintButton, bodyHeight, -1);
+        }
+
         public List<Rect> all() {
             List<Rect> all = new ArrayList<>(row1);
             all.addAll(row2);
@@ -22,10 +27,26 @@ public final class MainToolbarLayout {
         }
     }
 
+    /** Backwards-compatible two-row computation (no split cluster gap, hint anchored on row 2 end). */
     public static Layout compute(int contentX, int contentW, int screenH, int btnH, int gap,
                                  double searchFraction, double[] row1OtherWeights, double[] row2Weights,
                                  int hintW) {
-        int topY = 24;
+        return computeSplit(contentX, contentW, screenH, btnH, gap, searchFraction,
+                row1OtherWeights, row2Weights, -1, false, hintW);
+    }
+
+    /**
+     * Clean two-row toolbar layout with optional top-right header help button and an optional
+     * visual cluster divider in row 2 (splitting left controls from right tool menus).
+     *
+     * @param row2SplitAfter number of buttons in the left cluster of row 2 (-1 for uniform spacing)
+     * @param headerHint     true to place the compact help button in the header bar top-right
+     */
+    public static Layout computeSplit(int contentX, int contentW, int screenH, int btnH, int gap,
+                                      double searchFraction, double[] row1OtherWeights,
+                                      double[] row2Weights, int row2SplitAfter,
+                                      boolean headerHint, int hintW) {
+        int topY = 26;
         int searchW = (int) Math.round(contentW * searchFraction);
         int maxSearch = Math.max(24, contentW - row1OtherWeights.length * gap - row1OtherWeights.length * 24);
         searchW = Math.max(Math.min(24, contentW / 4), Math.min(searchW, maxSearch));
@@ -36,13 +57,61 @@ public final class MainToolbarLayout {
         row1.addAll(distribute(restX, topY, restW, btnH, gap, row1OtherWeights));
 
         int row2Y = topY + btnH + gap;
-        List<Rect> row2 = distribute(contentX, row2Y, contentW, btnH, gap, row2Weights);
-        int listTop = row2Y + btnH + 8;
+        List<Rect> row2 = new ArrayList<>();
+        int splitX = -1;
+        if (row2SplitAfter > 0 && row2SplitAfter < row2Weights.length) {
+            int n = row2Weights.length;
+            double leftSum = 0;
+            double rightSum = 0;
+            for (int i = 0; i < row2SplitAfter; i++) leftSum += Math.max(1.0, row2Weights[i]);
+            for (int i = row2SplitAfter; i < n; i++) rightSum += Math.max(1.0, row2Weights[i]);
+            int clusterGap = contentW >= 460 ? Math.max(gap + 8, 12) : gap;
+            int minGaps = (n - 2) * gap + clusterGap;
+            int availButtons = Math.max(n, contentW - minGaps);
+            int totalIdeal = (int) Math.round(leftSum + rightSum);
+            int leftW;
+            int rightW;
+            if (contentW >= 540 && totalIdeal + minGaps + 16 < contentW) {
+                // Spacious screen: keep buttons sleek and proportional with calm breathing room.
+                int extra = contentW - (totalIdeal + minGaps);
+                int leftPad = Math.min(extra / 2, 20 * row2SplitAfter);
+                int rightPad = Math.min(extra - leftPad, 20 * (n - row2SplitAfter));
+                leftW = (int) Math.round(leftSum) + (row2SplitAfter - 1) * gap + leftPad;
+                rightW = (int) Math.round(rightSum) + (n - row2SplitAfter - 1) * gap + rightPad;
+                row2.addAll(distribute(contentX, row2Y, leftW, btnH, gap,
+                        java.util.Arrays.copyOfRange(row2Weights, 0, row2SplitAfter)));
+                int rightX = contentX + contentW - rightW;
+                row2.addAll(distribute(rightX, row2Y, rightW, btnH, gap,
+                        java.util.Arrays.copyOfRange(row2Weights, row2SplitAfter, n)));
+                int leftEnd = contentX + leftW;
+                splitX = (leftEnd + rightX) / 2;
+            } else {
+                leftW = Math.max(row2SplitAfter, (int) Math.round(availButtons * leftSum / (leftSum + rightSum)))
+                        + (row2SplitAfter - 1) * gap;
+                rightW = Math.max(n - row2SplitAfter, contentW - leftW - clusterGap);
+                row2.addAll(distribute(contentX, row2Y, leftW, btnH, gap,
+                        java.util.Arrays.copyOfRange(row2Weights, 0, row2SplitAfter)));
+                int rightX = contentX + leftW + clusterGap;
+                row2.addAll(distribute(rightX, row2Y, rightW, btnH, gap,
+                        java.util.Arrays.copyOfRange(row2Weights, row2SplitAfter, n)));
+                splitX = contentX + leftW + clusterGap / 2;
+            }
+        } else {
+            row2.addAll(distribute(contentX, row2Y, contentW, btnH, gap, row2Weights));
+        }
+
+        int listTop = row2Y + btnH + 9;
         int hintY = screenH - btnH - 8;
-        int hw = Math.min(Math.max(24, hintW), Math.max(24, contentW / 3));
-        Rect hint = row2.isEmpty() ? (new Rect(contentX + contentW - hw, hintY, hw, btnH)) : row2.get(row2.size() - 1);
+        Rect hint;
+        if (headerHint) {
+            int hw = Math.max(18, Math.min(26, hintW));
+            hint = new Rect(contentX + contentW - hw, 4, hw, 18);
+        } else {
+            int hw = Math.min(Math.max(24, hintW), Math.max(24, contentW / 3));
+            hint = row2.isEmpty() ? new Rect(contentX + contentW - hw, hintY, hw, btnH) : row2.get(row2.size() - 1);
+        }
         int listBottom = hintY - 6;
-        return new Layout(row1, row2, listTop, listBottom, hint, Math.max(20, listBottom - listTop));
+        return new Layout(row1, row2, listTop, listBottom, hint, Math.max(20, listBottom - listTop), splitX);
     }
 
     private static List<Rect> distribute(int startX, int y, int totalW, int h, int gap, double[] weights) {

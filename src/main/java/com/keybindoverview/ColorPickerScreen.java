@@ -60,18 +60,21 @@ public class ColorPickerScreen extends Screen {
             }
         }
         int w = gridWidth();
-        int by = gridY() + gridRows() * (SWATCH + Ui.S4) + 28;
-        Component reset = ModLanguage.text("gui.keybindoverview.reset");
-        Component cancel = ModLanguage.text("gui.keybindoverview.cancel");
-        ButtonFlow.Result flow = ButtonFlow.flow(List.of(Ui.measuredWidth(font, reset), Ui.measuredWidth(font, cancel)),
-                this.width / 2 - w / 2, by, w, Ui.S4, Ui.BTN_H);
-        addRenderableWidget(Ui.button(font, reset, "gui.keybindoverview.tooltip.color_reset",
-                flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> {
+        int by = gridY() + gridRows() * (SWATCH + Ui.S4) + 32;
+        int btnRowW = Math.min(w, 220);
+        int bx = this.width / 2 - btnRowW / 2;
+        List<ButtonFlow.Rect> row = CoexistenceFooterLayout.rowRects(bx, btnRowW, by, Ui.BTN_H, Ui.S8, 2);
+        addRenderableWidget(Ui.button(font,
+                Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.reset"), row.get(0).width()),
+                "gui.keybindoverview.tooltip.color_reset",
+                row.get(0).x(), row.get(0).y(), row.get(0).width(), Ui.BTN_H, b -> {
             KeybindColors.reset(groupKey);
             back();
         }));
-        addRenderableWidget(Ui.button(font, cancel, "gui.keybindoverview.tooltip.cancel",
-                flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> back()));
+        addRenderableWidget(Ui.button(font,
+                Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.cancel"), row.get(1).width()),
+                "gui.keybindoverview.tooltip.cancel",
+                row.get(1).x(), row.get(1).y(), row.get(1).width(), Ui.BTN_H, b -> back()));
     }
 
     private int perRow() {
@@ -89,7 +92,7 @@ public class ColorPickerScreen extends Screen {
     private int gridY() {
         int contentHeight = gridRows() * (SWATCH + Ui.S4) + 78;
         int minTop = 32;
-        int maxTop = Math.max(minTop, height - (gridRows() * (SWATCH + Ui.S4) + 28 + Ui.BTN_H + Ui.S8) - 4);
+        int maxTop = Math.max(minTop, height - (gridRows() * (SWATCH + Ui.S4) + 32 + Ui.BTN_H + Ui.S8) - 4);
         return Math.max(minTop, Math.min(maxTop, (height - contentHeight) / 2 + 24));
     }
 
@@ -98,7 +101,7 @@ public class ColorPickerScreen extends Screen {
         super.renderBackground(g, mouseX, mouseY, delta);
         int w = Math.min(this.width, Math.max(gridWidth(), Ui.narrowW(this.width)) + 2 * Ui.S16);
         int y = Math.max(Ui.S4, gridY() - 28);
-        int bottom = Math.min(this.height - Ui.S4, gridY() + gridRows() * (SWATCH + Ui.S4) + 28 + Ui.BTN_H + Ui.S8);
+        int bottom = Math.min(this.height - Ui.S4, gridY() + gridRows() * (SWATCH + Ui.S4) + 32 + Ui.BTN_H + Ui.S8);
         Ui.panel(g, (this.width - w) / 2, y, w, Math.max(40, bottom - y), transition.visibility());
     }
 
@@ -179,6 +182,7 @@ public class ColorPickerScreen extends Screen {
         Ui.swatch(g, x0 + previewLabelW + Ui.S8, py, 10, previewColor);
         g.drawString(this.font, KeybindOverviewScreen.clip(this.font, groupDisplay, nameMaxW),
                 nameX, py, Ui.TEXT, true);
+        Ui.divider(g, x0, y0 + gridRows() * (SWATCH + Ui.S4) + 26, gridWidth(), transition.visibility());
         int overlay = transition.overlayArgb();
         if (overlay != 0) {
             g.fill(0, 0, this.width, this.height, overlay);

@@ -52,7 +52,7 @@ public class HintsScreen extends Screen {
         int h = 0;
         int cw = contentWidth();
         for (String[] e : entries) {
-            h += this.font.split(Component.literal(e[0]), cw).size() * 11 + 8;
+            h += this.font.split(Component.literal(e[0]), cw).size() * 11 + 10;
         }
         return Math.max(12, h);
     }
@@ -110,15 +110,19 @@ public class HintsScreen extends Screen {
         int y = vpTop + 4 - (int) Math.round(s);
         g.enableScissor(px + Ui.S12 + 1, vpTop, px + pw - Ui.S12 - 1, vpBottom);
         try {
-            for (String[] e : entries) {
+            for (int idx = 0; idx < entries.size(); idx++) {
+                String[] e = entries.get(idx);
                 int color = Anim.alpha((int) Long.parseLong(e[1], 16), v);
+                if (idx > 0 && y - 4 >= vpTop && y - 4 <= vpBottom) {
+                    Ui.divider(g, px + Ui.S16, y - 4, cw, v * 0.65f);
+                }
                 for (FormattedCharSequence seq : this.font.split(Component.literal(e[0]), cw)) {
                     if (y + 11 >= vpTop && y <= vpBottom) {
                         g.drawString(this.font, seq, px + Ui.S16, y, color, false);
                     }
                     y += 11;
                 }
-                y += 8;
+                y += 10;
             }
         } finally {
             g.disableScissor();

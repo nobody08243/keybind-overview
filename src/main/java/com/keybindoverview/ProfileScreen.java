@@ -25,6 +25,10 @@ import java.util.List;
 public class ProfileScreen extends Screen {
 
     private static final int ROW_H = 18;
+    private int panelW() { return Math.max(180, Math.min(440, this.width - 2 * Ui.S12)); }
+    private int panelX() { return (this.width - panelW()) / 2; }
+    private int dividerY = 74;
+    private int footerDividerY = 200;
 
     private final KeybindOverviewScreen parent;
     private final Anim.Transition transition = new Anim.Transition(260, 120);
@@ -56,27 +60,32 @@ public class ProfileScreen extends Screen {
         profiles = KeybindSnapshots.listProfiles();
         if (selected >= profiles.size()) selected = Math.max(0, profiles.size() - 1);
 
-        int w = Ui.narrowW(this.width);
-        int x = Ui.narrowX(this.width);
-        nameBox = new EditBox(this.font, x, 28, w, Ui.BTN_H, Component.empty());
+        int w = panelW();
+        int x = panelX();
+        // Combined save row: [Preset name input (flex)] [Save preset]
+        Component saveLbl = ModLanguage.text("gui.keybindoverview.preset_save");
+        int saveW = Math.min(Math.max(58, Ui.measuredWidth(font, saveLbl)), Math.max(58, w / 3));
+        int boxW = Math.max(60, w - saveW - Ui.S4);
+        nameBox = new EditBox(this.font, x, 30, boxW, Ui.BTN_H, Component.empty());
         nameBox.setHint(ModLanguage.text("gui.keybindoverview.preset_name_hint"));
         nameBox.setMaxLength(40);
         nameBox.setValue(pendingName);
         nameBox.setResponder(s -> pendingName = s);
         Ui.tooltip(nameBox, "gui.keybindoverview.tooltip.profile_name");
         addRenderableWidget(nameBox);
+        addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, saveLbl, saveW),
+                "gui.keybindoverview.tooltip.profile_save", x + boxW + Ui.S4, 30, saveW, Ui.BTN_H, b -> onSave()));
 
-        List<Component> labels = List.of(ModLanguage.text("gui.keybindoverview.preset_save"),
-                ModLanguage.text("gui.keybindoverview.import_btn"), ModLanguage.text("gui.keybindoverview.export_short"),
-                ModLanguage.text("gui.keybindoverview.back"));
-        ButtonFlow.Result flow = ButtonFlow.flow(labels.stream().map(c -> Ui.measuredWidth(font, c)).toList(),
-                x, 52, w, Ui.S4, Ui.BTN_H);
-        addRenderableWidget(Ui.button(font, labels.get(0), "gui.keybindoverview.tooltip.profile_save",
-                flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> onSave()));
-        addRenderableWidget(Ui.button(font, labels.get(1), "gui.keybindoverview.tooltip.profile_import",
-                flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> onImport()));
-        addRenderableWidget(Ui.button(font, labels.get(2), "gui.keybindoverview.tooltip.profile_export",
-                flow.rects().get(2).x(), flow.rects().get(2).y(), flow.rects().get(2).width(), Ui.BTN_H, b -> {
+        // Snapshot actions row: equal-width [Import] [Export]
+        List<ButtonFlow.Rect> ioRow = CoexistenceFooterLayout.rowRects(x, w, 53, Ui.BTN_H, Ui.S4, 2);
+        addRenderableWidget(Ui.button(font,
+                Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.import_btn"), ioRow.get(0).width()),
+                "gui.keybindoverview.tooltip.profile_import",
+                ioRow.get(0).x(), ioRow.get(0).y(), ioRow.get(0).width(), Ui.BTN_H, b -> onImport()));
+        addRenderableWidget(Ui.button(font,
+                Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.export_short"), ioRow.get(1).width()),
+                "gui.keybindoverview.tooltip.profile_export",
+                ioRow.get(1).x(), ioRow.get(1).y(), ioRow.get(1).width(), Ui.BTN_H, b -> {
             if (parent.exportSnapshot()) {
                 String msg = parent.lastExportMessage();
                 say(msg != null && !msg.isBlank() ? msg : ModLanguage.get("gui.keybindoverview.export_done_here"), Ui.OK);
@@ -84,17 +93,23 @@ public class ProfileScreen extends Screen {
                 say(ModLanguage.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
             }
         }));
-        listTop = flow.bottom() + 24;
-        addRenderableWidget(Ui.button(font, labels.get(3), "gui.keybindoverview.tooltip.back",
-                flow.rects().get(3).x(), flow.rects().get(3).y(), flow.rects().get(3).width(), Ui.BTN_H, b -> onClose()));
+        dividerY = 53 + Ui.BTN_H + 5;
+        listTop = dividerY + 6;
+
+        // Back button cleanly anchored in the bottom footer (no longer mixed into top actions).
+        int backY = this.height - Ui.BTN_H - Ui.S12 - 12;
+        footerDividerY = backY - 5;
+        int backW = Math.min(120, w);
+        addRenderableWidget(Ui.button(font, ModLanguage.text("gui.keybindoverview.back"),
+                "gui.keybindoverview.tooltip.back",
+                x + (w - backW) / 2, backY, backW, Ui.BTN_H, b -> onClose()));
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.renderBackground(g, mouseX, mouseY, delta);
-        int w = Ui.narrowW(this.width);
-        int x = Ui.narrowX(this.width);
-        // the panel stretches with the screen so a long preset list is not cramped
+        int w = panelW();
+        int x = panelX();
         Ui.panel(g, Math.max(0, x - Ui.S12), Ui.S8, Math.min(this.width, w + 2 * Ui.S12),
                 this.height - 2 * Ui.S8, transition.visibility());
     }
@@ -309,18 +324,20 @@ public class ProfileScreen extends Screen {
         Ui.accentRule(g, this.width / 2, Ui.S12 + this.font.lineHeight + 2,
                 Anim.alpha(Ui.ACCENT, transition.visibility()));
 
-        int w = Ui.narrowW(this.width);
-        int x = Ui.narrowX(this.width);
+        int w = panelW();
+        int x = panelX();
         int y = listTop;
         rowRects.clear();
         arrowRects.clear();
+        Ui.divider(g, x, dividerY, w, transition.visibility());
+        Ui.divider(g, x, footerDividerY, w, transition.visibility());
 
         g.drawString(this.font,
                 KeybindOverviewScreen.clip(this.font, ModLanguage.get("gui.keybindoverview.presets_list"),
                         Math.max(40, w - 28)), x, y, Ui.TEXT_DIM, false);
         y += Ui.S12;
 
-        int bottom = Math.max(y + ROW_H, this.height - 26);
+        int bottom = Math.max(y + ROW_H, footerDividerY - 4);
         visibleRows = Math.max(1, (bottom - y) / ROW_H);
         int vpTop = y;
         int vpH = Math.max(ROW_H, visibleRows * ROW_H);
