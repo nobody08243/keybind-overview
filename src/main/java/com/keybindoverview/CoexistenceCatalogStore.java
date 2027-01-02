@@ -6,12 +6,14 @@ import org.slf4j.Logger;
 
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /** Runtime gateway. All parsing and filesystem behavior lives in the testable repository. */
 public final class CoexistenceCatalogStore {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Set<String> WARNED_BROKEN_CATALOGS = new HashSet<>();
     private static CoexistenceCatalogRepository repository;
 
     private CoexistenceCatalogStore() {}
@@ -24,8 +26,16 @@ public final class CoexistenceCatalogStore {
         sessionDefaultArchived = KeybindColors.isDefaultCatalogSuppressed();
         repository.setSuppressDefaultCatalog(sessionDefaultArchived);
         repository.load();
+        Path configDir = FabricLoader.getInstance().getConfigDir();
         for (CoexistenceCatalogs.View view : repository.views()) {
-            if (view.error() != null) LOGGER.warn("Coexistence catalog ignored: {} ({})", view.file(), view.error());
+            if (view.error() != null) {
+                String warnKey = view.file() != null
+                        ? view.file().toAbsolutePath().normalize().toString() : String.valueOf(view.error());
+                if (WARNED_BROKEN_CATALOGS.add(warnKey)) {
+                    LOGGER.warn("Coexistence catalog ignored: {} ({})",
+                            CatalogErrorText.relativeConfigPath(view.file(), configDir), view.error());
+                }
+            }
         }
     }
 

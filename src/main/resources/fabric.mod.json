@@ -35,6 +35,7 @@
 	"suggests": {
 		"malilib": "*",
 		"commandkeys": "*",
-		"inventoryprofilesnext": "*"
+		"inventoryprofilesnext": "*",
+		"amecs": "*"
 	}
 }

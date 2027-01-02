@@ -253,11 +253,12 @@ class IpnCompatTest {
     }
 
     @Test
-    void fabricModJsonSuggestsIpnOnlyAndVersionIs1714() throws Exception {
+    void fabricModJsonSuggestsIpnAndAmecsAndVersionIs184() throws Exception {
         var root = JsonParser.parseString(Files.readString(Path.of("src/main/resources/fabric.mod.json"))).getAsJsonObject();
         assertEquals("*", root.getAsJsonObject("suggests").get("inventoryprofilesnext").getAsString());
+        assertEquals("*", root.getAsJsonObject("suggests").get("amecs").getAsString());
         assertFalse(root.getAsJsonObject("depends").has("inventoryprofilesnext"));
         String props = Files.readString(Path.of("gradle.properties"));
-        assertTrue(props.contains("mod_version=1.8.3"));
+        assertTrue(props.contains("mod_version=1.8.4"));
     }
 }

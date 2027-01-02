@@ -1870,7 +1870,11 @@ public class KeybindOverviewScreen extends Screen {
     private void renderHoveredRowTooltip(GuiGraphics g, int mouseX, int mouseY) {
         if (list == null || !list.isMouseOver(mouseX, mouseY)) return;
         if (list.isScrollbarAt(mouseX, mouseY) || overIndexBar(mouseX, mouseY)) return;
+        String hoveredGroupKey = null;
         for (KeybindListWidget.Row r : rowModel) {
+            if (r instanceof KeybindListWidget.HeaderRow) {
+                hoveredGroupKey = r.rowId().startsWith("group:") ? r.rowId().substring(6) : null;
+            }
             if (r instanceof KeybindListWidget.HeaderRow hr && hr.isMouseOver(mouseX, mouseY)
                     && ("group:" + IpnAdapter.GROUP_KEY).equals(r.rowId())) {
                 g.setComponentTooltipForNextFrame(this.font,
@@ -1889,6 +1893,10 @@ public class KeybindOverviewScreen extends Screen {
                     meta += " · " + ModLanguage.get("gui.keybindoverview.tooltip_conflict_soft");
                 }
                 lines.add(Component.literal(meta).withStyle(net.minecraft.ChatFormatting.GRAY));
+                if (IpnAdapter.GROUP_KEY.equals(hoveredGroupKey)) {
+                    lines.add(Component.translatable("gui.keybindoverview.ipn_customized_only")
+                            .withStyle(net.minecraft.ChatFormatting.GRAY));
+                }
                 String desc = br.description();
                 if (desc != null && !desc.isBlank()) {
                     lines.add(Component.empty());
