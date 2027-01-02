@@ -21,6 +21,7 @@ class CatalogGroupLayoutTest {
     @Test void tipOverlayAndCountdownBehavior() {
         CatalogGroupLayout.Rect b = CatalogGroupLayout.tipRect(427, 240, 300, 300);
         assertTrue(b.width() <= (int)(427 * 0.86) && b.height() <= (int)(240 * 0.85));
+        assertEquals(340, CatalogGroupLayout.tipRect(1200, 700, 900, 100).width());
         CatalogGroupLayout.Rect cb = CatalogGroupLayout.tipCloseRect(b);
         assertEquals(22, cb.width()); assertEquals(20, cb.height());
         assertTrue(cb.right() <= b.right() && cb.bottom() <= b.bottom());

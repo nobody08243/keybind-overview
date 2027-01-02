@@ -4,7 +4,8 @@
 	"package": "com.keybindoverview.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
-		"KeyMappingAllAccessor"
+		"KeyMappingAllAccessor",
+		"AbstractWidgetTooltipAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

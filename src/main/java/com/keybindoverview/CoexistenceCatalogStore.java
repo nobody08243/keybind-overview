@@ -109,6 +109,10 @@ public final class CoexistenceCatalogStore {
 
     private static boolean sessionDefaultArchived = false;
 
+    static boolean isDefaultSuppressed() {
+        return sessionDefaultArchived || repo().isSuppressDefaultCatalog();
+    }
+
     public static void clearDefaultSuppression() {
         sessionDefaultArchived = false;
         KeybindColors.setDefaultCatalogSuppressed(false);
@@ -148,7 +152,7 @@ public final class CoexistenceCatalogStore {
             return new DefaultRestoreResult(true, false, null);
         }
         CoexistenceCatalogs.View cur = repo().find(QUICK_CATALOG_ID);
-        if (!suppressed && cur != null && cur.catalog() != null && DefaultCoexistenceCatalog.sameGroups(cur.catalog().groups())) {
+        if (DefaultCoexistenceCatalog.isHealthyDefault(false, suppressed, cur != null ? cur.catalog() : null)) {
             clearDefaultSuppression();
             reload();
             return new DefaultRestoreResult(true, true, null);

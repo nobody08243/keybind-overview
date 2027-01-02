@@ -165,8 +165,11 @@ class Fix1611LogicTest {
         assertEquals(en.keySet(), zh.keySet());
         assertEquals(en.keySet(), tw.keySet());
         for (JsonObject obj : List.of(en, zh, tw)) {
-            String btn = obj.get("gui.keybindoverview.quick_group_btn").getAsString();
-            assertTrue(obj.get("gui.keybindoverview.hints_coexist").getAsString().contains(btn), "hints uses exact button label: " + btn);
+            String coexistence = obj.get("gui.keybindoverview.menu_coexistence").getAsString();
+            String customGroup = obj.get("gui.keybindoverview.menu_custom_group").getAsString();
+            String hints = obj.get("gui.keybindoverview.hints_coexist").getAsString();
+            assertTrue(hints.contains(coexistence), "hints uses exact menu_coexistence label: " + coexistence);
+            assertTrue(hints.contains(customGroup), "hints uses exact menu_custom_group label: " + customGroup);
             assertFalse(obj.get("gui.keybindoverview.quick_selected_ready").getAsString().contains("immediately"));
             assertFalse(obj.get("gui.keybindoverview.quick_selected_ready").getAsString().contains("立即"));
         }

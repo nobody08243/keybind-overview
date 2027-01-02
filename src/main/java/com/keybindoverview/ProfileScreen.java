@@ -77,8 +77,12 @@ public class ProfileScreen extends Screen {
                 flow.rects().get(1).x(), flow.rects().get(1).y(), flow.rects().get(1).width(), Ui.BTN_H, b -> onImport()));
         addRenderableWidget(Ui.button(font, labels.get(2), "gui.keybindoverview.tooltip.profile_export",
                 flow.rects().get(2).x(), flow.rects().get(2).y(), flow.rects().get(2).width(), Ui.BTN_H, b -> {
-            if (parent.exportSnapshot()) say(ModLanguage.get("gui.keybindoverview.export_done_here"), Ui.OK);
-            else say(ModLanguage.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
+            if (parent.exportSnapshot()) {
+                String msg = parent.lastExportMessage();
+                say(msg != null && !msg.isBlank() ? msg : ModLanguage.get("gui.keybindoverview.export_done_here"), Ui.OK);
+            } else {
+                say(ModLanguage.get("gui.keybindoverview.export_failed_here"), Ui.FAIL);
+            }
         }));
         listTop = flow.bottom() + 24;
         addRenderableWidget(Ui.button(font, labels.get(3), "gui.keybindoverview.tooltip.back",

@@ -102,9 +102,9 @@ public final class CatalogGroupLayout {
         return new Rect((screenW - w) / 2, (screenH - h) / 2, w, h);
     }
 
-    /** Tip overlay box capped to 86% width and 85% height of the screen. */
+    /** Tip overlay box capped to 340px and 86% of screen width, and 85% of screen height. */
     public static Rect tipRect(int screenW, int screenH, int maxTextW, int wantedH) {
-        int maxW = Math.max(40, (int) (screenW * 0.86));
+        int maxW = Math.min(340, Math.max(40, (int) (screenW * 0.86)));
         int maxH = Math.max(40, (int) (screenH * 0.85));
         int w = Math.min(Math.max(80, maxTextW + 32), maxW);
         int h = Math.min(Math.max(40, wantedH), maxH);

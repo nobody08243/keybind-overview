@@ -270,7 +270,14 @@ public final class KeybindSnapshots {
 
     // ------------------------------------------------------------------ applying
 
-    private record Op(String id, boolean unbound, String primary, String raw, String modId) {}
+    record Op(String id, boolean unbound, String primary, String raw, String modId, String ruleId) {
+        Op(String id, boolean unbound, String primary, String raw, String modId) {
+            this(id, unbound, primary, raw, modId, "");
+        }
+        Op {
+            ruleId = ruleId == null ? "" : ruleId;
+        }
+    }
 
     /** True when a stored malilib storage value represents an unbound key. */
     public static boolean isUnboundRaw(String raw) {
@@ -302,7 +309,7 @@ public final class KeybindSnapshots {
      *
      * @throws IOException with a short reason when the file cannot be trusted
      */
-    private static List<Op> readOps(JsonObject root) throws IOException {
+    static List<Op> readOps(JsonObject root) throws IOException {
         JsonElement verEl = root.get("schemaVersion");
         if (verEl == null || !verEl.isJsonPrimitive()) throw new IOException("no schemaVersion");
         int ver;
@@ -327,9 +334,11 @@ public final class KeybindSnapshots {
                 // Keep entries with a missing id so they are counted, not silently dropped -
                 // otherwise applied+skipped+missing+failed never added up to the file total.
                 String id = optString(bo, "id", null);
+                String ruleId = optString(bo, "ruleId", "");
                 boolean unbound = bo.has("unbound") && bo.get("unbound").isJsonPrimitive()
                         && bo.get("unbound").getAsBoolean();
-                ops.add(new Op(id, unbound, optString(bo, "primary", ""), optString(bo, "raw", null), optString(g.getAsJsonObject(), "modId", "")));
+                ops.add(new Op(id, unbound, optString(bo, "primary", ""), optString(bo, "raw", null),
+                        optString(g.getAsJsonObject(), "modId", ""), ruleId));
             }
         }
         return ops;
@@ -383,9 +392,15 @@ public final class KeybindSnapshots {
         }
 
         Map<String, KeybindGroups.BindEntry> live = new HashMap<>();
+        Map<String, KeybindGroups.BindEntry> liveByRuleId = new HashMap<>();
+        Map<KeybindGroups.BindEntry, String> entryGroupKey = new java.util.IdentityHashMap<>();
         for (KeybindGroups.Group g : groups) {
             for (KeybindGroups.BindEntry e : g.entries()) {
                 live.put(e.id(), e);
+                if (e.ruleId() != null && !e.ruleId().isBlank()) {
+                    liveByRuleId.putIfAbsent(e.ruleId(), e);
+                }
+                entryGroupKey.put(e, g.groupKey());
             }
         }
 
@@ -401,14 +416,21 @@ public final class KeybindSnapshots {
         if (undo != null) undo.begin();
         try {
             for (Op op : ops) {
-                if (op.id() == null || op.id().isBlank()) {
-                    skipped++;
+                KeybindGroups.BindEntry entry = resolveLiveEntry(op.id(), op.ruleId(), live, liveByRuleId);
+                if (entry == null) {
+                    if (op.id() == null || op.id().isBlank()) {
+                        skipped++;
+                    } else if (isExternalReadOnlyGroupId(op.modId())) {
+                        skipped++;
+                        externalSkipped++;
+                    } else {
+                        missing++;
+                    }
                     continue;
                 }
-                KeybindGroups.BindEntry entry = live.get(op.id());
-                if (entry == null) {
-                    if (isExternalReadOnlyGroupId(op.modId())) { skipped++; externalSkipped++; }
-                    else missing++;
+                if (isReadOnlySkipTarget(op.modId(), entryGroupKey.get(entry), entry)) {
+                    skipped++;
+                    externalSkipped++;
                     continue;
                 }
                 try {
@@ -509,6 +531,25 @@ String firstCode = validate(candidates.get(0));
         if (entries == null || entries.isEmpty()) return false;
         for (KeybindGroups.BindEntry e : entries) if (e.source() != null || e.liveHotkey() != null) return false;
         return true;
+    }
+
+    /** Matches a snapshot op by exact id first, then falls back to non-blank ruleId. */
+    static <T> T resolveLiveEntry(String id, String ruleId, Map<String, T> byId, Map<String, T> byRuleId) {
+        if (id != null && !id.isBlank() && byId != null) {
+            T byExactId = byId.get(id);
+            if (byExactId != null) return byExactId;
+        }
+        if (ruleId != null && !ruleId.isBlank() && byRuleId != null) {
+            return byRuleId.get(ruleId);
+        }
+        return null;
+    }
+
+    /** External read-only entries must remain skipped even when matched via ruleId fallback. */
+    static boolean isReadOnlySkipTarget(String opModId, String liveGroupKey, KeybindGroups.BindEntry entry) {
+        return isExternalReadOnlyGroupId(opModId)
+                || isExternalReadOnlyGroupId(liveGroupKey)
+                || (entry != null && entry.source() == null && entry.liveHotkey() == null);
     }
 
     public static boolean isExternalReadOnlyGroupId(String groupKey) {

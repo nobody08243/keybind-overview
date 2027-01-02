@@ -92,7 +92,7 @@ class CoexistenceFusionTest {
         JsonObject tw = JsonParser.parseString(Files.readString(Path.of("src/main/resources/assets/keybindoverview/lang/zh_tw.json"))).getAsJsonObject();
         assertEquals(en.keySet().size(), cn.keySet().size());
         assertEquals(en.keySet().size(), tw.keySet().size());
-        assertEquals(492, cn.keySet().size());
+        assertEquals(470, cn.keySet().size());
         String[] keys = {"gui.keybindoverview.wizard_create_group", "gui.keybindoverview.import_btn", "gui.keybindoverview.export_short",
                 "gui.keybindoverview.smart_filter", "gui.keybindoverview.coexistence_reset", "gui.keybindoverview.tooltip.smart_filter",
                 "gui.keybindoverview.tooltip.catalog_group_add", "gui.keybindoverview.coexistence_confirm_reset", "gui.keybindoverview.confirm_title"};

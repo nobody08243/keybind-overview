@@ -5,9 +5,11 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
+import com.keybindoverview.mixin.AbstractWidgetTooltipAccessor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
@@ -21,6 +23,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,7 +35,7 @@ import java.util.Set;
  */
 public class KeybindOverviewScreen extends Screen {
 
-    private static final int INDEX_BAR_WIDTH = 96;
+    private static final int INDEX_BAR_WIDTH = 120;
     private static final int ITEM_HEIGHT = 18;
     /** Ignores the click that opened a capture, so a double click cannot rebind. */
     private static final long CAPTURE_CLICK_GUARD_MS = 350;
@@ -311,6 +314,10 @@ public class KeybindOverviewScreen extends Screen {
     protected void init() {
         KeybindColors.setSaveSuccessCallback(this::clearCachedFooterError);
         clearCachedFooterError();
+        toolbarOriginalTooltips.clear();
+        toolbarTooltipWidgets.clear();
+        toolbarTipsSuppressed = false;
+        openToolbarMenu = null;
         groups = KeybindGroups.collect(this.minecraft);
         String searchLang = this.minecraft != null ? this.minecraft.getLanguageManager().getSelected() : "";
         if (!searchLang.equals(searchCacheLang)) { searchCacheLang = searchLang; SearchUtil.invalidateCaches(); }
@@ -371,9 +378,10 @@ public class KeybindOverviewScreen extends Screen {
         });
         filterButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.filter")));
         addRenderableWidget(filterButton);
-        addRenderableWidget(Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.view_keyboard"), kr.width()),
+        Button keyboardButton = Ui.button(font, Ui.fittedLabel(font, ModLanguage.text("gui.keybindoverview.view_keyboard"), kr.width()),
                 "gui.keybindoverview.tooltip.view_keyboard", kr.x(), kr.y(), kr.width(), kr.height(),
-                b -> closeTo(new KeybindKeyboardScreen(this))));
+                b -> closeTo(new KeybindKeyboardScreen(this)));
+        addRenderableWidget(keyboardButton);
 
         MainToolbarLayout.Rect smr = r1.get(3);
         smartFilterButton = Ui.button(font, Ui.fittedLabel(font, smartFilterLabel(), smr.width()), "gui.keybindoverview.tooltip.smart_filter",
@@ -432,6 +440,11 @@ public class KeybindOverviewScreen extends Screen {
                 hr.x(), hr.y(), hr.width(), hr.height(), b -> closeTo(new HintsScreen(this)));
         hintButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text("gui.keybindoverview.tooltip.hints_button")));
         addRenderableWidget(hintButton);
+        toolbarTooltipWidgets.clear();
+        toolbarOriginalTooltips.clear();
+        toolbarTipsSuppressed = false;
+        toolbarTooltipWidgets.addAll(List.of(searchBox, filterButton, keyboardButton, smartFilterButton,
+                findButton, hideUnboundButton, undoButton, ioMenuButton, colorblindButton, groupsMenuButton, hintButton));
 
         unbindButton = Ui.button(font, ModLanguage.text("gui.keybindoverview.unbind"),
                 "gui.keybindoverview.tooltip.unbind", 0, 0,
@@ -548,10 +561,14 @@ public class KeybindOverviewScreen extends Screen {
     }
 
     private void toast(String key, Object... args) {
-        toastText = tr(key, args);
-        toastColor = TOAST_OK;
+        toastWithDuration(tr(key, args), TOAST_OK, 3500);
+    }
+
+    private void toastWithDuration(String text, int color, long durationMs) {
+        toastText = text;
+        toastColor = color;
         toastStartMs = Util.getMillis();
-        toastUntil = toastStartMs + 3500;
+        toastUntil = toastStartMs + durationMs;
     }
 
     private void warn(String key, Object... args) {
@@ -1112,19 +1129,41 @@ public class KeybindOverviewScreen extends Screen {
 
     // ------------------------------------------------------------------ snapshots / presets
 
+    private String lastExportMessage = null;
+
+    String lastExportMessage() {
+        return lastExportMessage;
+    }
+
+    static String formatExportMessage(String relativePath, int[] skipped) {
+        int skippedGroups = skipped != null && skipped.length > 0 ? skipped[0] : 0;
+        int skippedEntries = skipped != null && skipped.length > 1 ? skipped[1] : 0;
+        if (skippedGroups > 0 || skippedEntries > 0) {
+            return tr("gui.keybindoverview.exported_skipped", skippedGroups, skippedEntries) + " " + relativePath;
+        }
+        return tr("gui.keybindoverview.exported", relativePath);
+    }
+
     /** @return true when the snapshot really landed on disk. */
     boolean exportSnapshot() {
+        lastExportMessage = null;
         try {
             var f = KeybindSnapshots.exportSnapshot(this.minecraft, groups);
             if (f == null || !java.nio.file.Files.isRegularFile(f)) {
                 fail("gui.keybindoverview.export_failed", "not written");
+                lastExportMessage = toastText;
                 return false;
             }
-            toast("gui.keybindoverview.exported", CatalogErrorText.relativeConfigPath(f, net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()));
+            String rel = CatalogErrorText.relativeConfigPath(f, net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir());
+            int[] skipped = KeybindSnapshots.exportSkippedCounts(groups);
+            String msg = formatExportMessage(rel, skipped);
+            toastWithDuration(msg, TOAST_OK, 5000);
+            lastExportMessage = msg;
             return true;
         } catch (Throwable t) {
             // Never surface the raw exception: it contains absolute paths.
             fail("gui.keybindoverview.export_failed", t.getClass().getSimpleName());
+            lastExportMessage = toastText;
             return false;
         }
     }
@@ -1832,6 +1871,12 @@ public class KeybindOverviewScreen extends Screen {
         if (list == null || !list.isMouseOver(mouseX, mouseY)) return;
         if (list.isScrollbarAt(mouseX, mouseY) || overIndexBar(mouseX, mouseY)) return;
         for (KeybindListWidget.Row r : rowModel) {
+            if (r instanceof KeybindListWidget.HeaderRow hr && hr.isMouseOver(mouseX, mouseY)
+                    && ("group:" + IpnAdapter.GROUP_KEY).equals(r.rowId())) {
+                g.setComponentTooltipForNextFrame(this.font,
+                        List.of(Component.translatable("gui.keybindoverview.ipn_customized_only")), mouseX, mouseY);
+                return;
+            }
             if (r instanceof KeybindListWidget.BindRow br && br.isMouseOver(mouseX, mouseY)) {
                 List<Component> lines = new ArrayList<>();
                 lines.add(Component.literal(br.nameText()));
@@ -2124,15 +2169,30 @@ public class KeybindOverviewScreen extends Screen {
         menuTipHover.clear();
     }
 
+    private final List<AbstractWidget> toolbarTooltipWidgets = new ArrayList<>();
+    private final Map<AbstractWidget, Tooltip> toolbarOriginalTooltips = new IdentityHashMap<>();
     private boolean toolbarTipsSuppressed = false;
     private void setToolbarButtonTooltipsSuppressed(boolean suppress) {
-        if (toolbarTipsSuppressed == suppress) return;
-        toolbarTipsSuppressed = suppress;
-        net.minecraft.client.gui.components.Button[] btns = {ioMenuButton, groupsMenuButton, hintButton};
-        String[] keys = {"gui.keybindoverview.tooltip.menu_import", "gui.keybindoverview.tooltip.menu_groups", "gui.keybindoverview.tooltip.hints_button"};
-        for (int i = 0; i < btns.length; i++) {
-            if (btns[i] != null) btns[i].setTooltip(suppress ? null : net.minecraft.client.gui.components.Tooltip.create(ModLanguage.text(keys[i])));
+        if (suppress) {
+            if (toolbarTipsSuppressed) return;
+            if (toolbarOriginalTooltips.isEmpty()) {
+                for (AbstractWidget w : toolbarTooltipWidgets) {
+                    if (w != null) toolbarOriginalTooltips.put(w, ((AbstractWidgetTooltipAccessor) w).keybindOverview$getTooltipHolder().get());
+                }
+            }
+            for (AbstractWidget w : toolbarTooltipWidgets) {
+                if (w != null) w.setTooltip(null);
+            }
+            toolbarTipsSuppressed = true;
+            return;
         }
+        if (!toolbarOriginalTooltips.isEmpty()) {
+            for (Map.Entry<AbstractWidget, Tooltip> entry : toolbarOriginalTooltips.entrySet()) {
+                if (entry.getKey() != null) entry.getKey().setTooltip(entry.getValue());
+            }
+            toolbarOriginalTooltips.clear();
+        }
+        toolbarTipsSuppressed = false;
     }
 
     private void toggleToolbarMenu(String which) {

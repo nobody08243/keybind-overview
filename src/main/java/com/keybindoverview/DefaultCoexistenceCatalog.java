@@ -170,4 +170,9 @@ public final class DefaultCoexistenceCatalog {
         }
         return true;
     }
+
+    /** True only when the default catalog is intact, unsuppressed, enabled, and matches built-in groups. */
+    public static boolean isHealthyDefault(boolean broken, boolean suppressed, CoexistenceCatalogs.Catalog current) {
+        return !broken && !suppressed && current != null && current.enabled() && sameGroups(current.groups());
+    }
 }

@@ -155,4 +155,9 @@ public final class CoexistenceWizardLayout {
         if (out.contains("Format error")) out = name + " · " + count;
         return out;
     }
+
+    /** Deduplicates the broken-custom-catalog warning toast within a single wizard screen session. */
+    static boolean shouldShowBrokenCustomWarn(boolean hasBrokenFile, boolean alreadyShown, boolean toastActive) {
+        return hasBrokenFile && !alreadyShown && !toastActive;
+    }
 }
