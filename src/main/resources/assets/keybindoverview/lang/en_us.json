@@ -74,7 +74,7 @@
     "gui.keybindoverview.catalog_reloaded":  "Catalogs reloaded",
     "gui.keybindoverview.catalog_reloaded_errors":  "Reloaded; %s file(s) contain errors",
     "gui.keybindoverview.catalog_restore":  "Restore personal default",
-    "gui.keybindoverview.catalog_restore_default":  "Restore default",
+    "gui.keybindoverview.catalog_restore_default":  "Reset default catalog",
     "gui.keybindoverview.catalog_restored":  "Restored personal default: %s",
     "gui.keybindoverview.catalog_row_deleted_toast":  "Archived catalog: %s (click Undo to restore)",
     "gui.keybindoverview.catalog_row_invalid":  "File format is damaged; skipped (original file unchanged)",
@@ -335,7 +335,7 @@
     "gui.keybindoverview.tooltip.catalog_path":  "Enter an existing local JSON path, then choose Import. No network access is used.",
     "gui.keybindoverview.tooltip.catalog_reload":  "Re-read every catalog JSON now, including files copied while the game is running.",
     "gui.keybindoverview.tooltip.catalog_restore":  "Back up and remove the personal override, then use the default catalog data.",
-    "gui.keybindoverview.tooltip.catalog_restore_default":  "Create a fresh default catalog when no catalog file exists yet.",
+    "gui.keybindoverview.tooltip.catalog_restore_default":  "Reset the default coexistence catalog to the built-in 29 groups (content is editable, catalog itself cannot be deleted); undo supported",
     "gui.keybindoverview.tooltip.catalog_row":  "Select this catalog to edit, enable, export or archive it.",
     "gui.keybindoverview.tooltip.catalog_row_delete":  "Archive this custom catalog row directly (moved to backups, undoable).",
     "gui.keybindoverview.tooltip.catalog_save":  "Validate and save readable JSON; filter results update immediately.",
@@ -453,5 +453,7 @@
     "gui.keybindoverview.wizard_step1_hint":  "Click a catalog row to go straight to the next step, or use Next below for the current catalog.",
     "gui.keybindoverview.wizard_step2_hint":  "Pick an existing coexistence group to edit, or create a new one.",
     "gui.keybindoverview.wizard_title_1":  "Add Coexistence Group - 1. Choose catalog",
-    "gui.keybindoverview.wizard_title_2":  "Add Coexistence Group - 2. Choose or create group"
+    "gui.keybindoverview.wizard_title_2":  "Add Coexistence Group - 2. Choose or create group",
+    "gui.keybindoverview.reset_default_confirm": "Click Reset default catalog again to confirm (previous content is backed up and can be undone)",
+    "gui.keybindoverview.tooltip.default_catalog_id_locked": "Default catalog ID is fixed; its content can be edited and reset"
 }

@@ -74,7 +74,7 @@
     "gui.keybindoverview.catalog_reloaded":  "目錄已重新載入",
     "gui.keybindoverview.catalog_reloaded_errors":  "已重新載入，%s 個檔案有錯誤",
     "gui.keybindoverview.catalog_restore":  "復原個人預設目錄",
-    "gui.keybindoverview.catalog_restore_default":  "恢復預設",
+    "gui.keybindoverview.catalog_restore_default":  "重置默認目錄",
     "gui.keybindoverview.catalog_restored":  "已復原個人預設目錄：%s",
     "gui.keybindoverview.catalog_row_deleted_toast":  "已歸檔目錄：%s（可點撤銷恢復）",
     "gui.keybindoverview.catalog_row_invalid":  "檔案格式損壞，已跳過（原檔案未改動）",
@@ -335,7 +335,7 @@
     "gui.keybindoverview.tooltip.catalog_path":  "輸入本地已有 JSON 路徑後點擊匯入，全程不聯網。",
     "gui.keybindoverview.tooltip.catalog_reload":  "立即重新讀取所有目錄 JSON，包括遊戲運行時新復制的檔案。",
     "gui.keybindoverview.tooltip.catalog_restore":  "備份並移除個人覆寫檔案，恢復使用預設目錄資料。",
-    "gui.keybindoverview.tooltip.catalog_restore_default":  "在還沒有預設目錄檔案時新建一份預設目錄。",
+    "gui.keybindoverview.tooltip.catalog_restore_default":  "將默認共存目錄恢復為內建 29 組（內容可修改，目錄本身不可刪除）；重置前會留底並支援撤銷",
     "gui.keybindoverview.tooltip.catalog_row":  "選擇此目錄後可編輯、啟停、匯出或歸檔。",
     "gui.keybindoverview.tooltip.catalog_row_delete":  "直接歸檔這一列自訂目錄（移入備份，可撤銷恢復）。",
     "gui.keybindoverview.tooltip.catalog_save":  "校驗並儲存為可讀 JSON，衝突過濾立即更新。",
@@ -453,5 +453,7 @@
     "gui.keybindoverview.wizard_step1_hint":  "點擊目錄列即可直接進入下一步，也可點擊下方「下一步」進入目前目錄。",
     "gui.keybindoverview.wizard_step2_hint":  "選擇該目錄下已有的共存群組進行編輯，或點擊下方按鈕建立新群組。",
     "gui.keybindoverview.wizard_title_1":  "新增共存群組 - 1. 選擇目錄",
-    "gui.keybindoverview.wizard_title_2":  "新增共存群組 - 2. 選擇或新建群組"
+    "gui.keybindoverview.wizard_title_2":  "新增共存群組 - 2. 選擇或新建群組",
+    "gui.keybindoverview.reset_default_confirm": "再次點擊「重置默認目錄」確認重置（原內容已備份且可撤銷）",
+    "gui.keybindoverview.tooltip.default_catalog_id_locked": "默認目錄 ID 固定，不可修改；目錄內容可編輯、可重置"
 }

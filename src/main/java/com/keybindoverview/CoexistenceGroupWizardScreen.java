@@ -381,7 +381,7 @@ public class CoexistenceGroupWizardScreen extends Screen {
             }
         }
         SameKeyGroupPlanner.Result res = SameKeyGroupPlanner.plan(entries, before.groups(),
-                ModLanguage.get("gui.keybindoverview.same_key_group_name_tpl"),
+                ModLanguage.get("gui.keybindoverview.same_key_group_name_tpl", "%s"),
                 ModLanguage.get("gui.keybindoverview.same_key_group_desc"));
         if (res.groups().isEmpty()) {
             sayToast(ModLanguage.get("gui.keybindoverview.same_key_none"), Ui.WARN);

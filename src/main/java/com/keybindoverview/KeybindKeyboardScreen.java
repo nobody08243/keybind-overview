@@ -565,6 +565,16 @@ private int legendViewTop, legendViewBottom, legendViewH, legendViewStep;
         int keyboardBottom = kbY + rowH * activeRows.size();
         int legendY = keyboardBottom + 12 + noticeGap;
         int legendH = computeLegendHeight(Math.max(30, this.height - legendY));
+        int availH2 = Math.max(60, this.height - toolbarHeight - 46 - 12 - noticeGap - legendH);
+        int u2 = KeyboardLayoutMath.keyUnit(contentW, availH2, maxUnits, activeRows.size(), sideButtons);
+        if (u2 != u) {
+            u = u2; rowH = u;
+            legendY = kbY + rowH * activeRows.size() + 12 + noticeGap;
+            legendH = computeLegendHeight(Math.max(30, this.height - legendY));
+        }
+        int usedH = rowH * activeRows.size() + 12 + noticeGap + legendH;
+        kbY = toolbarHeight + 4 + Math.max(0, (this.height - toolbarHeight - 8 - usedH) / 2);
+        legendY = kbY + rowH * activeRows.size() + 12 + noticeGap;
         lastLegendY = legendY;
         lastLegendHeight = legendH;
         int mouseAreaW = KeyboardLayoutMath.mouseAreaWidth(sideButtons);

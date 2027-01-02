@@ -66,7 +66,9 @@ public class ConfirmScreen extends Screen {
         int w = Ui.dialogW(this.width);
         int x = Ui.dialogX(this.width);
         List<Integer> widths = List.of(Ui.measuredWidth(font, yesLabel), Ui.measuredWidth(font, noLabel));
-        ButtonFlow.Result flow = ButtonFlow.flow(widths, x + Ui.S12, buttonY(), w - 2 * Ui.S12, Ui.S4, Ui.BTN_H);
+        int rowW = Math.min(w - 2 * Ui.S12, widths.get(0) + widths.get(1) + Ui.S4);
+        int rowX = x + (w - rowW) / 2;
+        ButtonFlow.Result flow = ButtonFlow.flow(widths, rowX, buttonY(), rowW, Ui.S4, Ui.BTN_H);
         Button yes = Ui.button(font, yesLabel, "gui.keybindoverview.tooltip.confirm_yes",
                 flow.rects().get(0).x(), flow.rects().get(0).y(), flow.rects().get(0).width(), Ui.BTN_H, b -> confirm());
         Button no = Ui.button(font, noLabel, "gui.keybindoverview.tooltip.confirm_no",

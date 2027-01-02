@@ -129,7 +129,8 @@ public final class CatalogScreen extends Screen {
         if (archiveButton != null) {
             boolean prot = CoexistenceDeletion.isProtectedView(view);
             archiveButton.active = view != null && view.file() != null && !prot;
-            if (prot) Ui.tooltip(archiveButton, "gui.keybindoverview.tooltip.default_catalog_protected");
+            Ui.tooltip(archiveButton, prot ? "gui.keybindoverview.tooltip.default_catalog_protected"
+                    : "gui.keybindoverview.tooltip.catalog_archive");
         }
         if (toggleButton != null) toggleButton.setMessage(operationLabel("catalog_toggle"));
         if (archiveButton != null) archiveButton.setMessage(operationLabel("catalog_archive"));
@@ -564,17 +565,42 @@ public final class CatalogScreen extends Screen {
 
     Screen kbo$parent() { return parent; }
 
-        private void restoreDefaultCatalog() {
+        private static final long RESTORE_CONFIRM_MS = 3000L;
+    private long restoreArmedAtMs = 0L;
+
+    private void restoreDefaultCatalog() {
+        boolean broken = CoexistenceCatalogStore.isDefaultBrokenOnDisk();
+        CoexistenceCatalogs.View v = CoexistenceCatalogStore.find(CoexistenceCatalogStore.QUICK_CATALOG_ID);
+        CoexistenceCatalogs.Catalog before = v == null ? null : v.catalog();
+        boolean beforePersonal = v != null && v.file() != null;
+        if (!broken && !(before != null && DefaultCoexistenceCatalog.sameGroups(before.groups()))) {
+            long now = System.currentTimeMillis();
+            if (restoreArmedAtMs == 0L || now - restoreArmedAtMs > RESTORE_CONFIRM_MS) {
+                restoreArmedAtMs = now;
+                say(ModLanguage.get("gui.keybindoverview.reset_default_confirm"), Ui.WARN);
+                return;
+            }
+        }
+        restoreArmedAtMs = 0L;
         CoexistenceCatalogStore.DefaultRestoreResult r = CoexistenceCatalogStore.restoreDefaultCatalog();
         if (!r.ok()) {
             String why = r.reason() == null ? "io" : r.reason();
-            say(ModLanguage.get("gui.keybindoverview.default_catalog_restore_failed", why), Ui.FAIL);
+            String whyKey = "gui.keybindoverview.coexistence_error." + why;
+            String localized = java.util.List.of("parse","type","version","io","missing","conflict","schema","path").contains(why) ? ModLanguage.get(whyKey) : why;
+            say(ModLanguage.get("gui.keybindoverview.default_catalog_restore_failed", localized), Ui.FAIL);
         } else if (r.alreadyDefault()) {
             say(ModLanguage.get("gui.keybindoverview.default_catalog_already_ok"), Ui.OK);
         } else {
+            DefaultCatalogRepair.RepairResult rr = CoexistenceCatalogStore.lastRepair();
+            if (rr != null && rr.archiveFile() != null) {
+                KeybindOverviewScreen.recordFileMoveUndo(java.util.List.of(
+                        new KeybindOverviewScreen.FileMoveUndo(rr.archiveFile(), rr.originalFile())));
+            } else if (before != null) {
+                KeybindOverviewScreen.recordCatalogUndo(CoexistenceCatalogStore.QUICK_CATALOG_ID, before, beforePersonal);
+            }
             say(ModLanguage.get("gui.keybindoverview.default_catalog_restored"), Ui.OK);
         }
-        parent.refreshCatalogs();
+        if (parent != null) parent.refreshCatalogs();
         views = CoexistenceCatalogStore.views();
         rebuild();
     }

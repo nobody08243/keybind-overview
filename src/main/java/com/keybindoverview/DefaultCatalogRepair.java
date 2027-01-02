@@ -14,9 +14,23 @@ public final class DefaultCatalogRepair {
     private DefaultCatalogRepair() {}
 
     public static boolean isHealthyCatalogJson(String text) {
+        return isHealthyCatalogJson(text, null);
+    }
+
+    /** Full v2 schema + optional expected catalog id check; user-added/removed groups stay healthy. */
+    public static boolean isHealthyCatalogJson(String text, String expectedId) {
         try {
             var el = JsonParser.parseString(text == null ? "" : text);
-            return el.isJsonObject() && el.getAsJsonObject().has("schemaVersion") && el.getAsJsonObject().has("id");
+            if (!el.isJsonObject()) return false;
+            var o = el.getAsJsonObject();
+            if (!o.has("schemaVersion") || !o.get("schemaVersion").isJsonPrimitive() || o.get("schemaVersion").getAsInt() != 2) return false;
+            if (!o.has("id") || !o.get("id").isJsonPrimitive()) return false;
+            String id = o.get("id").getAsString();
+            if (!CoexistenceCatalogs.validId(id)) return false;
+            if (expectedId != null && !expectedId.equals(id)) return false;
+            if (o.has("name") && !o.get("name").isJsonPrimitive()) return false;
+            if (o.has("groups") && !o.get("groups").isJsonArray()) return false;
+            return true;
         } catch (Throwable t) { return false; }
     }
 

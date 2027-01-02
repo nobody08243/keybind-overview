@@ -423,21 +423,33 @@ public final class KeybindColors {
         if (palette == null || palette.length == 0) return 0xFFFFFFFF;
         int base = palette[Math.floorMod(slot, palette.length)];
         if (slot < palette.length) return base;
-        int cycle = slot / palette.length;
-        int x = (slot * 0x9E3779B1) ^ (cycle * 0x85EBCA77);
-        x ^= (x >>> 16);
-        x *= 0x7FEB352D;
-        x ^= (x >>> 15);
-        int rgb = x & 0x00FFFFFF;
-        for (int guard = 0; guard < 64; guard++) {
-            boolean clash = false;
-            for (int pc : palette) {
-                if ((pc & 0x00FFFFFF) == rgb) { clash = true; break; }
+        return 0xFF000000 | derivedRgb(palette, slot);
+    }
+
+    private static float hueOfRgb(int rgb) {
+        return java.awt.Color.RGBtoHSB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, null)[0];
+    }
+    private static float hueDist(float a, float b) {
+        float d = Math.abs(a - b) % 1f;
+        return Math.min(d, 1f - d);
+    }
+    /** Golden-angle derived hues with >=20 deg separation from base palette and prior derived slots. */
+    private static int derivedRgb(int[] palette, int slot) {
+        int n = slot - palette.length;
+        if (n < 0) return palette[Math.floorMod(slot, palette.length)] & 0x00FFFFFF;
+        float[] chosen = new float[n + 1];
+        for (int k = 0; k <= n; k++) {
+            float h = (float) ((k * 0.61803398875 + 0.37) % 1.0);
+            for (int guard = 0; guard < 256; guard++) {
+                boolean ok = true;
+                for (int pc : palette) if (hueDist(h, hueOfRgb(pc)) < 0.056f) { ok = false; break; }
+                if (ok) for (int j = 0; j < k; j++) if (hueDist(h, chosen[j]) < 0.056f) { ok = false; break; }
+                if (ok) break;
+                h = (h + 0.38196601125f) % 1f;
             }
-            if (!clash) return 0xFF000000 | rgb;
-            rgb = (rgb + 0x00137F) & 0x00FFFFFF;
+            chosen[k] = h;
         }
-        return 0xFF000000 | rgb;
+        return java.awt.Color.HSBtoRGB(chosen[n], 0.62f, 0.88f) & 0x00FFFFFF;
     }
     /** Pure order-independent group color assignment: sorted stable keys + stride-7 probing of free slots. */
     public static Map<String, Integer> assignColorsPure(int[] palette, java.util.Collection<String> groupKeys) {

@@ -46,6 +46,7 @@ public final class CatalogEditScreen extends Screen {
         int fieldStep = compact ? 24 : 30;
         int f0 = compact ? 26 : 34;
         idBox = field(x, f0, w, draft.id(), "catalog_field_id");
+        if (!isNew && CoexistenceDeletion.isDefaultCatalogId(originalId)) { idBox.setEditable(false); Ui.tooltip(idBox, "gui.keybindoverview.tooltip.default_catalog_id_locked"); }
         idBox.setEditable(isNew);
         nameBox = field(x, f0 + fieldStep, w, draft.name(), "catalog_field_name");
         authorBox = field(x, f0 + fieldStep * 2, w, draft.author(), "catalog_field_author");
@@ -177,6 +178,10 @@ public final class CatalogEditScreen extends Screen {
             // Keep the draft open so the user can fix the invalid field instead of losing edits.
             error = ModLanguage.get("gui.keybindoverview.catalog_invalid_editor");
             return;
+        }
+        if (!isNew && CoexistenceDeletion.isDefaultCatalogId(originalId)) {
+            draft = new CoexistenceCatalogs.Catalog(originalId, draft.name(), draft.author(),
+                    draft.description(), draft.enabled(), draft.groups());
         }
         CoexistenceCatalogs.View beforeView = isNew ? null : CoexistenceCatalogStore.find(originalId);
         CoexistenceCatalogs.Catalog before = beforeView == null ? null : beforeView.catalog();

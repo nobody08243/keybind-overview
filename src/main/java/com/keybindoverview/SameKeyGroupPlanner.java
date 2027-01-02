@@ -96,9 +96,10 @@ public final class SameKeyGroupPlanner {
     private record GroupSeed(String label, List<CoexistenceCatalogs.FunctionRef> refs) {}
 
     private static String formatName(String template, String label) {
-        String t = template == null || template.isBlank() ? "%s" : template;
+        String t = CoexistenceCatalogs.cleanGroupName(template);
+        if (t.isBlank()) t = "%s";
         if (!t.contains("%")) return t + " " + label;
-        try { return String.format(Locale.ROOT, t, label); }
+        try { return CoexistenceCatalogs.cleanGroupName(String.format(Locale.ROOT, t, label)); }
         catch (RuntimeException e) { return t + " " + label; }
     }
 

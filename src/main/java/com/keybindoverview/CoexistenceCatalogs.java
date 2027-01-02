@@ -115,6 +115,13 @@ public final class CoexistenceCatalogs {
         return normalizeModId(id) + ".json";
     }
 
+    /** Strips the vanilla I18n error prefix from legacy group names produced by zero-arg template lookup. */
+    public static String cleanGroupName(String raw) {
+        String s = raw == null ? "" : raw;
+        while (s.startsWith("Format error: ")) s = s.substring("Format error: ".length()).trim();
+        return s;
+    }
+
     public static Catalog parse(String json) throws SchemaException {
         JsonObject root = root(json);
         unknownFields(root, ROOT_FIELDS, "catalog");
@@ -145,7 +152,7 @@ public final class CoexistenceCatalogs {
             groupId = normalizeModId(groupId);
             if (!validId(groupId)) throw new SchemaException(at + ".id is invalid");
             if (!groupIds.add(groupId)) throw new SchemaException("Duplicate group id: " + groupId);
-            String groupName = optionalString(obj, "name", groupId);
+            String groupName = cleanGroupName(optionalString(obj, "name", groupId));
             if (!obj.has("functions") || !obj.get("functions").isJsonArray()) {
                 throw new SchemaException(at + ".functions must be an array");
             }

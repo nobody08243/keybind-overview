@@ -32,7 +32,7 @@ import java.util.Set;
  */
 public class KeybindOverviewScreen extends Screen {
 
-    private static final int INDEX_BAR_WIDTH = 80;
+    private static final int INDEX_BAR_WIDTH = 96;
     private static final int ITEM_HEIGHT = 18;
     /** Ignores the click that opened a capture, so a double click cannot rebind. */
     private static final long CAPTURE_CLICK_GUARD_MS = 350;
@@ -106,6 +106,13 @@ public class KeybindOverviewScreen extends Screen {
                               Object malilib, String oldMalilibStr) {}
     private record CatalogUndo(String id, CoexistenceCatalogs.Catalog before, boolean beforePersonal) {
         boolean restore() {
+            if (CoexistenceDeletion.isDefaultCatalogId(id)) {
+                if (before == null) return CoexistenceCatalogStore.restoreDefaultCatalog().ok();
+                CoexistenceCatalogStore.clearDefaultSuppression();
+                CoexistenceCatalogs.View cur = CoexistenceCatalogStore.find(id);
+                if (cur != null && cur.file() == null && !beforePersonal) return true;
+                return CoexistenceCatalogStore.saveExisting(before);
+            }
             if (before == null) return CoexistenceCatalogStore.archive(id);
             CoexistenceCatalogStore.clearDefaultSuppression();
             if (!beforePersonal) { CoexistenceCatalogs.View cur = CoexistenceCatalogStore.find(id); if (cur != null && cur.file() != null) return CoexistenceCatalogStore.setEnabled(id, before.enabled()); return true; }
@@ -444,7 +451,7 @@ public class KeybindOverviewScreen extends Screen {
         baseListTop = layout.listTop();
         int listWidth = Math.max(120, contentW - INDEX_BAR_WIDTH);
         int footerReserve = footerReservedHeight();
-        int listHeight = Math.max(20, this.height - baseListTop - footerReserve);
+        int listHeight = Math.max(ITEM_HEIGHT * 2, ((this.height - baseListTop - footerReserve) / ITEM_HEIGHT) * ITEM_HEIGHT);
         list = new KeybindListWidget(this.minecraft, listWidth, listHeight, baseListTop, ITEM_HEIGHT);
         list.setX(rtl ? contentX + INDEX_BAR_WIDTH : contentX);
         list.setRtl(rtl);
@@ -768,7 +775,7 @@ public class KeybindOverviewScreen extends Screen {
         if (list == null) return;
         int top = baseListTop + (hasHintLine() ? 13 : 0);
         int bottomReserve = footerReservedHeight();
-        int h = Math.max(20, this.height - top - bottomReserve);
+        int h = Math.max(ITEM_HEIGHT * 2, ((this.height - top - bottomReserve) / ITEM_HEIGHT) * ITEM_HEIGHT);
         if (list.getY() != top || list.getHeight() != h) {
             list.setY(top);
             list.setHeight(h);

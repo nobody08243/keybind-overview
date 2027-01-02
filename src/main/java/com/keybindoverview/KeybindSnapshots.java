@@ -494,6 +494,6 @@ String firstCode = validate(candidates.get(0));
 
     public static boolean isExternalReadOnlyGroupId(String groupKey) {
         String k = groupKey == null ? "" : groupKey.toLowerCase(java.util.Locale.ROOT);
-        return k.equals(IpnAdapter.GROUP_KEY.toLowerCase(java.util.Locale.ROOT)) || k.contains("inventoryprofiles")
-            || k.contains("command_keys") || k.contains("commandkeys") || k.contains("command-keys");
+        return k.equals(IpnAdapter.GROUP_KEY.toLowerCase(java.util.Locale.ROOT))
+            || java.util.Set.of("inventoryprofiles", "command_keys", "commandkeys", "command-keys").contains(k);
     }}

@@ -658,7 +658,7 @@ public final class CatalogGroupScreen extends Screen {
 
     private void renderTipOverlay(GuiGraphics g) {
         int boxMaxW = (int) (width * 0.86);
-        int textW = Math.min(boxMaxW - 32, Math.max(200, (int) (width * 0.66)));
+        int textW = Math.max(160, Math.min(Math.min(480, (int) (width * 0.56)), boxMaxW - 32));
         List<FormattedCharSequence> bodySeqs = new ArrayList<>();
         for (int i = 1; i <= 5; i++) {
             bodySeqs.addAll(font.split(Component.literal(ModLanguage.get(PRE + "tip_overlay_l" + i)), Math.max(80, textW)));

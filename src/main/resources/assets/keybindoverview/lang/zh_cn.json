@@ -74,7 +74,7 @@
     "gui.keybindoverview.catalog_reloaded":  "目录已重新加载",
     "gui.keybindoverview.catalog_reloaded_errors":  "已重新加载，%s 个文件有错误",
     "gui.keybindoverview.catalog_restore":  "恢复个人默认目录",
-    "gui.keybindoverview.catalog_restore_default":  "恢复默认",
+    "gui.keybindoverview.catalog_restore_default":  "重置默认目录",
     "gui.keybindoverview.catalog_restored":  "已恢复个人默认目录：%s",
     "gui.keybindoverview.catalog_row_deleted_toast":  "已归档目录：%s（可点撤销恢复）",
     "gui.keybindoverview.catalog_row_invalid":  "文件格式损坏，已跳过（原文件未改动）",
@@ -335,7 +335,7 @@
     "gui.keybindoverview.tooltip.catalog_path":  "输入本地已有 JSON 路径后点击导入，全程不联网。",
     "gui.keybindoverview.tooltip.catalog_reload":  "立即重新读取所有目录 JSON，包括游戏运行时新复制的文件。",
     "gui.keybindoverview.tooltip.catalog_restore":  "备份并移除个人覆盖文件，恢复使用默认目录数据。",
-    "gui.keybindoverview.tooltip.catalog_restore_default":  "在还没有默认目录文件时新建一份默认目录。",
+    "gui.keybindoverview.tooltip.catalog_restore_default":  "将默认共存目录恢复为内置 29 组（内容可修改，目录本身不可删除）；重置前会留底并支持撤销",
     "gui.keybindoverview.tooltip.catalog_row":  "选择此目录后可编辑、启停、导出或归档。",
     "gui.keybindoverview.tooltip.catalog_row_delete":  "直接归档这一行自定义目录（移入备份，可撤销恢复）。",
     "gui.keybindoverview.tooltip.catalog_save":  "校验并保存为可读 JSON，冲突过滤立即更新。",
@@ -453,5 +453,7 @@
     "gui.keybindoverview.wizard_step1_hint":  "点击目录行即可直接进入下一步，也可点击下方「下一步」进入当前目录。",
     "gui.keybindoverview.wizard_step2_hint":  "选择该目录下已有的可共存组进行编辑，或点击下方按钮创建新组。",
     "gui.keybindoverview.wizard_title_1":  "添加共存组 - 1. 选择目录",
-    "gui.keybindoverview.wizard_title_2":  "添加共存组 - 2. 选择或新建组"
+    "gui.keybindoverview.wizard_title_2":  "添加共存组 - 2. 选择或新建组",
+    "gui.keybindoverview.reset_default_confirm": "再次点击「重置默认目录」确认重置（原内容已备份且可撤销）",
+    "gui.keybindoverview.tooltip.default_catalog_id_locked": "默认目录 ID 固定，不可修改；目录内容可编辑、可重置"
 }

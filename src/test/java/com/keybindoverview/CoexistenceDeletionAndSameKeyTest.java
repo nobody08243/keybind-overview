@@ -260,7 +260,7 @@ class CoexistenceDeletionAndSameKeyTest {
         JsonObject tw = load("zh_tw.json");
         assertEquals(en.keySet(), cn.keySet());
         assertEquals(en.keySet(), tw.keySet());
-        assertEquals(455, en.size());
+        assertEquals(457, en.size());
         for (String k : List.of("gui.keybindoverview.default_catalog_protected",
                 "gui.keybindoverview.coexist_deleted_summary", "gui.keybindoverview.coexist_undo_done",
                 "gui.keybindoverview.wizard_delete_all")) {
